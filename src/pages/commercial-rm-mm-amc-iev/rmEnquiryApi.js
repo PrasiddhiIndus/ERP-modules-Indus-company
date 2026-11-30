@@ -37,7 +37,20 @@ export async function fetchRmEnquiryStats() {
   if (error) throw error;
   const rows = data || [];
   const total = rows.length;
-  const approved = rows.filter((r) => r.status === "Approved").length;
-  const rejected = rows.filter((r) => r.status === "Rejected").length;
-  return { total, approved, rejected, pending: Math.max(0, total - approved - rejected) };
+  const approvedRows = rows.filter((r) => r.status === "Approved");
+  const rejectedRows = rows.filter((r) => r.status === "Rejected");
+  const pendingRows = rows.filter((r) => r.status !== "Approved" && r.status !== "Rejected");
+  return {
+    total,
+    approved: approvedRows.length,
+    rejected: rejectedRows.length,
+    pending: pendingRows.length,
+    // Ids for dashboard KPI drill-down (counts unchanged).
+    ids: {
+      total: rows.map((r) => r.id).filter((id) => id != null),
+      approved: approvedRows.map((r) => r.id).filter((id) => id != null),
+      rejected: rejectedRows.map((r) => r.id).filter((id) => id != null),
+      pending: pendingRows.map((r) => r.id).filter((id) => id != null),
+    },
+  };
 }

@@ -59,6 +59,7 @@ import {
   fetchCommercialAssigneeOptions,
   mergeAssignedToOptions,
 } from "./utils/commercialInquiryAssignees";
+import { readCommercialDashboardView } from "../commercial/commercialDashboardNav";
 
 import { toast } from "../../lib/toast";
 import { confirmDialog } from "../../lib/dialog";
@@ -289,6 +290,7 @@ const ManpowerManagement = () => {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [filters, setFilters] = useState(EMPTY_INQUIRY_FILTERS);
+  const [dashboardView, setDashboardView] = useState(() => readCommercialDashboardView(location.state));
   const [sortConfig, setSortConfig] = useState(DEFAULT_SORT);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [currentPage, setCurrentPage] = useState(1);
@@ -361,12 +363,29 @@ const ManpowerManagement = () => {
     }
   }, [routeId]);
 
+  useEffect(() => {
+    const next = readCommercialDashboardView(location.state);
+    if (next) {
+      setDashboardView(next);
+      setShowForm(false);
+      setEditingId(null);
+    }
+  }, [location.state]);
+
+  const clearDashboardView = () => {
+    setDashboardView(null);
+    navigate(location.pathname, { replace: true, state: null });
+  };
+
   const filterOptions = useMemo(() => getInquiryFilterOptions(enquiries), [enquiries]);
 
-  const filtered = useMemo(
-    () => applyInquiryFilters(enquiries, { searchQuery, filters }, formatDateDdMmYyyy),
-    [enquiries, searchQuery, filters]
-  );
+  const filtered = useMemo(() => {
+    let rows = applyInquiryFilters(enquiries, { searchQuery, filters }, formatDateDdMmYyyy);
+    if (dashboardView?.idSet?.size) {
+      rows = rows.filter((row) => dashboardView.idSet.has(String(row.id)));
+    }
+    return rows;
+  }, [enquiries, searchQuery, filters, dashboardView]);
 
   const sorted = useMemo(() => sortInquiries(filtered, sortConfig), [filtered, sortConfig]);
 
@@ -375,7 +394,7 @@ const ManpowerManagement = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, filters, sortConfig, pageSize]);
+  }, [searchQuery, filters, sortConfig, pageSize, dashboardView]);
 
   useEffect(() => {
     if (currentPage > totalPages) setCurrentPage(totalPages);
@@ -544,6 +563,21 @@ const ManpowerManagement = () => {
                     Could not load enquiries. Please refresh and try again. If the problem continues, contact your administrator.
                   </p>
                 )}
+                {dashboardView && !isDashboardView ? (
+                  <p className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <span>
+                      Showing <strong>{dashboardView.label}</strong> from Commercial Dashboard
+                      {dashboardView.ids?.length ? ` · ${dashboardView.ids.length} record(s)` : ""}.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={clearDashboardView}
+                      className="shrink-0 text-sky-800 font-medium underline"
+                    >
+                      Clear filter
+                    </button>
+                  </p>
+                ) : null}
               </div>
               <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:justify-end">
                 <button
