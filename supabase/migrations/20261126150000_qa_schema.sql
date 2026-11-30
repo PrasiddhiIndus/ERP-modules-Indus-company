@@ -458,6 +458,7 @@ select distinct on (r.release_id, e.case_id)
 -- Required coverage per request: one row per required level/type.
 create or replace view qa.v_coverage as
 with req as (
+with req as (
   select q.id as request_id, q.code, q.release_id, q.unit_evidence_url, rl.requirement
     from qa.requests q
     join qa.rule_required_levels rl on rl.change_class = q.change_class and rl.risk = q.risk
@@ -488,7 +489,8 @@ select req.request_id, req.code, req.release_id, req.requirement,
   from req;
 
 -- Release gate: one row per exit criterion with actual value and verdict.
-create or replace view qa.v_release_gate as
+with planned as (
+  select distinct r.release_id, rc.case_id
 with planned as (
   select distinct r.release_id, rc.case_id
     from qa.run_cases rc join qa.test_runs r on r.id = rc.run_id

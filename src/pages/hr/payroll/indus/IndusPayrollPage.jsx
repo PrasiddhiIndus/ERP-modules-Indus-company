@@ -12,7 +12,7 @@ import sitesSource from "./runtime/sites.js?raw";
 import appSource from "./runtime/app.js?raw";
 
 /** Must match `window.__indusPayrollBuild` in runtime/app.js — bump both when app.js changes. */
-const PAYROLL_APP_BUILD = 11;
+const PAYROLL_APP_BUILD = 13;
 
 const BASE = "/app/hr/payroll/salary";
 
@@ -60,6 +60,8 @@ const ALIAS = {
   tds: "masters",
   register: "compliance",
   outputs: "compliance",
+  revisions: "employees",
+  components: "formulas",
 };
 
 const SHELL = `<div class="app">
