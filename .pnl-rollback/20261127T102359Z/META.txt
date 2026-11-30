@@ -1,0 +1,7 @@
+captured_at_utc=2026-11-27T10:23:59Z
+origin_main=9372490be7f79de0a270f4a4dde75b43d953ec7d
+production_url=https://indus-erp.in
+post_deploy_sha=eae3f40
+post_deploy_index=index-ROGkEgi-.js
+post_deploy_finance=Finance-B3a0y3gg.js
+post_deploy_at_utc=2026-11-27T10:32:35Z
