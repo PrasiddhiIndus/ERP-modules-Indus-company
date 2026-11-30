@@ -439,8 +439,6 @@ export const LEAVE_BALANCE_UNUSED_FIELDS = {
   SPLM: "unused_splm",
 };
 
-const LEAVE_BALANCE_SUGGEST_ORDER = ["PL", "CL", "SL", "SPLA", "SPLB", "SBEL", "SPLM"];
-
 function unusedLeaveBalance(balanceRow, leaveType) {
   const field = LEAVE_BALANCE_UNUSED_FIELDS[leaveType];
   if (!field) return null;
@@ -452,14 +450,88 @@ function unusedLeaveBalance(balanceRow, leaveType) {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** Available unused days for a paid leave type (CL/SL include probation accrual). */
+export function getUnusedLeaveBalance(balanceRow, leaveType) {
+  const n = unusedLeaveBalance(balanceRow, leaveType);
+  return n == null ? 0 : n;
+}
+
 function formatBalanceDays(n) {
   const v = Number(n) || 0;
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 }
 
+function usedFieldForLeaveType(leaveType) {
+  const unusedField = LEAVE_BALANCE_UNUSED_FIELDS[leaveType];
+  if (!unusedField) return null;
+  return unusedField.replace(/^unused_/, "used_");
+}
+
 /**
- * Warn when marking a leave type the employee cannot cover from yearly unused balance.
- * Suggests other available leave types, or LWP when none remain.
+ * Net paid-leave days a mark would consume after crediting any same-type mark already on the day.
+ * @returns {{ leaveType: string|null, needed: number }}
+ */
+export function netPaidLeaveNeeded(mark, previousMark = null) {
+  const leaveType = leaveLimitTypeForMark(mark);
+  if (!leaveType || !LEAVE_BALANCE_UNUSED_FIELDS[leaveType]) {
+    return { leaveType: null, needed: 0 };
+  }
+  let needed = leaveDayFraction(mark);
+  if (leaveLimitTypeForMark(previousMark) === leaveType) {
+    needed -= leaveDayFraction(previousMark);
+  }
+  return { leaveType, needed };
+}
+
+/**
+ * Resolve yearly balance row from the attendance-register lookup map.
+ */
+export function resolveLeaveBalanceRow(leaveBalancesByCode, empCode) {
+  const map = leaveBalancesByCode || {};
+  const code = normalizeAttendanceEmpCode(empCode);
+  return (
+    map[code] ||
+    map[empCode] ||
+    map[String(code || "").toUpperCase()] ||
+    map[String(empCode || "").toUpperCase()] ||
+    null
+  );
+}
+
+/**
+ * Optimistically adjust a yearly balance row after a register mark change (same session).
+ */
+export function applyLeaveBalanceMarkDelta(balanceRow, previousMark, nextMark) {
+  if (!balanceRow) return balanceRow;
+  const next = { ...balanceRow };
+  const deltaByType = {};
+
+  const prevType = leaveLimitTypeForMark(previousMark);
+  if (prevType && LEAVE_BALANCE_UNUSED_FIELDS[prevType]) {
+    deltaByType[prevType] = (deltaByType[prevType] || 0) - leaveDayFraction(previousMark);
+  }
+  const nextType = leaveLimitTypeForMark(nextMark);
+  if (nextType && LEAVE_BALANCE_UNUSED_FIELDS[nextType]) {
+    deltaByType[nextType] = (deltaByType[nextType] || 0) + leaveDayFraction(nextMark);
+  }
+
+  for (const [leaveType, delta] of Object.entries(deltaByType)) {
+    if (!delta) continue;
+    const unusedField = LEAVE_BALANCE_UNUSED_FIELDS[leaveType];
+    const usedField = usedFieldForLeaveType(leaveType);
+    if (usedField) {
+      next[usedField] = Math.max(0, Number(next[usedField] || 0) + delta);
+    }
+    if (unusedField) {
+      next[unusedField] = Math.max(0, Number(next[unusedField] || 0) - delta);
+    }
+  }
+  return next;
+}
+
+/**
+ * Block paid leave when yearly unused balance cannot cover the requested days.
+ * Credits same-type leave already on the day. Does not auto-convert excess to LWP.
  * @returns {string|null} user-facing message, or null when balance is sufficient / not applicable
  */
 export function buildInsufficientLeaveBalanceMessage({
@@ -467,31 +539,81 @@ export function buildInsufficientLeaveBalanceMessage({
   empCode,
   mark,
   balanceRow,
+  previousMark = null,
+  availableOverride = null,
 } = {}) {
-  const leaveType = leaveLimitTypeForMark(mark);
-  if (!leaveType || !LEAVE_BALANCE_UNUSED_FIELDS[leaveType]) return null;
+  const { leaveType, needed } = netPaidLeaveNeeded(mark, previousMark);
+  if (!leaveType || needed <= 0) return null;
 
-  const needed = leaveDayFraction(mark);
-  if (needed <= 0) return null;
+  const availableRaw =
+    availableOverride != null ? Number(availableOverride) : unusedLeaveBalance(balanceRow, leaveType);
+  const available = Number.isFinite(availableRaw) ? Math.max(0, availableRaw) : 0;
+  if (available >= needed) return null;
 
-  const availableForType = unusedLeaveBalance(balanceRow, leaveType);
-  if (availableForType >= needed) return null;
-
+  const shortfall = needed - available;
   const who = employeeName
     ? `${employeeName}${empCode ? ` (${empCode})` : ""}`
     : empCode || "This employee";
 
-  const alternatives = [];
-  for (const type of LEAVE_BALANCE_SUGGEST_ORDER) {
-    if (type === leaveType) continue;
-    const bal = unusedLeaveBalance(balanceRow, type);
-    if (bal > 0) alternatives.push(`${type} (${formatBalanceDays(bal)})`);
+  return (
+    `${who} has insufficient ${leaveType} balance: ` +
+    `${formatBalanceDays(available)} available, ${formatBalanceDays(needed)} requested ` +
+    `(shortfall ${formatBalanceDays(shortfall)}). ` +
+    `Marking blocked — select LWP explicitly if unpaid leave applies.`
+  );
+}
+
+/**
+ * Validate a sequence of paid-leave mark changes (bulk / multi-day) against running balances.
+ * Credits prior paid leave on each day before debiting the new mark. Never auto-converts to LWP.
+ * @param {Array<{ empCode: string, mark: string, previousMark?: string, employeeName?: string }>} changes
+ * @param {Record<string, object>} leaveBalancesByCode
+ * @returns {{ ok: true } | { ok: false, message: string }}
+ */
+export function validatePaidLeaveBalancesForMarkChanges(changes, leaveBalancesByCode) {
+  const running = {};
+
+  const ensureAvailable = (empCode, leaveType) => {
+    const key = `${empCode}:${leaveType}`;
+    if (running[key] == null) {
+      running[key] = getUnusedLeaveBalance(resolveLeaveBalanceRow(leaveBalancesByCode, empCode), leaveType);
+    }
+    return key;
+  };
+
+  for (const change of changes || []) {
+    const empCode = normalizeAttendanceEmpCode(change.empCode);
+    if (!empCode) continue;
+
+    const prevType = leaveLimitTypeForMark(change.previousMark);
+    if (prevType && LEAVE_BALANCE_UNUSED_FIELDS[prevType]) {
+      const key = ensureAvailable(empCode, prevType);
+      running[key] += leaveDayFraction(change.previousMark);
+    }
+
+    const nextType = leaveLimitTypeForMark(change.mark);
+    if (!nextType || !LEAVE_BALANCE_UNUSED_FIELDS[nextType]) continue;
+
+    const needed = leaveDayFraction(change.mark);
+    if (needed <= 0) continue;
+
+    const key = ensureAvailable(empCode, nextType);
+    if (running[key] < needed) {
+      return {
+        ok: false,
+        message: buildInsufficientLeaveBalanceMessage({
+          employeeName: change.employeeName,
+          empCode,
+          mark: change.mark,
+          previousMark: null,
+          availableOverride: running[key],
+        }),
+      };
+    }
+    running[key] -= needed;
   }
 
-  if (alternatives.length) {
-    return `${who} is not having ${leaveType} leave balance. Kindly use ${alternatives.join(", ")}.`;
-  }
-  return `${who} is not having ${leaveType} leave balance (or any other leave balance). Kindly use LWP.`;
+  return { ok: true };
 }
 
 /**
