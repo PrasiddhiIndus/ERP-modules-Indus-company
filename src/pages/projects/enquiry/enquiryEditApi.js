@@ -144,6 +144,16 @@ export function isPastCompletedDateChange(changes = []) {
   return isPastCompletedOnValue(row.new_value);
 }
 
+/**
+ * Completed Date is strictly earlier than Target Date (calendar days).
+ * Same-day and missing either date are not earlier.
+ */
+export function isCompletedDateBeforeTargetDate(completedOn, targetDate) {
+  const completed = toLocalDate(completedOn);
+  const target = toLocalDate(targetDate);
+  return Boolean(completed && target && completed < target);
+}
+
 /** Target Date or Completed Date was entered or changed — always L1 for non-managers. */
 export function isDateApprovalChange(changes = []) {
   return (changes || []).some((c) => DATE_APPROVAL.has(c.field_key));
@@ -159,6 +169,24 @@ export function isCompletedOnlyChange(changes = []) {
   const statusChange = statusFromChanges(changes);
   if (statusChange) return statusChange === 'completed';
   return keys.has('completed_on');
+}
+
+/**
+ * Status → Completed with Completed Date strictly before Target Date:
+ * save directly (no L1). Target Date changes and other cases stay on L1.
+ */
+export function isEarlyCompletedDirectChange(changes = [], data = {}) {
+  if (statusFromData(data) !== 'completed') return false;
+  if (statusFromChanges(changes) !== 'completed') return false;
+
+  const keys = new Set((changes || []).map((c) => c.field_key));
+  if (!keys.size) return false;
+  for (const key of keys) {
+    if (!POST_SAVE_EDITABLE.has(key)) return false;
+    if (key === 'target_date') return false;
+  }
+
+  return isCompletedDateBeforeTargetDate(data?.completed_on, data?.target_date);
 }
 
 /**
@@ -188,6 +216,8 @@ export function isRegretStatusChange(changes = []) {
  */
 export function enquiryEditSaveMode(changes = [], data = {}) {
   if (!changes?.length) return 'none';
+  // Completed Date < Target Date while marking Completed: apply now (no L1).
+  if (isEarlyCompletedDirectChange(changes, data)) return 'completed';
   if (isDateApprovalChange(changes)) return 'l1';
   if (isRegretStatusChange(changes) || statusFromData(data) === 'regret') return 'regret';
   if (isProgressDirectChange(changes, data)) return 'progress';

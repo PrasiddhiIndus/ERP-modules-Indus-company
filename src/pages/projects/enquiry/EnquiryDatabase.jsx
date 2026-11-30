@@ -686,10 +686,10 @@ export default function EnquiryDatabase() {
                   {draftSaveMode === 'progress'
                     ? 'Not Started and Work in Progress (status/remarks only) save immediately (no L1 approval).'
                     : draftSaveMode === 'completed'
-                      ? 'Marking Completed without changing dates applies immediately and notifies the Projects module.'
+                      ? 'Marking Completed applies immediately when the Completed Date is earlier than the Target Date (or when dates are unchanged). Projects team will be notified.'
                       : draftSaveMode === 'regret'
                         ? 'Regret is sent to your L1 manager for approval before it applies.'
-                        : 'Changing the calculated Target Date or Completed Date is sent to your L1 manager for approval before it applies'}
+                        : 'Changing the calculated Target Date, or Completed Date on/after the Target Date, is sent to your L1 manager for approval before it applies'}
                   {draftSaveMode !== 'progress' &&
                   draftSaveMode !== 'completed' &&
                   pendingEditByEnquiryId.has(editingId)
@@ -750,7 +750,7 @@ export default function EnquiryDatabase() {
                   )}
                   {!locked && field.field_key === 'completed_on' && !canApproveEdits && (
                     <p className="mt-0.5 text-[10px] text-amber-800">
-                      Completed Date changes need L1 approval before they update the Enquiry Database.
+                      If Completed Date is earlier than Target Date, marking Completed saves now. Same-day or later dates need L1 approval.
                     </p>
                   )}
                 </label>

@@ -3,7 +3,9 @@ import {
   diffEnquiryFields,
   enquiryEditSaveMode,
   hasDateApprovalValues,
+  isCompletedDateBeforeTargetDate,
   isDateApprovalChange,
+  isEarlyCompletedDirectChange,
   isPastCompletedDateChange,
   isProgressDirectChange,
   normalizeEnquiryCompareValue,
@@ -85,27 +87,63 @@ describe('enquiry edit save mode', () => {
     ).toBe('l1');
   });
 
-  it('requires L1 whenever Completed Date is entered or changed', () => {
+  it('requires L1 when Completed Date is on or after Target Date', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 10, 13));
     const past = [{ field_key: 'completed_on', old_value: '', new_value: '2026-11-01' }];
     expect(isPastCompletedDateChange(past)).toBe(true);
+    // Past completed date with no / later target → still L1
     expect(
       enquiryEditSaveMode(
         [
           { field_key: 'current_status', new_value: 'Completed' },
           { field_key: 'completed_on', new_value: '2026-11-01' },
         ],
-        { current_status: 'Completed', completed_on: '2026-11-01' }
+        { current_status: 'Completed', completed_on: '2026-11-01', target_date: '2026-10-20' }
       )
     ).toBe('l1');
+    // Same-day Completed Date and Target Date → L1 (not strictly earlier)
     expect(
       enquiryEditSaveMode(
         [
           { field_key: 'current_status', new_value: 'Completed' },
           { field_key: 'completed_on', new_value: '2026-11-13' },
         ],
-        { current_status: 'Completed', completed_on: '2026-11-13' }
+        { current_status: 'Completed', completed_on: '2026-11-13', target_date: '2026-11-13' }
+      )
+    ).toBe('l1');
+  });
+
+  it('applies Completed immediately when Completed Date is earlier than Target Date', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 13));
+    const changes = [
+      { field_key: 'current_status', new_value: 'Completed' },
+      { field_key: 'completed_on', new_value: '2026-11-10' },
+    ];
+    const data = {
+      current_status: 'Completed',
+      completed_on: '2026-11-10',
+      target_date: '2026-11-20',
+    };
+    expect(isCompletedDateBeforeTargetDate(data.completed_on, data.target_date)).toBe(true);
+    expect(isEarlyCompletedDirectChange(changes, data)).toBe(true);
+    expect(enquiryEditSaveMode(changes, data)).toBe('completed');
+  });
+
+  it('keeps L1 when Target Date also changes during Completed', () => {
+    expect(
+      enquiryEditSaveMode(
+        [
+          { field_key: 'current_status', new_value: 'Completed' },
+          { field_key: 'completed_on', new_value: '2026-11-10' },
+          { field_key: 'target_date', old_value: '2026-11-20', new_value: '2026-11-25' },
+        ],
+        {
+          current_status: 'Completed',
+          completed_on: '2026-11-10',
+          target_date: '2026-11-25',
+        }
       )
     ).toBe('l1');
   });
@@ -119,6 +157,14 @@ describe('enquiry edit save mode', () => {
         completed_on: '2026-11-13',
       })
     ).toBe('completed');
+  });
+
+  it('treats same-day and missing dates as not earlier than target', () => {
+    expect(isCompletedDateBeforeTargetDate('2026-11-13', '2026-11-13')).toBe(false);
+    expect(isCompletedDateBeforeTargetDate('2026-11-14', '2026-11-13')).toBe(false);
+    expect(isCompletedDateBeforeTargetDate('', '2026-11-13')).toBe(false);
+    expect(isCompletedDateBeforeTargetDate('2026-11-10', '')).toBe(false);
+    expect(isCompletedDateBeforeTargetDate('2026-11-10', '2026-11-13')).toBe(true);
   });
 });
 
