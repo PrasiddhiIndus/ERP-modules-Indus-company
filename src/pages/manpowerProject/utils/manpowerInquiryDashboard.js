@@ -544,3 +544,83 @@ export function getAttentionRows(rows, limit = 10) {
     })
     .slice(0, limit);
 }
+
+/**
+ * Enquiry ids for Commercial / Manpower dashboard KPI drill-down.
+ * Uses the same rules as computeDashboardStats (display navigation only).
+ */
+export function collectEnquiryIdsForDashboardKpi(rows, kpiKey) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const key = String(kpiKey || "").trim();
+  const out = [];
+
+  for (const row of rows || []) {
+    if (row?.id == null) continue;
+    const status = String(row.status || "Pending").trim() || "Pending";
+    const statusKey = status.toLowerCase();
+    const fields = getExcelInquiryFields(row);
+    const analyticsStatus = getAnalyticsStatus(row);
+    const tender = isTenderEnquiry(row);
+    const due = toLocalDate(fields.dueDate);
+
+    let match = false;
+    switch (key) {
+      case "total":
+        match = true;
+        break;
+      case "pending":
+        match = statusKey === "pending";
+        break;
+      case "approved":
+        match = statusKey === "approved";
+        break;
+      case "rejected":
+        match = statusKey === "rejected";
+        break;
+      case "quoted":
+        match = statusKey === "quoted";
+        break;
+      case "awarded":
+        match = analyticsStatus === "Awarded to IFSPL";
+        break;
+      case "notAwarded":
+        match = analyticsStatus === "Not Awarded";
+        break;
+      case "budgetary":
+        match = analyticsStatus === "Budgetary";
+        break;
+      case "inProgress":
+        match = analyticsStatus === "In Progress";
+        break;
+      case "pipeline":
+        match = analyticsStatus === "Budgetary" || analyticsStatus === "In Progress";
+        break;
+      case "unassigned":
+        match = !fields.enquiryAssignedTo;
+        break;
+      case "overdue":
+        match = !isClosedStatus(status) && Boolean(due && due < today);
+        break;
+      case "dueSoon":
+        if (!isClosedStatus(status) && due && due >= today) {
+          const diffDays = Math.ceil((due - today) / (24 * 60 * 60 * 1000));
+          match = diffDays <= 7;
+        }
+        break;
+      case "enquiryChannel":
+        match = !tender;
+        break;
+      case "tenderChannel":
+        match = tender;
+        break;
+      case "manpowerHeadcount":
+        match = true;
+        break;
+      default:
+        match = false;
+    }
+    if (match) out.push(row.id);
+  }
+  return out;
+}

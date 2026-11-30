@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { FileCheck, Plus, Search, Pencil, Trash2, History, Send, CheckCircle, XCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
 import {
@@ -16,6 +16,7 @@ import { buildCommercialClientProfiles } from '../../../utils/commercialClientPr
 import ClientLegalNameAutocomplete from '../../../components/commercial/ClientLegalNameAutocomplete';
 import PoClientPincodeFields from '../../../components/PoClientPincodeFields';
 import FormDateInput from "../../../components/FormDateInput";
+import { readCommercialDashboardView } from '../../commercial/commercialDashboardNav';
 
 import {
   deriveBillToShipToPinSameFromPo,
@@ -367,12 +368,14 @@ const POEntry = ({
   approverModuleKeys = COMMERCIAL_RM_APPROVER_MODULE_KEYS,
 }) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const { user, userProfile, accessibleModules } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
   const [sortConfig, setSortConfig] = useState({ key: 'modified', direction: 'desc' });
   /** OC segment / vertical — R&M (locked when fixedVertical is set, e.g. M&M from Maintenance) */
   const [departmentFilter, setDepartmentFilter] = useState(() => fixedVertical || '');
   const [listPoBasisFilter, setListPoBasisFilter] = useState('');
+  const [dashboardView, setDashboardView] = useState(() => readCommercialDashboardView(location.state));
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState(null);
   const freshEmptyForm = useCallback(
@@ -537,9 +540,26 @@ const POEntry = ({
     );
   };
 
+  useEffect(() => {
+    const next = readCommercialDashboardView(location.state);
+    if (next) {
+      setDashboardView(next);
+      setShowForm(false);
+      setEditId(null);
+    }
+  }, [location.state]);
+
+  const clearDashboardView = () => {
+    setDashboardView(null);
+    navigate(location.pathname, { replace: true, state: null });
+  };
+
   const filteredList = useMemo(() => {
     // Hide supplementary/mock POs from PO Entry UI — only manage the parent PO here.
     let list = commercialPOs.filter((p) => !p.isSupplementary);
+    if (dashboardView?.idSet?.size) {
+      list = list.filter((p) => dashboardView.idSet.has(String(p.id)));
+    }
     // Commercial R&M: show R&M only. AMC / IEV / M&M are handled in their own modules.
     if (!fixedVertical) {
       list = list.filter((p) => poDepartmentLabel(p) === 'R&M');
@@ -561,7 +581,7 @@ const POEntry = ({
         p.legalName?.toLowerCase().includes(s) ||
         p.siteId?.toLowerCase().includes(s)
     );
-  }, [commercialPOs, searchTerm, departmentFilter, listPoBasisFilter, fixedVertical]);
+  }, [commercialPOs, searchTerm, departmentFilter, listPoBasisFilter, fixedVertical, dashboardView]);
 
   const sortedFilteredList = useMemo(() => {
     const dir = sortConfig.direction === 'asc' ? 1 : -1;
@@ -590,7 +610,7 @@ const POEntry = ({
   }, [filteredList, sortConfig]);
 
   const [page, setPage] = useState(1);
-  useEffect(() => { setPage(1); }, [searchTerm, departmentFilter, listPoBasisFilter, sortConfig]);
+  useEffect(() => { setPage(1); }, [searchTerm, departmentFilter, listPoBasisFilter, sortConfig, dashboardView]);
   const totalPages = Math.max(1, Math.ceil(sortedFilteredList.length / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, page), totalPages);
   const start = (safePage - 1) * PAGE_SIZE;
@@ -1184,6 +1204,21 @@ const POEntry = ({
           <Plus className="h-5 w-5" /> Add PO/WO
         </button>
       </div>
+      {dashboardView ? (
+        <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <p className="min-w-0">
+            Showing <strong>{dashboardView.label}</strong> from Commercial Dashboard
+            {dashboardView.ids?.length ? ` · ${dashboardView.ids.length} record(s)` : ""}.
+          </p>
+          <button
+            type="button"
+            onClick={clearDashboardView}
+            className="shrink-0 text-sky-800 font-medium underline"
+          >
+            Clear filter
+          </button>
+        </div>
+      ) : null}
       <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-sm text-emerald-950">
         <p className="min-w-0 leading-snug">
           <span className="font-semibold">Next — Billing:</span> After you <strong>send for approval</strong> and the PO is{' '}

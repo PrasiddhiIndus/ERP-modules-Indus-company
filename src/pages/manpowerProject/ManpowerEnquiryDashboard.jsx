@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Area,
   Bar,
@@ -34,6 +35,7 @@ import {
   applyDashboardFilters,
   buildConversionFunnel,
   CHART_PALETTE,
+  collectEnquiryIdsForDashboardKpi,
   computeDashboardStats,
   countAwardTrend,
   countByOutcome,
@@ -53,7 +55,10 @@ import {
   TinySelect,
 } from "../../components/erpUi";
 import ManpowerNavbar from "./ManpowerNavbar";
+import { openCommercialDashboardView } from "../commercial/commercialDashboardNav";
 import "./manpowerEnquiryDashboard.css";
+
+const ENQUIRY_LIST_PATH = "/app/commercial/manpower-training/manpower-management";
 
 const CHART_ANIM = {
   isAnimationActive: true,
@@ -132,6 +137,7 @@ function ChartPanel({ title, subtitle, children }) {
 }
 
 export default function ManpowerEnquiryDashboard({ embedded = false }) {
+  const navigate = useNavigate();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -180,6 +186,16 @@ export default function ManpowerEnquiryDashboard({ embedded = false }) {
 
   const setFilter = (key, value) => setFilters((prev) => ({ ...prev, [key]: value }));
   const clearFilters = () => setFilters({ ...DASHBOARD_EMPTY_FILTERS });
+
+  const openKpi = useCallback(
+    (kpiKey, label) => {
+      openCommercialDashboardView(navigate, ENQUIRY_LIST_PATH, {
+        label,
+        ids: collectEnquiryIdsForDashboardKpi(filteredRows, kpiKey),
+      });
+    },
+    [filteredRows, navigate]
+  );
 
   if (loading) {
     return (
@@ -324,6 +340,7 @@ export default function ManpowerEnquiryDashboard({ embedded = false }) {
             value={String(stats.total)}
             sub={`${stats.enquiryTotal} Enquiries · ${stats.tenderTotal} Tenders`}
             tone="border-border"
+            onClick={stats.total > 0 ? () => openKpi("total", "Total Enquiries") : undefined}
           />
           <KpiTile
             label="Awarded to IFSPL"
@@ -334,18 +351,21 @@ export default function ManpowerEnquiryDashboard({ embedded = false }) {
                 : `${stats.winRate}% Win Rate`
             }
             tone="border-success-border"
+            onClick={stats.awarded > 0 ? () => openKpi("awarded", "Awarded to IFSPL") : undefined}
           />
           <KpiTile
             label="Not Awarded"
             value={String(stats.notAwarded)}
             sub="Competed & not allotted"
             tone="border-critical-border"
+            onClick={stats.notAwarded > 0 ? () => openKpi("notAwarded", "Not Awarded") : undefined}
           />
           <KpiTile
             label="Budgetary"
             value={String(stats.budgetary)}
             sub="Quoted — awaiting outcome"
             tone="border-warning-border"
+            onClick={stats.budgetary > 0 ? () => openKpi("budgetary", "Budgetary") : undefined}
           />
         </div>
 
@@ -355,6 +375,7 @@ export default function ManpowerEnquiryDashboard({ embedded = false }) {
             value={formatCurrencyShort(stats.pipelineValue)}
             sub="Approx. value of open records"
             tone="border-accent-border"
+            onClick={stats.pipeline > 0 ? () => openKpi("pipeline", "Pipeline Value") : undefined}
           />
           <KpiTile
             label="Enquiry Strike Rate"
@@ -365,6 +386,7 @@ export default function ManpowerEnquiryDashboard({ embedded = false }) {
                 : "No enquiries in filter"
             }
             tone="border-border"
+            onClick={stats.enquiryTotal > 0 ? () => openKpi("enquiryChannel", "Enquiries") : undefined}
           />
           <KpiTile
             label="Tender Strike Rate"
@@ -375,6 +397,7 @@ export default function ManpowerEnquiryDashboard({ embedded = false }) {
                 : "No tenders in filter"
             }
             tone="border-border"
+            onClick={stats.tenderTotal > 0 ? () => openKpi("tenderChannel", "Tenders") : undefined}
           />
           <KpiTile
             label="Overall Strike Rate"
@@ -385,6 +408,7 @@ export default function ManpowerEnquiryDashboard({ embedded = false }) {
                 : "No records in filter"
             }
             tone="border-success-border"
+            onClick={stats.total > 0 ? () => openKpi("total", "Overall Strike Rate") : undefined}
           />
         </div>
 

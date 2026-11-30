@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { readCommercialDashboardView } from '../commercial/commercialDashboardNav';
 import { Plus, Search, Pencil, Trash2, History, ChevronLeft, ChevronRight, Paperclip, Eye, Share2, Link2, Download } from 'lucide-react';
 import { useBilling } from '../../contexts/BillingContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -1385,12 +1386,14 @@ const initialForm = {
 
 const POEntry = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const { commercialPOs, setCommercialPOs, setInvoices, billingError, clearBillingError } = useBilling();
   const { user, userProfile } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [listPoBasisFilter, setListPoBasisFilter] = useState('');
   const [manpowerBillingTypeFilter, setManpowerBillingTypeFilter] = useState('');
+  const [dashboardView, setDashboardView] = useState(() => readCommercialDashboardView(location.state));
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState(null);
   const [formData, setFormData] = useState(initialForm);
@@ -1617,10 +1620,23 @@ const POEntry = () => {
     );
   };
 
+  useEffect(() => {
+    const next = readCommercialDashboardView(location.state);
+    if (next) setDashboardView(next);
+  }, [location.state]);
+
+  const clearDashboardView = () => {
+    setDashboardView(null);
+    navigate(location.pathname, { replace: true, state: null });
+  };
+
   const filteredList = useMemo(() => {
     // Hide supplementary/mock POs from PO Entry UI — only manage the parent PO here.
     const base = commercialPOs.filter((p) => !p.isSupplementary);
     let list = base;
+    if (dashboardView?.idSet?.size) {
+      list = list.filter((p) => dashboardView.idSet.has(String(p.id)));
+    }
     if (departmentFilter) {
       list = list.filter((p) => poDepartmentLabel(p) === departmentFilter);
     }
@@ -1642,7 +1658,7 @@ const POEntry = () => {
         p.locationName?.toLowerCase().includes(s) ||
         p.siteId?.toLowerCase().includes(s)
     );
-  }, [commercialPOs, searchTerm, departmentFilter, manpowerBillingTypeFilter, listPoBasisFilter]);
+  }, [commercialPOs, searchTerm, departmentFilter, manpowerBillingTypeFilter, listPoBasisFilter, dashboardView]);
 
   const sortedFilteredList = useMemo(() => {
     const dir = sortConfig.direction === 'asc' ? 1 : -1;
@@ -2539,6 +2555,21 @@ const POEntry = () => {
               Dismiss
             </button>
           ) : null}
+        </div>
+      ) : null}
+      {dashboardView ? (
+        <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <p className="min-w-0">
+            Showing <strong>{dashboardView.label}</strong> from Commercial Dashboard
+            {dashboardView.ids?.length ? ` · ${dashboardView.ids.length} record(s)` : ""}.
+          </p>
+          <button
+            type="button"
+            onClick={clearDashboardView}
+            className="shrink-0 text-sky-800 font-medium underline"
+          >
+            Clear filter
+          </button>
         </div>
       ) : null}
       <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-sm text-emerald-950">
