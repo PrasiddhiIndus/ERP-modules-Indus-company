@@ -1,35 +1,17 @@
 import { useLocation } from "react-router-dom";
 import { viewFromPath } from "../indus/IndusPayrollPage";
-import DashboardPage from "./DashboardPage";
-import ProcessSalaryPage from "./ProcessSalaryPage";
-import EmployeeMasterPage from "./EmployeeMasterPage";
-import HeldSalaryPage from "./HeldSalaryPage";
-import LoansRecoveriesPage from "./LoansRecoveriesPage";
-import RevisionsPage from "./RevisionsPage";
-import ReportsPage from "./ReportsPage";
-import RegistersPage from "./RegistersPage";
-import StatutoryMastersPage from "./StatutoryMastersPage";
-import SiteSetupPage from "./SiteSetupPage";
-import SalaryComponentsPage from "./SalaryComponentsPage";
-import FormulaMasterPage from "./FormulaMasterPage";
+import PayrollDesk from "../desk/PayrollDesk";
+import { PayrollDemoProvider } from "../desk/PayrollDemoContext";
 
-const PAGES = {
-  dashboard: DashboardPage,
-  process: ProcessSalaryPage,
-  employees: EmployeeMasterPage,
-  held: HeldSalaryPage,
-  loans: LoansRecoveriesPage,
-  revisions: RevisionsPage,
-  reports: ReportsPage,
-  compliance: RegistersPage,
-  masters: StatutoryMastersPage,
-  setup: SiteSetupPage,
-  components: SalaryComponentsPage,
-  formulas: FormulaMasterPage,
-};
-
+/**
+ * HR Site › Payroll. Frontend demo: the month, sites, and salary sheets
+ * stay in this browser session. Other ERP modules are not involved.
+ */
 export default function PayrollPages() {
   const view = viewFromPath(useLocation().pathname);
-  const Page = PAGES[view] || DashboardPage;
-  return <Page />;
+  return (
+    <PayrollDemoProvider>
+      <PayrollDesk view={view} />
+    </PayrollDemoProvider>
+  );
 }

@@ -100,6 +100,14 @@
 .indus-payroll .p-ok{background:var(--okbg);color:var(--ok)}.indus-payroll .p-warn{background:var(--warnbg);color:var(--warn)}.indus-payroll .p-bad{background:var(--badbg);color:var(--bad)}.indus-payroll .p-mute{background:var(--mutebg);color:var(--mute)}.indus-payroll .p-pri{background:var(--pri2);color:var(--pri-fg)}
 .indus-payroll .tag{display:inline-block;font-size:11px;font-weight:550;color:var(--ink2);background:var(--mutebg);border-radius:5px;padding:1px 6px;white-space:nowrap}
 .indus-payroll .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:16px}
+.indus-payroll .modcard{margin-bottom:16px}
+.indus-payroll .modsec{margin:12px 0 6px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3)}
+.indus-payroll .modsec:first-of-type{margin-top:0}
+.indus-payroll .modgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-bottom:4px}
+.indus-payroll .modbtn{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:12px 14px;cursor:pointer;font:inherit;color:var(--ink)}
+.indus-payroll .modbtn:hover{border-color:var(--pri);background:var(--pri2)}
+.indus-payroll .modbtn b{display:block;font-size:14px}
+.indus-payroll .modbtn span{display:block;margin-top:3px;color:var(--ink3);font-size:12.5px;font-weight:400}
 .indus-payroll .kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;box-shadow:var(--sh)}
 .indus-payroll .kpi .l{font-size:12px;color:var(--ink2);font-weight:550}.indus-payroll .kpi .v{font-size:22px;font-weight:650;margin-top:6px;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 .indus-payroll .kpi .s{font-size:12px;color:var(--ink3);margin-top:2px}
