@@ -1,11 +1,12 @@
 /**
  * Finance module — Supabase `finance` schema.
- * Expose `finance` in Supabase Dashboard → Settings → API → Exposed schemas.
+ * Ops (not users): expose `finance` under API → Exposed schemas after finance migrations.
  */
 import { supabase } from "../lib/supabase";
 import { isSupabaseEnvConfigured } from "../lib/supabaseConfig";
 import { enrichFinanceDataset } from "../pages/finance/api/financeEnrichment";
 import { safeDeleteChildHead, safeDeleteParentHead } from "../pages/finance/api/financeHeadSync";
+import { logTechnical, toUserMessage } from "../pages/finance/site-ledger/persistence/userErrors";
 import { slug } from "../pages/finance/lib/formatters";
 import { TOKENS } from "../theme/tokens";
 
@@ -17,12 +18,13 @@ let cacheAt = 0;
 function assertFinanceSupabaseEnv() {
   if (isSupabaseEnvConfigured()) return;
   throw new Error(
-    "Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env, then restart the dev server."
+    "Finance is not available yet. Please contact your system administrator."
   );
 }
 
+/** @deprecated Prefer financeErrorMsg — kept for callers that check the constant name. */
 export const FINANCE_SCHEMA_SETUP_HINT =
-  'Finance schema not exposed. In Supabase Dashboard → Settings → API → Exposed schemas, add "finance". Then apply migrations 20260609120000_finance_schema.sql and 20260609130000_finance_siteledger_columns.sql.';
+  "Finance is not available yet. Please contact your system administrator.";
 
 export function isFinanceSchemaError(error) {
   const msg = String(error?.message || error || "");
@@ -36,20 +38,13 @@ export function isFinanceSchemaError(error) {
   );
 }
 
-/** Clear message for finance DB failures (schema exposure, RLS, etc.). */
+/** User-facing message for finance DB failures. Technical detail goes to the console only. */
 export function financeErrorMsg(error, context = "Finance request") {
-  const msg = error?.message || String(error);
-  const code = error?.code;
+  logTechnical(context, error);
   if (isFinanceSchemaError(error)) {
-    return `${context} failed: ${FINANCE_SCHEMA_SETUP_HINT}`;
+    return `${context} failed: Finance is not available yet. Please contact your system administrator.`;
   }
-  if (/row-level security|RLS|policy/i.test(msg)) {
-    return `${context} failed: Permission denied (RLS). Ensure your user has Finance access and finance migrations are applied.`;
-  }
-  if (code === "23503" || /foreign key|409|conflict/i.test(msg)) {
-    return `${context} failed: This item is still linked to site data. Linked entries were cleared or the head was deactivated instead.`;
-  }
-  return msg || `${context} failed.`;
+  return toUserMessage(error && typeof error === "object" ? error : { message: error }, context);
 }
 
 function table(name) {
@@ -249,95 +244,38 @@ function periodFromDateValue(val) {
   return null;
 }
 
-export async function upsertSite(payload) {
-  const contractStart = payload.contract_start || payload.contractStart || null;
-  const contractEnd = payload.contract_end || payload.contractEnd || null;
-  const row = {
-    name: payload.name?.trim(),
-    service_type: payload.service_type || payload.serviceType || null,
-    work_order_no: payload.work_order_no || payload.workOrderNo || null,
-    contract_start: contractStart,
-    contract_end: contractEnd,
-    contract_start_period: payload.contract_start_period || periodFromDateValue(contractStart),
-    contract_end_period: payload.contract_end_period || periodFromDateValue(contractEnd),
-    status: payload.status || "active",
-    manager_user_id: payload.manager_user_id || null,
-    sort_order: payload.sort_order ?? 0,
-    remarks: payload.remarks || null,
-  };
-  if (payload.code) row.code = payload.code;
-  else if (!payload.id) row.code = slug(payload.name);
-  if (payload.id) row.id = payload.id;
-  const { data, error } = await table("sites").upsert(row).select().single();
-  if (error) throw error;
-  invalidateFinanceCache();
-  return data;
+/*
+ * Site and cost-head writes from the old Finance pages (SitesMaster / RevenueHeads / ExpenseHeads,
+ * none of them routed) are retired: they bypassed Site Setup's revision checks and history.
+ * Sites and heads are managed in Finance → P&L (Site Ledger) → Site Setup. Removing a cost head
+ * stays available below through the safe server-side retire (never deletes figures).
+ */
+export async function upsertSite() {
+  return retiredWrite("upsertSite");
 }
 
-export async function deleteSite(id) {
-  const { error } = await table("sites").delete().eq("id", id);
-  if (error) throw error;
-  invalidateFinanceCache();
+export async function deleteSite() {
+  return retiredWrite("deleteSite");
 }
 
-export async function upsertRevenueHead(payload) {
-  const row = {
-    code: payload.code || slug(payload.label),
-    label: payload.label?.trim(),
-    sign: payload.sign ?? 1,
-    sort_order: payload.sort_order ?? 0,
-    is_active: payload.is_active !== false,
-  };
-  if (payload.id) row.id = payload.id;
-  const { data, error } = await table("revenue_heads").upsert(row).select().single();
-  if (error) throw error;
-  invalidateFinanceCache();
-  return data;
+export async function upsertRevenueHead() {
+  return retiredWrite("upsertRevenueHead");
 }
 
-export async function deleteRevenueHead(id) {
-  const { error } = await table("revenue_heads").delete().eq("id", id);
-  if (error) throw error;
-  invalidateFinanceCache();
+export async function deleteRevenueHead() {
+  return retiredWrite("deleteRevenueHead");
 }
 
-export async function upsertExpenseParentHead(payload) {
-  const row = {
-    code: payload.code || slug(payload.label),
-    label: payload.label?.trim(),
-    color: payload.color || TOKENS.accent,
-    sort_order: payload.sort_order ?? 0,
-    is_active: payload.is_active !== false,
-  };
-  if (payload.id) row.id = payload.id;
-  const { data, error } = await table("expense_parent_heads").upsert(row).select().single();
-  if (error) throw error;
-  invalidateFinanceCache();
-  return data;
+export async function upsertExpenseParentHead() {
+  return retiredWrite("upsertExpenseParentHead");
 }
 
-export async function deleteExpenseParentHead(id) {
-  try {
-    await safeDeleteParentHead(id);
-  } catch (error) {
-    throw new Error(financeErrorMsg(error, "Delete expense parent head"));
-  }
-  invalidateFinanceCache();
+export async function deleteExpenseParentHead() {
+  return retiredWrite("deleteExpenseParentHead");
 }
 
-export async function upsertExpenseChildHead(payload) {
-  const row = {
-    code: payload.code || slug(payload.label),
-    label: payload.label?.trim(),
-    parent_head_id: payload.parent_head_id,
-    sort_order: payload.sort_order ?? 0,
-    is_active: payload.is_active !== false,
-  };
-  if (payload.id) row.id = payload.id;
-  const { data, error } = await table("expense_child_heads").upsert(row).select().single();
-  if (error) throw error;
-  invalidateFinanceCache();
-  return data;
+export async function upsertExpenseChildHead() {
+  return retiredWrite("upsertExpenseChildHead");
 }
 
 export async function deleteExpenseChildHead(id) {
@@ -349,149 +287,41 @@ export async function deleteExpenseChildHead(id) {
   invalidateFinanceCache();
 }
 
-export async function saveSiteStructure(siteId, structureRows) {
-  await table("site_expense_structure").delete().eq("site_id", siteId);
-  if (!structureRows?.length) {
-    invalidateFinanceCache();
-    return [];
-  }
-  const rows = structureRows.map((r, i) => ({
-    site_id: siteId,
-    parent_head_id: r.parent_head_id,
-    child_head_id: r.child_head_id,
-    sort_order: r.sort_order ?? i,
-  }));
-  const { data, error } = await table("site_expense_structure").insert(rows).select();
-  if (error) throw error;
-  invalidateFinanceCache();
-  return data;
+/**
+ * Retired 2026-11-30: these wrote figures / budgets / site structure with delete-all + insert and
+ * no revision check (silent overwrite between users). Finance → P&L (Site Ledger) saves through
+ * save_period_entry_atomic / apply_site_setup_diff instead, and the database no longer accepts
+ * direct writes from the browser (migration 20261130141000). Kept as named exports so an old
+ * import fails loudly instead of writing.
+ */
+function retiredWrite(name) {
+  throw new Error(
+    `${name} is retired: P&L figures, budgets and site structure are saved from Finance → P&L (Site Ledger) only.`,
+  );
 }
 
-export async function upsertBudgetVersion(payload) {
-  const row = {
-    site_id: payload.site_id,
-    effective_from: payload.effective_from,
-    note: payload.note || null,
-    status: payload.status || "active",
-  };
-  if (payload.id) row.id = payload.id;
-  const { data, error } = await table("budget_versions").upsert(row).select().single();
-  if (error) throw error;
-
-  if (payload.revenueLines) {
-    await table("budget_revenue_lines").delete().eq("budget_version_id", data.id);
-    const revRows = Object.entries(payload.revenueLines)
-      .filter(([, v]) => Number(v))
-      .map(([revenueHeadId, amount]) => ({
-        budget_version_id: data.id,
-        revenue_head_id: revenueHeadId,
-        amount: Number(amount),
-      }));
-    if (revRows.length) {
-      const { error: revErr } = await table("budget_revenue_lines").insert(revRows);
-      if (revErr) throw revErr;
-    }
-  }
-
-  if (payload.expenseLines) {
-    await table("budget_expense_lines").delete().eq("budget_version_id", data.id);
-    const expRows = Object.entries(payload.expenseLines)
-      .filter(([, v]) => Number(v))
-      .map(([childHeadId, amount]) => ({
-        budget_version_id: data.id,
-        child_head_id: childHeadId,
-        amount: Number(amount),
-      }));
-    if (expRows.length) {
-      const { error: expErr } = await table("budget_expense_lines").insert(expRows);
-      if (expErr) throw expErr;
-    }
-  }
-
-  invalidateFinanceCache();
-  return data;
+export async function saveSiteStructure() {
+  return retiredWrite("saveSiteStructure");
 }
 
-export async function deleteBudgetVersion(id) {
-  const { error } = await table("budget_versions").delete().eq("id", id);
-  if (error) throw error;
-  invalidateFinanceCache();
+export async function upsertBudgetVersion() {
+  return retiredWrite("upsertBudgetVersion");
 }
 
-export async function savePeriodEntry(siteId, periodKey, { revenueLines = {}, expenseLines = {}, status = "submitted", notes = null } = {}) {
-  const { data: existing } = await table("period_entries")
-    .select("id")
-    .eq("site_id", siteId)
-    .eq("period_key", periodKey)
-    .maybeSingle();
-
-  let entryId = existing?.id;
-  if (!entryId) {
-    const { data: created, error } = await table("period_entries")
-      .insert({ site_id: siteId, period_key: periodKey, status, notes })
-      .select("id")
-      .single();
-    if (error) throw error;
-    entryId = created.id;
-  } else {
-    const { error } = await table("period_entries")
-      .update({ status, notes, updated_at: new Date().toISOString() })
-      .eq("id", entryId);
-    if (error) throw error;
-  }
-
-  await table("revenue_entry_lines").delete().eq("period_entry_id", entryId);
-  await table("expense_entry_lines").delete().eq("period_entry_id", entryId);
-
-  const revRows = Object.entries(revenueLines)
-    .filter(([, v]) => Number(v))
-    .map(([revenueHeadId, amount]) => ({
-      period_entry_id: entryId,
-      revenue_head_id: revenueHeadId,
-      amount: Number(amount),
-    }));
-  if (revRows.length) {
-    const { error } = await table("revenue_entry_lines").insert(revRows);
-    if (error) throw error;
-  }
-
-  const expRows = Object.entries(expenseLines)
-    .filter(([, v]) => Number(v))
-    .map(([childHeadId, amount]) => ({
-      period_entry_id: entryId,
-      child_head_id: childHeadId,
-      amount: Number(amount),
-    }));
-  if (expRows.length) {
-    const { error } = await table("expense_entry_lines").insert(expRows);
-    if (error) throw error;
-  }
-
-  invalidateFinanceCache();
-  return entryId;
+export async function deleteBudgetVersion() {
+  return retiredWrite("deleteBudgetVersion");
 }
 
-export async function upsertCostAllocation(payload) {
-  const row = {
-    site_id: payload.site_id,
-    child_head_id: payload.child_head_id,
-    total_amount: Number(payload.total_amount),
-    start_period: payload.start_period,
-    months: Number(payload.months),
-    spread_mode: payload.spread_mode || "fixed",
-    note: payload.note || null,
-  };
-  if (payload.id) row.id = payload.id;
-  const { data, error } = await table("cost_allocations").upsert(row).select().single();
-  if (error) throw error;
-  invalidateFinanceCache();
-  return data;
+export async function savePeriodEntry() {
+  return retiredWrite("savePeriodEntry");
 }
 
-export async function deleteCostAllocation(id) {
-  const { error } = await table("cost_allocations").delete().eq("id", id);
-  if (error) throw error;
-  invalidateFinanceCache();
+export async function upsertCostAllocation() {
+  return retiredWrite("upsertCostAllocation");
+}
+
+export async function deleteCostAllocation() {
+  return retiredWrite("deleteCostAllocation");
 }
 
 export async function updateSettings(key, value) {

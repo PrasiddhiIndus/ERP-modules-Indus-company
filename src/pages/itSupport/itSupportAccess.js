@@ -182,7 +182,7 @@ function firstHardwareLanding(hardware) {
   if (hardware.canDashboard) return supportTypePath("hardware");
   if (hardware.canRaise) return supportTypePath("hardware", "raise");
   if (hardware.canQueue) return supportTypePath("hardware", "queue");
-  if (hardware.canMasters) return "/app/it-support/masters";
+  if (hardware.canMasters) return supportTypePath("hardware", "masters");
   if (hardware.canReports) return "/app/it-support/reports";
   if (hardware.canMyTickets) return "/app/it-support/my";
   return "/app/it-support/my";

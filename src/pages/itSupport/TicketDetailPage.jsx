@@ -41,6 +41,7 @@ import {
   getTicketDetail,
   IT_SUPPORT_MAX_FILE_BYTES,
   listAgents,
+  markTicketViewed,
   reopenTicket,
   setPriority,
   subscribeItSupportRealtime,
@@ -121,7 +122,9 @@ export default function TicketDetailPage() {
             normalizeSupportType(detail?.ticket?.support_type)
           ).canAdmin;
         if (detailAgent && !agentsLoadedRef.current) {
-          const a = await listAgents();
+          const a = await listAgents({
+            supportType: normalizeSupportType(detail?.ticket?.support_type),
+          });
           setAgents(a);
           agentsLoadedRef.current = true;
         }
@@ -139,6 +142,25 @@ export default function TicketDetailPage() {
     agentsLoadedRef.current = false;
     load({ silent: false });
   }, [load]);
+
+  // Opening a ticket marks it viewed and clears related unread notifications.
+  useEffect(() => {
+    if (!id || !user?.id) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        await markTicketViewed(id);
+      } catch {
+        /* best-effort */
+      }
+      if (!cancelled) {
+        window.dispatchEvent(new CustomEvent("it-support-notifications-refresh"));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, user?.id]);
 
   useEffect(() => {
     if (!id) return undefined;

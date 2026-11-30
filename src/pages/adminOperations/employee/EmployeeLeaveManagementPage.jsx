@@ -4,6 +4,7 @@ import {
   SectionCard,
   DenseTable,
   FilterBar,
+  Modal,
   TinyInput,
   TinySelect,
   StatusChip,
@@ -22,6 +23,7 @@ import {
   fetchLeaveBalancesForYear,
   fetchLeaveUsageBreakdownFromDailyRegister,
   fetchPlEncashPrefs,
+  fetchUsedLeaveDatesForEmployee,
   getUsedLeaveForMonth,
   getUsedLeaveThroughMonth,
   formatLeaveBalanceError,
@@ -34,6 +36,7 @@ import {
   upsertPlEncashPrefs,
 } from "../../../lib/leaveManagement";
 import { isSupabaseRealtimeEnabled } from "../../../lib/supabaseConfig";
+import { formatDateDdMmYyyy } from "../../../utils/dateDisplay";
 
 const YEAR_DEFAULT = new Date().getFullYear();
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
@@ -66,6 +69,16 @@ function leaveLedgerAsOfDate(year, month) {
 
 function ledgerMonthLabel(month) {
   return LEDGER_MONTH_OPTIONS.find((opt) => Number(opt.value) === Number(month))?.label || "";
+}
+
+function fmtUsedDays(v) {
+  if (v == null) return "—";
+  const n = Number(v || 0);
+  return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : "—";
+}
+
+function usedLeaveBoxTone() {
+  return "border-rose-200 bg-rose-50/80";
 }
 const LEAVE_TABS = [
   { id: "overview", label: "Overview & Rules" },
@@ -291,6 +304,10 @@ export function EmployeeLeaveManagementPage() {
   const [ledgerEditSaving, setLedgerEditSaving] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [realtimeLive, setRealtimeLive] = useState(false);
+  const [usedDatesPopup, setUsedDatesPopup] = useState(null);
+  const [usedDateRows, setUsedDateRows] = useState([]);
+  const [usedDatesLoading, setUsedDatesLoading] = useState(false);
+  const [usedDatesError, setUsedDatesError] = useState("");
 
   const loadBalances = useCallback(async ({ syncUsage = false, showLoading = syncUsage } = {}) => {
     try {
@@ -708,8 +725,46 @@ export function EmployeeLeaveManagementPage() {
     [balanceByCode, ledgerSubTab, year]
   );
 
+  const openUsedLeaveDates = useCallback(
+    async (row, leaveType) => {
+      const empCode = normalizeAttendanceEmpCode(row?.empCode);
+      if (!empCode || !leaveType?.key) return;
+      setUsedDatesPopup({
+        empCode,
+        employeeName: row.employeeName || "—",
+        leaveTypeKey: leaveType.key,
+        leaveTypeLabel: leaveType.label,
+      });
+      setUsedDateRows([]);
+      setUsedDatesError("");
+      setUsedDatesLoading(true);
+      try {
+        const rows = await fetchUsedLeaveDatesForEmployee(supabase, {
+          year,
+          empCode,
+          leaveTypeKey: leaveType.key,
+          month: selectedLedgerMonth || 0,
+        });
+        setUsedDateRows(rows || []);
+      } catch (e) {
+        setUsedDatesError(formatLeaveBalanceError(e) || "Failed to load used leave dates");
+        setUsedDateRows([]);
+      } finally {
+        setUsedDatesLoading(false);
+      }
+    },
+    [selectedLedgerMonth, year]
+  );
+
+  const closeUsedLeaveDates = useCallback(() => {
+    setUsedDatesPopup(null);
+    setUsedDateRows([]);
+    setUsedDatesError("");
+    setUsedDatesLoading(false);
+  }, []);
+
   const numCol = useCallback(
-    (key, label, minW = "min-w-[100px]") => ({
+    (key, label, minW = "min-w-[100px]", { clickableUsed = false, leaveType = null } = {}) => ({
       key,
       label: sortLabel(label, key),
       render: (r) => {
@@ -725,12 +780,35 @@ export function EmployeeLeaveManagementPage() {
             />
           );
         }
+        const value = Number(r[key] ?? 0);
+        if (clickableUsed && leaveType && value > 0) {
+          return (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void openUsedLeaveDates(r, leaveType);
+              }}
+              className="mx-auto inline-flex min-w-[2rem] items-center justify-center rounded px-1 text-[11px] font-semibold tabular-nums text-accent underline-offset-2 hover:bg-accent/10 hover:underline"
+              title={`View ${leaveType.label} used dates`}
+            >
+              {fmtNum(value)}
+            </button>
+          );
+        }
         return fmtNum(r[key]);
       },
       headerClassName: `!text-center ${minW}`,
       cellClassName: `text-center tabular-nums ${minW}`,
     }),
-    [ledgerEditDraft, ledgerEditSaving, ledgerEditingId, sortLabel, updateLedgerDraftField]
+    [
+      ledgerEditDraft,
+      ledgerEditSaving,
+      ledgerEditingId,
+      openUsedLeaveDates,
+      sortLabel,
+      updateLedgerDraftField,
+    ]
   );
 
   const ledgerEmployeeColumns = useMemo(
@@ -827,7 +905,10 @@ export function EmployeeLeaveManagementPage() {
   const ledgerLeaveColumnsForTab = useCallback(
     (tabId) =>
       LEDGER_LEAVE_TYPES.filter((t) => t.key !== "coff").map((t) =>
-        numCol(`${LEDGER_TAB_PREFIX[tabId]}_${t.key}`, t.label, "min-w-[72px]")
+        numCol(`${LEDGER_TAB_PREFIX[tabId]}_${t.key}`, t.label, "min-w-[72px]", {
+          clickableUsed: tabId === "used",
+          leaveType: t,
+        })
       ),
     [numCol]
   );
@@ -852,10 +933,10 @@ export function EmployeeLeaveManagementPage() {
       ? "Opening leave balances by type. Inactive employees appear through the month after their leaving date. Click Edit on a row to change values inline, then Save."
       : "Opening leave balances by type (read-only). Inactive employees appear through the month after their leaving date.",
     used: selectedLedgerMonth
-      ? `Leave days used in ${ledgerMonthName} ${year} (from the attendance register). Inactive employees appear through the month after their leaving date.`
+      ? `Leave days used in ${ledgerMonthName} ${year} (from the attendance register). Click a used total to see the dates. Inactive employees appear through the month after their leaving date.`
       : canEditBalances
-      ? "Leave days used during the year. Inactive employees appear through the month after their leaving date. Click Edit on a row to adjust values inline, then Save."
-      : "Leave days used during the year (read-only; updates automatically from the attendance register). Inactive employees appear through the month after their leaving date.",
+      ? "Leave days used during the year. Click a used total to see the dates. Inactive employees appear through the month after their leaving date. Click Edit on a row to adjust values inline, then Save."
+      : "Leave days used during the year (read-only; updates automatically from the attendance register). Click a used total to see the dates. Inactive employees appear through the month after their leaving date.",
     balance: selectedLedgerMonth
       ? `Leave remaining at the end of ${ledgerMonthName} ${year} (opening minus used from January through ${ledgerMonthName}). Inactive employees appear through the month after their leaving date.`
       : canEditBalances
@@ -1186,6 +1267,64 @@ export function EmployeeLeaveManagementPage() {
                 onClose={() => setImportOpen(false)}
                 onImported={handleImportComplete}
               />
+              <Modal
+                open={!!usedDatesPopup}
+                onClose={closeUsedLeaveDates}
+                title={
+                  usedDatesPopup
+                    ? `${usedDatesPopup.leaveTypeLabel} used dates · ${usedDatesPopup.employeeName} (${usedDatesPopup.empCode})`
+                    : "Used leave dates"
+                }
+                widthClass="max-w-4xl"
+              >
+                <p className="text-[11px] text-ink-muted mb-3">
+                  One box per day this leave was used
+                  {selectedLedgerMonth
+                    ? ` in ${ledgerMonthLabel(selectedLedgerMonth)} ${year}`
+                    : ` in ${year}`}
+                  , from the attendance register (same source as the Used total).
+                </p>
+                {usedDatesError ? (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                    {usedDatesError}
+                  </div>
+                ) : null}
+                {usedDatesLoading ? (
+                  <div className="py-8 text-center text-xs text-gray-500">Loading used leave dates…</div>
+                ) : usedDateRows.length === 0 && !usedDatesError ? (
+                  <div className="py-8 text-center text-xs text-gray-500">
+                    No {usedDatesPopup?.leaveTypeLabel || "leave"} used
+                    {selectedLedgerMonth
+                      ? ` in ${ledgerMonthLabel(selectedLedgerMonth)} ${year}`
+                      : ` in ${year}`}{" "}
+                    for this employee.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                    {usedDateRows.map((entry) => (
+                      <div
+                        key={`${entry.registerDate}|${entry.mark}`}
+                        className={`rounded-lg border px-2.5 py-2 shadow-sm ${usedLeaveBoxTone()}`}
+                      >
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                          Used date
+                        </p>
+                        <p className="mt-0.5 text-sm font-semibold tabular-nums text-ink-strong">
+                          {entry.registerDate ? formatDateDdMmYyyy(entry.registerDate) : "—"}
+                        </p>
+                        <p className="mt-1.5 text-xs font-medium text-ink-strong">
+                          {usedDatesPopup?.leaveTypeLabel || "Leave"} ·{" "}
+                          <span className="tabular-nums">{fmtUsedDays(entry.days)}</span>
+                          {Number(entry.days) === 0.5 ? " day" : " day(s)"}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <StatusChip label={entry.mark || "—"} severity="critical" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Modal>
               <Pager
                 totalRows={ledgerRows.length}
                 pageSize={balancesPageSize}

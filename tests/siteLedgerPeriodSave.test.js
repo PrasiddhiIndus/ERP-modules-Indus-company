@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   coercePeriodAmount,
   formatPeriodFigureSaveError,
@@ -55,14 +55,20 @@ describe('formatPeriodFigureSaveError', () => {
     expect(formatPeriodFigureSaveError({ message: 'row-level security policy' })).toMatch(/permission/i);
     expect(formatPeriodFigureSaveError({ message: 'Expense cost lines not saved — sync Site Setup first: x' })).toMatch(/Site Setup/i);
     expect(formatPeriodFigureSaveError({ message: 'Site "ABC" is not saved yet — retry in a moment' })).toMatch(/not saved yet/i);
-    expect(formatPeriodFigureSaveError({ message: 'Could not find the function replace_period_entry_lines' })).toMatch(/RPC|migration/i);
+    expect(formatPeriodFigureSaveError({ message: 'Could not find the function replace_period_entry_lines' })).toMatch(/database|administrator/i);
     expect(formatPeriodFigureSaveError({ message: 'Failed to fetch' })).toMatch(/network/i);
-    expect(formatPeriodFigureSaveError({ message: 'something else' })).toBe('something else');
+    // An unknown, non-technical message is shown in context, never as raw database text.
+    expect(formatPeriodFigureSaveError({ message: 'something else' })).toBe('Figure save failed: something else');
+    expect(formatPeriodFigureSaveError({ message: 'something else' })).not.toMatch(/database has not been prepared/i);
   });
 
-  it('uses schema hint only for true schema exposure errors', () => {
+  it('schema exposure errors get a plain message (technical hint goes to the log)', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const msg = formatPeriodFigureSaveError({ message: 'Invalid schema: schema must be one of...' });
-    expect(msg).toMatch(/Exposed schemas|finance/i);
+    expect(msg).toMatch(/database has not been prepared/i);
+    expect(msg).not.toMatch(/Exposed schemas|Invalid schema/i);
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it('does not double-wrap an already formatted message', () => {
