@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   Area,
   AreaChart,
@@ -20,13 +20,11 @@ import {
   Loader2,
   Plus,
   RefreshCw,
-  ShieldCheck,
   Users,
 } from "lucide-react";
 import { useBilling } from "../../contexts/BillingContext";
 import { supabase } from "../../lib/supabase";
-import { formatDateDdMmYyyy } from "../../utils/dateDisplay";
-import { PageTaskHeader, SectionCard, KpiTile } from "../../components/erpUi";
+import { PageTaskHeader, SectionCard, KpiTile, CollapsibleHelp } from "../../components/erpUi";
 import ManpowerEnquiryPreviewModal, { verticalTone } from "./components/ManpowerEnquiryPreviewModal";
 import {
   INQUIRY_DB_COLUMNS,
@@ -35,6 +33,7 @@ import {
 import {
   STATUS_CHART_COLORS,
   VERTICAL_COLORS,
+  collectEnquiryIdsForDashboardKpi,
   computeDashboardStats,
   countByMonth,
   countByStatus,
@@ -47,9 +46,14 @@ import {
   getCommercialTimelineSettings,
   saveCommercialTimelineSettings,
 } from "./utils/commercialTimelineSettings";
+import {
+  collectPoIdsForDashboardKpi,
+  openCommercialDashboardView,
+} from "../commercial/commercialDashboardNav";
 
 const MANPOWER_BASE = "/app/commercial/manpower-training/manpower-management";
 const MT_BASE = "/app/commercial/manpower-training";
+const PO_ENTRY_PATH = `${MT_BASE}/po-entry`;
 const PRESET_REMINDER_DAYS = [15, 7, 3, 1];
 
 const normalizeStatus = (value) => String(value || "").trim().toLowerCase();
@@ -96,6 +100,7 @@ function QuickActionLink({ to, label, hint, icon: Icon, tone }) {
 }
 
 const CommercialMtDashboard = () => {
+  const navigate = useNavigate();
   const { commercialPOs } = useBilling();
   const [enquiries, setEnquiries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -172,6 +177,26 @@ const CommercialMtDashboard = () => {
 
   const statusTotal = useMemo(() => statusData.reduce((sum, d) => sum + d.value, 0), [statusData]);
 
+  const openPoKpi = useCallback(
+    (kpiKey, label) => {
+      openCommercialDashboardView(navigate, PO_ENTRY_PATH, {
+        label,
+        ids: collectPoIdsForDashboardKpi(commercialPOs, kpiKey),
+      });
+    },
+    [commercialPOs, navigate]
+  );
+
+  const openEnquiryKpi = useCallback(
+    (kpiKey, label) => {
+      openCommercialDashboardView(navigate, MANPOWER_BASE, {
+        label,
+        ids: collectEnquiryIdsForDashboardKpi(enquiries, kpiKey),
+      });
+    },
+    [enquiries, navigate]
+  );
+
   const pendingApprovalRows = useMemo(() => {
     return enquiries
       .filter((row) => {
@@ -187,45 +212,6 @@ const CommercialMtDashboard = () => {
       })
       .slice(0, 8);
   }, [enquiries]);
-
-  const recentActivity = useMemo(() => {
-    const enquiryItems = enquiries.slice(0, 6).map((row) => {
-      const fields = getExcelInquiryFields(row);
-      return {
-        id: `enq-${row.id}`,
-        title: `${row.status || "Pending"} enquiry · ${fields.clientName || row.enquiry_number || "Enquiry"}`,
-        meta: [row.enquiry_number, fields.vertical].filter(Boolean).join(" · "),
-        when: row.updated_at || row.created_at,
-        tone:
-          String(row.status || "").toLowerCase() === "approved"
-            ? "bg-emerald-100 text-emerald-700"
-            : String(row.status || "").toLowerCase() === "rejected"
-              ? "bg-rose-100 text-rose-700"
-              : "bg-amber-100 text-amber-800",
-      };
-    });
-
-    const poItems = (commercialPOs || []).slice(0, 4).map((po) => {
-      const status = normalizeStatus(po.approvalStatus ?? po.approval_status) || "draft";
-      return {
-        id: `po-${po.id}`,
-        title: `PO/WO ${status.replace(/_/g, " ")} · ${po.clientName || po.client_name || po.poWoNumber || "Contract"}`,
-        meta: po.poWoNumber || po.po_wo_number || "",
-        when: po.updatedAt || po.updated_at || po.createdAt || po.created_at,
-        tone:
-          status === "approved"
-            ? "bg-emerald-100 text-emerald-700"
-            : status === "rejected"
-              ? "bg-rose-100 text-rose-700"
-              : "bg-sky-100 text-sky-700",
-      };
-    });
-
-    return [...enquiryItems, ...poItems]
-      .filter((item) => item.when)
-      .sort((a, b) => new Date(b.when) - new Date(a.when))
-      .slice(0, 8);
-  }, [enquiries, commercialPOs]);
 
   const reminderSet = useMemo(() => new Set(timelineSettings.reminderDays || []), [timelineSettings]);
 
@@ -270,24 +256,24 @@ const CommercialMtDashboard = () => {
 
   if (loading) {
     return (
-      <div className="flex min-h-[40vh] items-center justify-center p-6 text-gray-500">
-        <Loader2 className="mr-2 h-5 w-5 animate-spin text-purple-600" />
+      <div className="flex min-h-[40vh] items-center justify-center p-6 text-ink-muted">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin text-accent" />
         Loading commercial overview…
       </div>
     );
   }
 
   return (
-    <div className="space-y-4 p-4 sm:p-6">
+    <div className="erp-page-stack p-4 sm:p-6">
       <PageTaskHeader
-        title="Commercial Dashboard"
-        subtitle="Manpower / Training — PO/WO, enquiries, and bid-deadline reminders."
+        title="Overview"
+        subtitle="Contracts, enquiries, and bid deadlines for Manpower / Training."
       >
         <button
           type="button"
           onClick={() => loadEnquiries({ silent: true })}
           disabled={refreshing}
-          className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+          className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-ink-secondary hover:bg-surface-sunken disabled:opacity-50"
         >
           <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
           Refresh
@@ -295,67 +281,76 @@ const CommercialMtDashboard = () => {
       </PageTaskHeader>
 
       {error ? (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{error}</p>
+        <p className="rounded-lg border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
+          {error}
+        </p>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-4">
-        <KpiTile
-          label="PO / WO Created"
-          value={String(poStats.total)}
-          sub={formatInrCompact(poStats.totalValue)}
-          tone="border-sky-100"
-        />
-        <KpiTile
-          label="PO / WO Approved"
-          value={String(poStats.approved)}
-          sub={formatInrCompact(poStats.approvedValue)}
-          tone="border-emerald-100"
-        />
-        <KpiTile
-          label="Awaiting Approval"
-          value={String(poStats.sent + enquiryStats.pending)}
-          sub={`${poStats.sent} PO · ${enquiryStats.pending} enquiries`}
-          tone="border-amber-100"
-        />
-        <KpiTile
-          label="Total Enquiries"
-          value={String(enquiryStats.total)}
-          sub={`${enquiryStats.approved} approved · ${enquiryStats.rejected} regretted`}
-          tone="border-purple-100"
-        />
-      </div>
+      <section className="space-y-2">
+        <p className="type-mono-caption text-ink-muted px-0.5">Contracts</p>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          <KpiTile
+            label="PO / WO Created"
+            value={String(poStats.total)}
+            sub={formatInrCompact(poStats.totalValue)}
+            tone="border-sky-100"
+            onClick={poStats.total > 0 ? () => openPoKpi("total", "PO / WO Created") : undefined}
+          />
+          <KpiTile
+            label="PO / WO Approved"
+            value={String(poStats.approved)}
+            sub={formatInrCompact(poStats.approvedValue)}
+            tone="border-emerald-100"
+            onClick={poStats.approved > 0 ? () => openPoKpi("approved", "PO / WO Approved") : undefined}
+          />
+          <KpiTile
+            label="Sent for Approval"
+            value={String(poStats.sent)}
+            sub={`${poStats.draft} draft · ${poStats.rejected} rejected`}
+            tone="border-amber-100"
+            onClick={poStats.sent > 0 ? () => openPoKpi("sent", "Sent for Approval") : undefined}
+          />
+        </div>
+      </section>
 
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-4">
-        <KpiTile
-          label="Overdue Enquiries"
-          value={String(enquiryStats.overdue)}
-          sub="Past submission deadline"
-          tone="border-rose-100"
-        />
-        <KpiTile
-          label="Due in 7 Days"
-          value={String(enquiryStats.dueSoon)}
-          sub="Open enquiries nearing due"
-          tone="border-orange-100"
-        />
-        <KpiTile
-          label="Pipeline Value"
-          value={formatInrCompact(enquiryStats.totalValue)}
-          sub="Approx. value (WO taxes)"
-          tone="border-indigo-100"
-        />
-        <KpiTile
-          label="Manpower Headcount"
-          value={String(enquiryStats.totalManpower || 0)}
-          sub={`${enquiryStats.unassigned || 0} unassigned enquiries`}
-          tone="border-teal-100"
-        />
-      </div>
+      <section className="space-y-2">
+        <p className="type-mono-caption text-ink-muted px-0.5">Enquiries</p>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <KpiTile
+            label="Total Enquiries"
+            value={String(enquiryStats.total)}
+            sub={`${enquiryStats.approved} approved · ${enquiryStats.rejected} regretted`}
+            tone="border-purple-100"
+            onClick={enquiryStats.total > 0 ? () => openEnquiryKpi("total", "Total Enquiries") : undefined}
+          />
+          <KpiTile
+            label="Overdue"
+            value={String(enquiryStats.overdue)}
+            sub="Past submission deadline"
+            tone="border-rose-100"
+            onClick={enquiryStats.overdue > 0 ? () => openEnquiryKpi("overdue", "Overdue Enquiries") : undefined}
+          />
+          <KpiTile
+            label="Due in 7 Days"
+            value={String(enquiryStats.dueSoon)}
+            sub="Open enquiries nearing due"
+            tone="border-orange-100"
+            onClick={enquiryStats.dueSoon > 0 ? () => openEnquiryKpi("dueSoon", "Due in 7 Days") : undefined}
+          />
+          <KpiTile
+            label="Pipeline Value"
+            value={formatInrCompact(enquiryStats.totalValue)}
+            sub="Approx. value (WO taxes)"
+            tone="border-indigo-100"
+            onClick={enquiryStats.total > 0 ? () => openEnquiryKpi("total", "Pipeline Value") : undefined}
+          />
+        </div>
+      </section>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <SectionCard title="Enquiry Status" right={<span className="text-[11px] text-gray-500">{statusTotal} total</span>}>
+        <SectionCard title="Enquiry Status" right={<span className="text-[11px] text-ink-muted">{statusTotal} total</span>}>
           {statusData.length === 0 ? (
-            <p className="py-8 text-center text-sm text-gray-500">No enquiry data yet.</p>
+            <p className="py-8 text-center text-sm text-ink-muted">No enquiry data yet.</p>
           ) : (
             <div className="flex flex-col items-center gap-4 sm:flex-row">
               <div className="relative h-52 w-full max-w-[220px]">
@@ -370,8 +365,8 @@ const CommercialMtDashboard = () => {
                   </PieChart>
                 </ResponsiveContainer>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-xl font-bold tabular-nums text-gray-900">{statusTotal}</span>
-                  <span className="text-[10px] text-gray-500">Total</span>
+                  <span className="text-xl font-bold tabular-nums text-ink">{statusTotal}</span>
+                  <span className="text-[10px] text-ink-muted">Total</span>
                 </div>
               </div>
               <ul className="w-full space-y-2 sm:flex-1">
@@ -379,11 +374,11 @@ const CommercialMtDashboard = () => {
                   const pct = statusTotal ? ((item.value / statusTotal) * 100).toFixed(1) : "0.0";
                   return (
                     <li key={item.name} className="flex items-center justify-between gap-3 text-xs">
-                      <span className="inline-flex items-center gap-2 text-gray-700">
+                      <span className="inline-flex items-center gap-2 text-ink-secondary">
                         <span className="h-2 w-2 rounded-full" style={{ backgroundColor: item.fill }} />
                         {item.name}
                       </span>
-                      <span className="font-medium tabular-nums text-gray-900">
+                      <span className="font-medium tabular-nums text-ink">
                         {item.value} · {pct}%
                       </span>
                     </li>
@@ -396,7 +391,7 @@ const CommercialMtDashboard = () => {
 
         <SectionCard title="Enquiry Monthly Trend">
           {trendData.length === 0 ? (
-            <p className="py-8 text-center text-sm text-gray-500">No monthly trend available yet.</p>
+            <p className="py-8 text-center text-sm text-ink-muted">No monthly trend available yet.</p>
           ) : (
             <div className="h-52 w-full">
               <ResponsiveContainer width="100%" height="100%">
@@ -424,35 +419,40 @@ const CommercialMtDashboard = () => {
           className="xl:col-span-2"
           title="Pending Approvals"
           right={
-            <Link to={MANPOWER_BASE} className="text-[11px] font-medium text-purple-700 hover:underline">
-              View all enquiries
-            </Link>
+            <button
+              type="button"
+              onClick={() => openEnquiryKpi("pending", "Pending Enquiries")}
+              disabled={enquiryStats.pending <= 0}
+              className="text-[11px] font-medium text-accent hover:underline disabled:opacity-40 disabled:no-underline"
+            >
+              Open filtered list
+            </button>
           }
         >
           {pendingApprovalRows.length === 0 ? (
-            <p className="py-8 text-center text-sm text-gray-500">No pending enquiries.</p>
+            <p className="py-8 text-center text-sm text-ink-muted">No pending enquiries.</p>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-gray-200">
-              <table className="w-full min-w-[720px] text-left text-xs">
-                <thead className="border-b border-gray-200 bg-gray-50 text-[11px] uppercase tracking-wide text-gray-600">
+            <div className="overflow-x-auto rounded-lg border border-border">
+              <table className="w-full min-w-[640px] text-left text-xs">
+                <thead className="border-b border-border bg-surface-sunken text-[11px] uppercase tracking-wide text-ink-muted">
                   <tr>
                     <th className="px-3 py-2.5 font-semibold">Enquiry ID</th>
-                    <th className="px-3 py-2.5 font-semibold">Client Name</th>
+                    <th className="px-3 py-2.5 font-semibold">Client</th>
                     <th className="px-3 py-2.5 font-semibold">Type</th>
                     <th className="px-3 py-2.5 font-semibold">Pending Since</th>
                     <th className="px-3 py-2.5 font-semibold">Assigned To</th>
                     <th className="px-3 py-2.5 text-center font-semibold">Preview</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100 bg-white">
+                <tbody className="divide-y divide-border/60 bg-surface">
                   {pendingApprovalRows.map((row) => {
                     const fields = getExcelInquiryFields(row);
                     const pendingDays = daysSince(fields.receivedDate || row.created_at);
                     const urgent = (pendingDays ?? 0) >= 5;
                     return (
-                      <tr key={row.id} className="hover:bg-purple-50/40">
-                        <td className="px-3 py-2.5 font-medium text-purple-700">{row.enquiry_number || "—"}</td>
-                        <td className="px-3 py-2.5 text-gray-800">{fields.clientName || "—"}</td>
+                      <tr key={row.id} className="hover:bg-accent-soft/40">
+                        <td className="px-3 py-2.5 font-medium text-accent">{row.enquiry_number || "—"}</td>
+                        <td className="px-3 py-2.5 text-ink">{fields.clientName || "—"}</td>
                         <td className="px-3 py-2.5">
                           <span
                             className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium ${verticalTone(fields.vertical || "")}`}
@@ -460,16 +460,16 @@ const CommercialMtDashboard = () => {
                             {fields.vertical || "—"}
                           </span>
                         </td>
-                        <td className={`px-3 py-2.5 tabular-nums ${urgent ? "font-semibold text-rose-600" : "text-gray-700"}`}>
+                        <td className={`px-3 py-2.5 tabular-nums ${urgent ? "font-semibold text-critical" : "text-ink-secondary"}`}>
                           {pendingDays == null ? "—" : `${pendingDays} day${pendingDays === 1 ? "" : "s"}`}
                         </td>
-                        <td className="px-3 py-2.5 text-gray-700">{fields.enquiryAssignedTo || "Unassigned"}</td>
+                        <td className="px-3 py-2.5 text-ink-secondary">{fields.enquiryAssignedTo || "Unassigned"}</td>
                         <td className="px-3 py-2.5 text-center">
                           <button
                             type="button"
                             onClick={() => setPreviewRow(row)}
                             title="Preview enquiry details"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-purple-200 bg-white text-purple-600 hover:bg-purple-50"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-accent hover:bg-accent-soft"
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
@@ -481,12 +481,11 @@ const CommercialMtDashboard = () => {
               </table>
             </div>
           )}
-          <p className="mt-2 text-[11px] text-gray-500">Use Preview to read full enquiry details without leaving the dashboard.</p>
         </SectionCard>
 
         <SectionCard title="Vertical Mix">
           {verticalData.length === 0 ? (
-            <p className="py-8 text-center text-sm text-gray-500">No vertical data yet.</p>
+            <p className="py-8 text-center text-sm text-ink-muted">No vertical data yet.</p>
           ) : (
             <ul className="space-y-3">
               {verticalData.map((item) => {
@@ -494,12 +493,12 @@ const CommercialMtDashboard = () => {
                 return (
                   <li key={item.name}>
                     <div className="mb-1 flex items-center justify-between text-xs">
-                      <span className="font-medium text-gray-800">{item.name}</span>
-                      <span className="tabular-nums text-gray-600">
+                      <span className="font-medium text-ink">{item.name}</span>
+                      <span className="tabular-nums text-ink-muted">
                         {item.value} · {pct}%
                       </span>
                     </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-gray-100">
+                    <div className="h-2 overflow-hidden rounded-full bg-surface-sunken">
                       <div
                         className="h-full rounded-full"
                         style={{ width: `${pct}%`, backgroundColor: item.fill || VERTICAL_COLORS.Unspecified }}
@@ -513,77 +512,50 @@ const CommercialMtDashboard = () => {
         </SectionCard>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <SectionCard title="Quick Actions">
-          <div className="space-y-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <QuickActionLink
               to={`${MANPOWER_BASE}?new=1`}
               label="Add Enquiry"
-              hint="Create a new commercial enquiry"
+              hint="Create a new enquiry"
               icon={Plus}
               tone="border-purple-100 bg-purple-50/50 hover:bg-purple-50"
             />
             <QuickActionLink
               to={MANPOWER_BASE}
-              label="Enquiry Master List"
-              hint="Track and manage all enquiries"
+              label="Enquiry Master"
+              hint="Track all enquiries"
               icon={ClipboardList}
-              tone="border-gray-200 bg-gray-50/80 hover:bg-gray-100"
+              tone="border-border bg-surface-sunken/80 hover:bg-surface-sunken"
             />
             <QuickActionLink
-              to={`${MT_BASE}/po-entry`}
+              to={PO_ENTRY_PATH}
               label="Contract Management"
-              hint="Create or update contracts"
+              hint="Create or update PO/WO"
               icon={FilePlus2}
               tone="border-sky-100 bg-sky-50/50 hover:bg-sky-50"
             />
             <QuickActionLink
               to={`${MT_BASE}/contact-log`}
               label="Contact Log"
-              hint="Client communication trail"
+              hint="Client communication"
               icon={Users}
               tone="border-indigo-100 bg-indigo-50/50 hover:bg-indigo-50"
             />
             <QuickActionLink
               to={`${MT_BASE}/internal-quotation`}
               label="Internal Quotation"
-              hint="Prepare internal commercial quote"
+              hint="Prepare commercial quote"
               icon={FileText}
               tone="border-emerald-100 bg-emerald-50/50 hover:bg-emerald-50"
-            />
-            <QuickActionLink
-              to="/app/manpower/quotation"
-              label="Quotation"
-              hint="Client-facing quotation list"
-              icon={ShieldCheck}
-              tone="border-amber-100 bg-amber-50/50 hover:bg-amber-50"
             />
           </div>
         </SectionCard>
 
-        <SectionCard title="Recent Activity">
-          {recentActivity.length === 0 ? (
-            <p className="py-8 text-center text-sm text-gray-500">No recent activity.</p>
-          ) : (
-            <ul className="space-y-2">
-              {recentActivity.map((item) => (
-                <li key={item.id} className="flex gap-2 rounded-lg border border-gray-100 bg-gray-50/50 px-2 py-2">
-                  <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${item.tone}`} />
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-gray-800">{item.title}</p>
-                    <p className="text-[10px] text-gray-500">
-                      {[item.meta, item.when ? formatDateDdMmYyyy(item.when) : null].filter(Boolean).join(" · ")}
-                    </p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </SectionCard>
-
-        <SectionCard title="Timeline Settings">
-          <p className="text-[11px] text-gray-600">
-            Bid-deadline reminders: <span className="font-medium">{formatReminderDaysLabel(timelineSettings.reminderDays)}</span>
+        <SectionCard title="Bid Deadline Reminders">
+          <p className="text-[11px] text-ink-secondary">
+            Active: <span className="font-medium text-ink">{formatReminderDaysLabel(timelineSettings.reminderDays)}</span>
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             {PRESET_REMINDER_DAYS.map((day) => {
@@ -595,8 +567,8 @@ const CommercialMtDashboard = () => {
                   onClick={() => toggleReminderDay(day)}
                   className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
                     selected
-                      ? "border-purple-600 bg-purple-50 text-purple-800"
-                      : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
+                      ? "border-accent bg-accent-soft text-accent"
+                      : "border-border bg-surface text-ink-muted hover:bg-surface-sunken"
                   }`}
                 >
                   {day} Day{day === 1 ? "" : "s"}
@@ -604,7 +576,7 @@ const CommercialMtDashboard = () => {
               );
             })}
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <input
               type="number"
               min="1"
@@ -614,30 +586,28 @@ const CommercialMtDashboard = () => {
                 setTimelineMessage("");
               }}
               placeholder="Custom day"
-              className="h-8 w-28 rounded border border-gray-300 px-2 text-xs"
+              className="h-8 w-28 rounded border border-border px-2 text-xs bg-surface"
             />
             <button
               type="button"
               onClick={addCustomReminderDay}
-              className="h-8 rounded border border-gray-300 bg-white px-3 text-xs font-medium text-gray-700 hover:bg-gray-50"
+              className="h-8 rounded border border-border bg-surface px-3 text-xs font-medium text-ink-secondary hover:bg-surface-sunken"
             >
               Add
             </button>
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={handleSaveTimelineSettings}
-              className="h-8 rounded bg-purple-600 px-3 text-xs font-medium text-white hover:bg-purple-700"
+              className="h-8 rounded bg-accent px-3 text-xs font-medium text-white hover:opacity-90"
             >
-              Save Timeline
+              Save
             </button>
             <button
               type="button"
               onClick={handleResetTimelineSettings}
-              className="h-8 rounded border border-gray-300 bg-white px-3 text-xs font-medium text-gray-700 hover:bg-gray-50"
+              className="h-8 rounded border border-border bg-surface px-3 text-xs font-medium text-ink-secondary hover:bg-surface-sunken"
             >
-              Reset Default
+              Reset
             </button>
           </div>
           {timelineMessage ? (
@@ -645,6 +615,9 @@ const CommercialMtDashboard = () => {
               {timelineMessage}
             </p>
           ) : null}
+          <CollapsibleHelp label="how reminders work">
+            Reminders alert assignees before bid submission deadlines. Presets and custom days only change notification timing — they do not change enquiry or PO data.
+          </CollapsibleHelp>
         </SectionCard>
       </div>
 

@@ -1,25 +1,51 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useCallback } from "react";
 import { useState, useEffect } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { ClipboardList, FilePlus2 } from "lucide-react";
 import { fetchRmEnquiryStats } from "../rmEnquiryApi";
 import {
-  SparkKpi,
   ChartPanel,
-  AreaTrendChart,
   DonutChart,
-  BarCompareChart,
   RadialScoreChart,
-  sparkFromValue,
   CHART_SERIES,
 } from "../../../components/charts/DashboardCharts";
+import { PageTaskHeader, SectionCard, KpiTile } from "../../../components/erpUi";
+import {
+  collectPoIdsForDashboardKpi,
+  openCommercialDashboardView,
+} from "../../commercial/commercialDashboardNav";
 
 const normalizeStatus = (value) => String(value || "").trim().toLowerCase();
 
+const RM_BASE = "/app/commercial/rm-mm-amc-iev";
+const RM_PO_PATH = `${RM_BASE}/po-entry`;
+const RM_ENQUIRY_PATH = `${RM_BASE}/manpower-management`;
+
+function QuickActionLink({ to, label, hint, icon: Icon, tone }) {
+  return (
+    <Link
+      to={to}
+      className={`flex items-center gap-3 rounded-xl border px-3 py-3 transition hover:shadow-sm ${tone}`}
+    >
+      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/90 shadow-sm">
+        <Icon className="h-4 w-4" />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold text-ink">{label}</span>
+        {hint ? <span className="block text-[11px] text-ink-muted">{hint}</span> : null}
+      </span>
+    </Link>
+  );
+}
+
 const CommercialDashboardRmMmAmcIev = ({ commercialPOs = [] }) => {
+  const navigate = useNavigate();
   const [manpowerStats, setManpowerStats] = useState({
     total: 0,
     approved: 0,
     rejected: 0,
     pending: 0,
+    ids: { total: [], approved: [], rejected: [], pending: [] },
   });
   const [manpowerError, setManpowerError] = useState("");
 
@@ -35,7 +61,13 @@ const CommercialDashboardRmMmAmcIev = ({ commercialPOs = [] }) => {
       } catch (error) {
         if (!cancelled) {
           setManpowerError(error?.message || "Could not load R&M enquiry data");
-          setManpowerStats({ total: 0, approved: 0, rejected: 0, pending: 0 });
+          setManpowerStats({
+            total: 0,
+            approved: 0,
+            rejected: 0,
+            pending: 0,
+            ids: { total: [], approved: [], rejected: [], pending: [] },
+          });
         }
       }
     };
@@ -44,6 +76,24 @@ const CommercialDashboardRmMmAmcIev = ({ commercialPOs = [] }) => {
       cancelled = true;
     };
   }, []);
+
+  const openPoKpi = useCallback(
+    (kpiKey, label) => {
+      openCommercialDashboardView(navigate, RM_PO_PATH, {
+        label,
+        ids: collectPoIdsForDashboardKpi(commercialPOs, kpiKey),
+      });
+    },
+    [commercialPOs, navigate]
+  );
+
+  const openEnquiryKpi = useCallback(
+    (kpiKey, label) => {
+      const ids = manpowerStats.ids?.[kpiKey] || [];
+      openCommercialDashboardView(navigate, RM_ENQUIRY_PATH, { label, ids });
+    },
+    [manpowerStats.ids, navigate]
+  );
 
   const poStats = commercialPOs.reduce(
     (acc, po) => {
@@ -69,7 +119,7 @@ const CommercialDashboardRmMmAmcIev = ({ commercialPOs = [] }) => {
     [poStats.approved, poStats.draft, poStats.rejected, poStats.sent]
   );
 
-  const manMix = useMemo(
+  const enquiryMix = useMemo(
     () =>
       [
         { name: "Approved", value: manpowerStats.approved },
@@ -79,70 +129,132 @@ const CommercialDashboardRmMmAmcIev = ({ commercialPOs = [] }) => {
     [manpowerStats]
   );
 
-  const compareBars = [
-    { name: "PO total", po: poStats.total, man: manpowerStats.total },
-    { name: "Approved", po: poStats.approved, man: manpowerStats.approved },
-    { name: "Pending", po: poStats.sent + poStats.draft, man: manpowerStats.pending },
-    { name: "Rejected", po: poStats.rejected, man: manpowerStats.rejected },
-  ];
-
-  const funnelTrend = Array.from({ length: 10 }, (_, i) => ({
-    name: `P${i + 1}`,
-    value: Math.max(0, Math.round(poStats.total * (0.4 + i * 0.06) + (i % 2))),
-  }));
-
   const approvalRate = poStats.total > 0 ? Math.round((poStats.approved / poStats.total) * 100) : 0;
 
   return (
     <div className="p-4 sm:p-6 erp-page-stack">
-      <div className="bg-surface border border-border rounded-card shadow-card p-5 sm:p-6">
-        <h2 className="type-page-title text-ink">R&amp;M Dashboard</h2>
-        <p className="type-meta text-ink-muted mt-1">Live R&amp;M PO/WO and enquiry approval pulse.</p>
-        {manpowerError && (
-          <p className="mt-3 text-sm text-warning bg-warning-soft border border-warning-border rounded-md px-3 py-2">
-            Manpower dashboard data is unavailable: {manpowerError}
-          </p>
-        )}
-      </div>
+      <PageTaskHeader
+        title="Overview"
+        subtitle="R&M contracts and enquiry approval status."
+      />
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-        <SparkKpi label="Total PO/WO" value={poStats.total} series={sparkFromValue(poStats.total)} color={CHART_SERIES[0]} />
-        <SparkKpi label="PO/WO approved" value={poStats.approved} series={sparkFromValue(poStats.approved)} color={CHART_SERIES[5]} />
-        <SparkKpi label="Sent for approval" value={poStats.sent} series={sparkFromValue(poStats.sent)} color={CHART_SERIES[1]} />
-        <SparkKpi label="Rejected" value={poStats.rejected} series={sparkFromValue(poStats.rejected)} color={CHART_SERIES[3]} />
-        <SparkKpi label="Manpower enquiries" value={manpowerStats.total} series={sparkFromValue(manpowerStats.total)} color={CHART_SERIES[2]} />
-        <SparkKpi label="Manpower approved" value={manpowerStats.approved} series={sparkFromValue(manpowerStats.approved)} color={CHART_SERIES[5]} />
-        <SparkKpi label="Manpower pending" value={manpowerStats.pending} series={sparkFromValue(manpowerStats.pending)} color={CHART_SERIES[2]} />
-        <SparkKpi label="Manpower rejected" value={manpowerStats.rejected} series={sparkFromValue(manpowerStats.rejected)} color={CHART_SERIES[3]} />
-      </div>
+      {manpowerError ? (
+        <p className="text-sm text-warning bg-warning-soft border border-warning-border rounded-md px-3 py-2">
+          Enquiry dashboard data is unavailable. Please refresh and try again.
+        </p>
+      ) : null}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <ChartPanel title="PO creation pulse" subtitle="Volume signal" className="lg:col-span-2" height={220}>
-          <AreaTrendChart data={funnelTrend} series={[{ key: "value", name: "PO volume", color: CHART_SERIES[0] }]} height={220} />
-        </ChartPanel>
-        <ChartPanel title="Approval rate" height={220}>
-          <RadialScoreChart value={approvalRate} label="Approved" color={approvalRate >= 60 ? CHART_SERIES[5] : CHART_SERIES[2]} height={200} />
-        </ChartPanel>
-      </div>
+      <section className="space-y-2">
+        <p className="type-mono-caption text-ink-muted px-0.5">Contracts</p>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <KpiTile
+            label="Total PO/WO"
+            value={String(poStats.total)}
+            sub={`${poStats.draft} draft`}
+            tone="border-sky-100"
+            onClick={poStats.total > 0 ? () => openPoKpi("total", "Total PO/WO") : undefined}
+          />
+          <KpiTile
+            label="PO/WO Approved"
+            value={String(poStats.approved)}
+            sub="Ready for billing"
+            tone="border-emerald-100"
+            onClick={poStats.approved > 0 ? () => openPoKpi("approved", "PO/WO Approved") : undefined}
+          />
+          <KpiTile
+            label="Sent for Approval"
+            value={String(poStats.sent)}
+            sub="Awaiting decision"
+            tone="border-amber-100"
+            onClick={poStats.sent > 0 ? () => openPoKpi("sent", "Sent for Approval") : undefined}
+          />
+          <KpiTile
+            label="Rejected"
+            value={String(poStats.rejected)}
+            sub="Needs revision"
+            tone="border-rose-100"
+            onClick={poStats.rejected > 0 ? () => openPoKpi("rejected", "Rejected PO/WO") : undefined}
+          />
+        </div>
+      </section>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <section className="space-y-2">
+        <p className="type-mono-caption text-ink-muted px-0.5">Enquiries</p>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <KpiTile
+            label="R&M Enquiries"
+            value={String(manpowerStats.total)}
+            sub="All enquiry records"
+            tone="border-indigo-100"
+            onClick={manpowerStats.total > 0 ? () => openEnquiryKpi("total", "R&M Enquiries") : undefined}
+          />
+          <KpiTile
+            label="Approved"
+            value={String(manpowerStats.approved)}
+            sub="Cleared for next step"
+            tone="border-emerald-100"
+            onClick={manpowerStats.approved > 0 ? () => openEnquiryKpi("approved", "Enquiries Approved") : undefined}
+          />
+          <KpiTile
+            label="Pending"
+            value={String(manpowerStats.pending)}
+            sub="Needs review"
+            tone="border-amber-100"
+            onClick={manpowerStats.pending > 0 ? () => openEnquiryKpi("pending", "Enquiries Pending") : undefined}
+          />
+          <KpiTile
+            label="Rejected"
+            value={String(manpowerStats.rejected)}
+            sub="Closed as rejected"
+            tone="border-rose-100"
+            onClick={manpowerStats.rejected > 0 ? () => openEnquiryKpi("rejected", "Enquiries Rejected") : undefined}
+          />
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <ChartPanel title="PO / WO mix" height={240}>
-          <DonutChart data={poMix} centerLabel="POs" centerValue={poStats.total} height={220} />
+          {poMix.length === 0 ? (
+            <p className="py-16 text-center text-sm text-ink-muted">No contract data yet.</p>
+          ) : (
+            <DonutChart data={poMix} centerLabel="POs" centerValue={poStats.total} height={220} />
+          )}
         </ChartPanel>
-        <ChartPanel title="Manpower mix" height={240}>
-          <DonutChart data={manMix} centerLabel="Enquiries" centerValue={manpowerStats.total} height={220} />
+        <ChartPanel title="Enquiry mix" height={240}>
+          {enquiryMix.length === 0 ? (
+            <p className="py-16 text-center text-sm text-ink-muted">No enquiry data yet.</p>
+          ) : (
+            <DonutChart data={enquiryMix} centerLabel="Enquiries" centerValue={manpowerStats.total} height={220} />
+          )}
         </ChartPanel>
-        <ChartPanel title="PO vs manpower" height={240}>
-          <BarCompareChart
-            data={compareBars}
-            series={[
-              { key: "po", name: "PO/WO", color: CHART_SERIES[0] },
-              { key: "man", name: "Manpower", color: CHART_SERIES[1] },
-            ]}
-            height={220}
+        <ChartPanel title="PO approval rate" height={240}>
+          <RadialScoreChart
+            value={approvalRate}
+            label="Approved"
+            color={approvalRate >= 60 ? CHART_SERIES[5] : CHART_SERIES[2]}
+            height={200}
           />
         </ChartPanel>
       </div>
+
+      <SectionCard title="Quick Actions">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <QuickActionLink
+            to={RM_PO_PATH}
+            label="PO Entry"
+            hint="Manage R&M contracts"
+            icon={FilePlus2}
+            tone="border-sky-100 bg-sky-50/50 hover:bg-sky-50"
+          />
+          <QuickActionLink
+            to={RM_ENQUIRY_PATH}
+            label="R&M Enquiries"
+            hint="Review and approve enquiries"
+            icon={ClipboardList}
+            tone="border-indigo-100 bg-indigo-50/50 hover:bg-indigo-50"
+          />
+        </div>
+      </SectionCard>
     </div>
   );
 };
