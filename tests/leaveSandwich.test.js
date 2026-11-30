@@ -9,8 +9,12 @@ vi.mock("@supabase/supabase-js", () => ({
 
 const {
   enumerateLeaveDatesWithSandwich,
+  enumerateApprovedLeaveRegisterDates,
+  isStrictLeaveSandwichOffDate,
   isHalfDayLeaveRequest,
   registerMarkBlocksWoSandwich,
+  mergeApprovedLeaveMarksIntoManualMarks,
+  isThirdSaturdayOfMonth,
 } = await import("../src/lib/attendanceDaily.js");
 
 describe("enumerateLeaveDatesWithSandwich", () => {
@@ -38,6 +42,75 @@ describe("enumerateLeaveDatesWithSandwich", () => {
     expect(enumerateLeaveDatesWithSandwich("2026-10-05", "2026-10-05", { halfDay: true })).toEqual([
       "2026-10-05",
     ]);
+  });
+
+  it("excludes trailing 3rd Saturday from sandwich day-count (balance policy unchanged)", () => {
+    // Emp 2086 example: Fri 2026-11-20 … Sat 2026-11-21 (3rd Saturday)
+    expect(isThirdSaturdayOfMonth(2026, 11, 21)).toBe(true);
+    expect(enumerateLeaveDatesWithSandwich("2026-11-20", "2026-11-21")).toEqual(["2026-11-20"]);
+  });
+});
+
+describe("enumerateApprovedLeaveRegisterDates (register display)", () => {
+  it("shows approved PL on Fri + 3rd Saturday (emp 2086 Nov 2026 case)", () => {
+    expect(isThirdSaturdayOfMonth(2026, 11, 21)).toBe(true);
+    // Sandwich day-count still drops the trailing 3rd Sat — display must not.
+    expect(enumerateLeaveDatesWithSandwich("2026-11-20", "2026-11-21")).toEqual(["2026-11-20"]);
+    expect(
+      enumerateApprovedLeaveRegisterDates("2026-11-20", "2026-11-21", {
+        monthFrom: "2026-11-01",
+        monthTo: "2026-11-30",
+      })
+    ).toEqual(["2026-11-20", "2026-11-21"]);
+  });
+
+  it("shows leave on a 3rd-Saturday-only approved request", () => {
+    expect(enumerateLeaveDatesWithSandwich("2026-11-21", "2026-11-21")).toEqual([]);
+    expect(
+      enumerateApprovedLeaveRegisterDates("2026-11-21", "2026-11-21", {
+        monthFrom: "2026-11-01",
+        monthTo: "2026-11-30",
+      })
+    ).toEqual(["2026-11-21"]);
+  });
+
+  it("still includes sandwiched Sunday for Fri–Mon display", () => {
+    expect(
+      enumerateApprovedLeaveRegisterDates("2026-10-02", "2026-10-05", {
+        monthFrom: "2026-10-01",
+        monthTo: "2026-10-31",
+      })
+    ).toEqual(["2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"]);
+  });
+
+  it("half-day display keeps working-day anchors only", () => {
+    expect(
+      enumerateApprovedLeaveRegisterDates("2026-10-03", "2026-10-05", {
+        halfDay: true,
+        monthFrom: "2026-10-01",
+        monthTo: "2026-10-31",
+      })
+    ).toEqual(["2026-10-03", "2026-10-05"]);
+  });
+
+  it("merged register shows PL over WO on the 3rd Saturday", () => {
+    const merged = mergeApprovedLeaveMarksIntoManualMarks(
+      { "2086": { 20: "P", 21: "WO" } },
+      { "2086": { 20: "PL", 21: "PL" } },
+      { monthKey: "2026-11" }
+    );
+    expect(merged["2086"][20]).toBe("PL");
+    expect(merged["2086"][21]).toBe("PL");
+  });
+});
+
+describe("isStrictLeaveSandwichOffDate", () => {
+  it("is true only for offs strictly between working-day anchors", () => {
+    // Fri–Mon: Sunday sandwiched
+    expect(isStrictLeaveSandwichOffDate("2026-10-04", "2026-10-02", "2026-10-05")).toBe(true);
+    // Fri + 3rd Sat: Sat is an endpoint, not a sandwich fill
+    expect(isStrictLeaveSandwichOffDate("2026-11-21", "2026-11-20", "2026-11-21")).toBe(false);
+    expect(isStrictLeaveSandwichOffDate("2026-11-20", "2026-11-20", "2026-11-21")).toBe(false);
   });
 });
 

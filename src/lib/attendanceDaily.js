@@ -2117,9 +2117,16 @@ export async function fetchApprovedLeaveMarksForMonth(
       if (row.employee_code && !codesMatch(empCode, row.employee_code)) continue;
       const iso = normalizeDbDate(row.register_date);
       const prevOff = String(row.previous_mark ?? "").trim().toUpperCase();
+      const reqFrom = normalizeDbDate(req.from_date);
+      const reqTo = normalizeDbDate(req.to_date);
+      // Only defer true sandwiched offs (between working-day anchors). Leave on a
+      // request endpoint that is a weekoff / 3rd Saturday must still show (e.g. PL
+      // Fri + 3rd Sat — Sat is approved leave, not a sandwich fill).
       const wasWoSandwich =
         Boolean(iso) &&
-        isDefaultWeekoffDate(iso) &&
+        reqFrom &&
+        reqTo &&
+        isStrictLeaveSandwichOffDate(iso, reqFrom, reqTo, holidaySet) &&
         (prevOff === "WO" || prevOff === "NH/PH" || prevOff === "NHPH");
       if (wasWoSandwich) deferredWoSandwich.push({ row, req, empCode, iso });
       else appliedWorking.push({ row, req, empCode, iso });
@@ -2163,7 +2170,8 @@ export async function fetchApprovedLeaveMarksForMonth(
   // when the request was approved as unpaid.
   // Half-day requests store the base leave type (CL/PL/SL); merge promotes to P/CL when
   // the Admin cell is HD or a machine punch exists that day.
-  const presentKeysForSandwich = buildPresentKeysFromPunches(punches || []);
+  // Full-day display uses every calendar day in from→to (incl. weekly off / 3rd Saturday).
+  // Sandwich enumeration is leave-balance / WO-fill only — not register display.
   for (const req of approvedById.values()) {
     if (skipCompOffRequest(req)) continue;
     const empCode = normalizeAttendanceEmpCode(req.employee_code);
@@ -2172,20 +2180,13 @@ export async function fetchApprovedLeaveMarksForMonth(
     if (!empCode || !reqFrom || !reqTo) continue;
     const windowFrom = reqFrom < fromDate ? fromDate : reqFrom;
     const windowTo = reqTo > toDate ? toDate : reqTo;
-    const blocksWoSandwichAnchor = (iso) => {
-      const day = dayOfMonthFromIsoDate(iso);
-      const cellMark = day ? marks[empCode]?.[day] : null;
-      if (registerMarkBlocksWoSandwich(cellMark)) return true;
-      const punchKey = `${normalizeAttendanceEmpCode(empCode)}|${iso}`;
-      return Boolean(punchKey && presentKeysForSandwich.has(punchKey));
-    };
-    for (const iso of enumerateLeaveDatesWithSandwich(reqFrom, reqTo, {
+    for (const iso of enumerateApprovedLeaveRegisterDates(reqFrom, reqTo, {
+      monthFrom: windowFrom,
+      monthTo: windowTo,
       halfDay: isHalfDayLeaveRequest(req),
       days: req.days,
       holidayDates: holidaySet,
-      blocksWoSandwichAnchor,
     })) {
-      if (iso < windowFrom || iso > windowTo) continue;
       const day = dayOfMonthFromIsoDate(iso);
       if (day && marks[empCode]?.[day]) continue;
       const mark = overlayMarkForLeaveRequestDay(req, iso, null);
@@ -5086,6 +5087,59 @@ export function registerMarkBlocksWoSandwich(mark, markSource = null) {
   // Machine punch (punch-sourced Present) — not bare manual P
   if (isPunchMarkSource(m, markSource)) return true;
   return false;
+}
+
+/**
+ * True when `iso` is a weekoff/NH·PH strictly between the first and last working
+ * day of a leave request (a sandwich fill day — not an approved leave endpoint).
+ */
+export function isStrictLeaveSandwichOffDate(iso, fromDate, toDate, holidayDates = null) {
+  const day = normalizeDbDate(iso);
+  const reqFrom = normalizeDbDate(fromDate);
+  const reqTo = normalizeDbDate(toDate);
+  if (!day || !reqFrom || !reqTo) return false;
+  if (!isLeaveSandwichableOffDate(day, holidayDates)) return false;
+  const anchors = enumerateDates(reqFrom, reqTo).filter(
+    (d) => !isLeaveSandwichableOffDate(d, holidayDates)
+  );
+  if (anchors.length < 2) return false;
+  return day > anchors[0] && day < anchors[anchors.length - 1];
+}
+
+/**
+ * Calendar days of an approved leave request to show on the Daily Attendance Register.
+ * Full-day leave: every date from→to (including weekly off / 3rd Saturday / NH·PH in range).
+ * Half-day leave: working-day anchors only (same as sandwich policy — no off-day fill).
+ * Does not change leave-balance sandwich counting (`enumerateLeaveDatesWithSandwich`).
+ *
+ * @param {string} fromDate
+ * @param {string} toDate
+ * @param {{
+ *   monthFrom?: string,
+ *   monthTo?: string,
+ *   halfDay?: boolean,
+ *   days?: number,
+ *   holidayDates?: Set<string>|string[],
+ * }} [options]
+ */
+export function enumerateApprovedLeaveRegisterDates(fromDate, toDate, options = {}) {
+  const reqFrom = normalizeDbDate(fromDate);
+  const reqTo = normalizeDbDate(toDate);
+  if (!reqFrom || !reqTo) return [];
+  const monthFrom = normalizeDbDate(options?.monthFrom) || reqFrom;
+  const monthTo = normalizeDbDate(options?.monthTo) || reqTo;
+  const windowFrom = reqFrom < monthFrom ? monthFrom : reqFrom;
+  const windowTo = reqTo > monthTo ? monthTo : reqTo;
+  if (windowFrom > windowTo) return [];
+  const halfDay = Boolean(options?.halfDay) || Number(options?.days) === 0.5;
+  if (halfDay) {
+    return enumerateLeaveDatesWithSandwich(reqFrom, reqTo, {
+      halfDay: true,
+      days: options?.days,
+      holidayDates: options?.holidayDates ?? null,
+    }).filter((iso) => iso >= windowFrom && iso <= windowTo);
+  }
+  return enumerateDates(windowFrom, windowTo);
 }
 
 /**
