@@ -30,7 +30,10 @@ import {
   REGISTER_CO_PUNCH_SECOND,
 } from '../src/lib/attendanceDaily.js';
 import {
+  applyLeaveBalanceMarkDelta,
+  buildInsufficientLeaveBalanceMessage,
   leaveDayFraction,
+  validatePaidLeaveBalancesForMarkChanges,
   validatePlClSlConsecutiveMark,
   validatePlClSlMarksForUpserts,
 } from '../src/lib/attendanceLeaveLimits.js';
@@ -644,6 +647,77 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
       { year: 2026, month: 10 }
     );
     expect(summary.leave).toBe(5.5); // 0.5 + five PLs as shown on the grid
+  });
+});
+
+describe('manual paid leave balance validation', () => {
+  const balanceRow = {
+    employee_code: '101',
+    unused_pl: 1,
+    used_pl: 17,
+    opening_pl: 18,
+    unused_cl: 0,
+    used_cl: 8,
+    opening_cl: 8,
+  };
+
+  it('blocks paid leave beyond available balance with available and shortfall', () => {
+    const msg = buildInsufficientLeaveBalanceMessage({
+      employeeName: 'Alex',
+      empCode: '101',
+      mark: 'PL',
+      balanceRow: { ...balanceRow, unused_pl: 0.5 },
+    });
+    expect(msg).toMatch(/insufficient PL balance/i);
+    expect(msg).toMatch(/0\.5 available/);
+    expect(msg).toMatch(/1 requested/);
+    expect(msg).toMatch(/shortfall 0\.5/);
+    expect(msg).toMatch(/select LWP explicitly/i);
+    expect(msg).not.toMatch(/kindly use/i);
+  });
+
+  it('allows paid leave within available balance and credits same-type replacement', () => {
+    expect(
+      buildInsufficientLeaveBalanceMessage({
+        empCode: '101',
+        mark: 'PL',
+        balanceRow,
+      })
+    ).toBeNull();
+    expect(
+      buildInsufficientLeaveBalanceMessage({
+        empCode: '101',
+        mark: 'PL',
+        previousMark: 'PL',
+        balanceRow: { ...balanceRow, unused_pl: 0 },
+      })
+    ).toBeNull();
+    expect(
+      buildInsufficientLeaveBalanceMessage({
+        empCode: '101',
+        mark: 'LWP',
+        balanceRow: { ...balanceRow, unused_pl: 0, unused_cl: 0 },
+      })
+    ).toBeNull();
+  });
+
+  it('blocks bulk multi-day marks that exceed running balance and does not auto-LWP', () => {
+    const result = validatePaidLeaveBalancesForMarkChanges(
+      [
+        { empCode: '101', mark: 'CL', previousMark: '' },
+        { empCode: '101', mark: 'CL', previousMark: '' },
+      ],
+      { '101': { ...balanceRow, unused_cl: 1, used_cl: 7, opening_cl: 8 } }
+    );
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/insufficient CL balance/i);
+    expect(result.message).toMatch(/shortfall/);
+  });
+
+  it('updates local balance row after a mark for same-session checks', () => {
+    const next = applyLeaveBalanceMarkDelta(balanceRow, '', 'PL');
+    expect(next.unused_pl).toBe(0);
+    expect(next.used_pl).toBe(18);
   });
 });
 
