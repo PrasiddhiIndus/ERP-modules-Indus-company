@@ -361,6 +361,71 @@ function usedWeightsFromMark(mark) {
   };
 }
 
+/** Leave-type key → used_* field used by the Yearly Balance Ledger “Used” tab. */
+const USED_LEAVE_WEIGHT_BY_TYPE = {
+  pl: markWeightForPl,
+  sl: markWeightForSl,
+  cl: markWeightForCl,
+  sbel: markWeightForSbel,
+  spla: markWeightForSpla,
+  splb: markWeightForSplb,
+  splm: markWeightForSplm,
+  coff: markWeightForCoff,
+  paternity: markWeightForPaternity,
+};
+
+/**
+ * Dates (and day fractions) where a register mark counts toward a leave type’s “Used” total.
+ * Same weights as yearly used-leave sync — display only; does not change balances.
+ *
+ * @returns {{ registerDate: string, mark: string, days: number }[]}
+ */
+export function buildUsedLeaveDateEntriesFromRegisterRows(
+  registerRows,
+  { empCode, leaveTypeKey, month = 0 } = {}
+) {
+  const code = normalizeAttendanceEmpCode(empCode);
+  const typeKey = String(leaveTypeKey || "")
+    .trim()
+    .toLowerCase();
+  const weightFn = USED_LEAVE_WEIGHT_BY_TYPE[typeKey];
+  const monthCap = Number(month);
+  const filterMonth = Number.isInteger(monthCap) && monthCap >= 1 && monthCap <= 12 ? monthCap : 0;
+  if (!code || !weightFn) return [];
+
+  const out = [];
+  for (const row of registerRows || []) {
+    if (normalizeAttendanceEmpCode(row.employee_code) !== code) continue;
+    const registerDate = String(row.register_date || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(registerDate)) continue;
+    if (filterMonth && registerMonthFromDate(registerDate) !== filterMonth) continue;
+    const days = Number(weightFn(row.mark) || 0);
+    if (!(days > 0)) continue;
+    out.push({
+      registerDate,
+      mark: String(row.mark || "").trim(),
+      days,
+    });
+  }
+  out.sort((a, b) => String(a.registerDate).localeCompare(String(b.registerDate)));
+  return out;
+}
+
+/**
+ * Load used-leave dates for one employee / leave type from the attendance register.
+ * Optional `month` (1–12) limits to that calendar month (ledger month filter).
+ */
+export async function fetchUsedLeaveDatesForEmployee(
+  supabaseClient,
+  { year, empCode, leaveTypeKey, month = 0 } = {}
+) {
+  const y = Number(year);
+  const code = normalizeAttendanceEmpCode(empCode);
+  if (!supabaseClient || !code || !Number.isFinite(y) || y < 1900) return [];
+  const rows = await fetchRegisterMarksForEmployeeYear(supabaseClient, code, y);
+  return buildUsedLeaveDateEntriesFromRegisterRows(rows, { empCode: code, leaveTypeKey, month });
+}
+
 function hasUsedLeaveWeight(weights) {
   return Object.values(weights || {}).some((n) => Number(n) > 0);
 }

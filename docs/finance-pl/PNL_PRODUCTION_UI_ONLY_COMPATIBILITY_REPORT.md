@@ -1,5 +1,13 @@
 # Production UI-Only Release — Compatibility Report
 
+> **Superseded (2026-11-30).** This document records the 2026-11-27 UI-only release, when both
+> Site Ledger flags stayed OFF and no migration was applied. The concurrency fix has since been
+> built; its **only document of record** for deployment, flags and rollback is
+> [`PNL_CONCURRENCY_DEPLOY_RUNBOOK.md`](./PNL_CONCURRENCY_DEPLOY_RUNBOOK.md). File and RPC names
+> below were corrected to the current ones: `supabase/migrations/20261130140000_finance_pl_concurrency_atomic.sql`
+> (migration A), `supabase/manual/20261130141000_finance_pl_retire_legacy_writes.sql` (migration B,
+> never auto-applied), `apply_site_setup_batch` (replaces the never-shipped `apply_site_structure_diff`).
+
 **RC:** `PNL-RC-2026-11-27`  
 **Strategy:** UI modernization only — **no backend migration**  
 **Date:** 2026-11-27  
@@ -24,7 +32,7 @@
 No redesigned UI path that runs with both flags **OFF** requires new database objects, columns, RPCs, policies, or records. Phase 3 RPCs exist in the client bundle but are **unreachable** unless `atomicConcurrency` is enabled.
 
 **Do not deploy until this report is accepted and a frontend-only deploy is explicitly authorized.**  
-**Do not apply** `20261127140000_finance_period_concurrency_atomic.sql` (or any other migration) as part of this release.
+**Do not apply** `20261130140000_finance_pl_concurrency_atomic.sql` (or any other migration) as part of this release.
 
 ---
 
@@ -37,13 +45,13 @@ No redesigned UI path that runs with both flags **OFF** requires new database ob
 | `loadLedgerStore` | `select("*")` on existing finance tables; ignores missing `revision` / `setup_revision` | No |
 | `savePeriodRecord` | Debounced autosave → upsert `period_entries` + `replace_period_entry_lines` | No |
 | Leave / hide flush | `flushAllPendingPeriodRecords` (legacy) | No |
-| `saveSiteSetupChanges` | Diff-based writes; structure via table upsert/update/delete (not `apply_site_structure_diff`) | No |
+| `saveSiteSetupChanges` | Diff-based writes; structure via table upsert/update/delete (not `apply_site_setup_batch`) | No |
 | Budgets / spreads | Existing `replace_budget_lines` / table upserts | No |
 | Fire/Safety | `filterSitesByFinancePlAccess` (UI filter on `allowed_sub_modules`) | No |
 | RLS / `user_site_access` | Unchanged client assumptions | No |
 | Reports / exports / calcs | Same formulas; recon tests green | No |
 | `save_period_entry_atomic` | Only if `isAtomicConcurrencyEnabled()` | **Yes if ON — keep OFF** |
-| `apply_site_structure_diff` | Only if atomic flag ON during structure mutation | **Yes if ON — keep OFF** |
+| `apply_site_setup_batch` | Only if atomic flag ON during structure mutation | **Yes if ON — keep OFF** |
 | `period_save_requests` / revision columns | Read optionally; never required when OFF | No |
 
 ### Flag defaults (production build)
@@ -63,7 +71,7 @@ Repo `.env*` has **no** `VITE_SITE_LEDGER_*` overrides.
 | Code path | New object | Gate |
 |-----------|------------|------|
 | `syncOnePeriodRecord` → `financeRpc("save_period_entry_atomic", …)` | Phase 3 RPC + `revision` + `period_save_requests` | `isAtomicConcurrencyEnabled()` |
-| `saveSiteSetupChangesInner` → `financeRpc("apply_site_structure_diff", …)` | Phase 3 RPC + `sites.setup_revision` | `isAtomicConcurrencyEnabled()` |
+| `saveSiteSetupChangesInner` → `financeRpc("apply_site_setup_batch", …)` | Phase 3 RPC + `sites.setup_revision` | `isAtomicConcurrencyEnabled()` |
 | Conflict UI / OCC revision fields | Meaningful only with atomic path | Flag / conflict errors |
 
 **With both flags OFF: none of the above run.**  
@@ -114,7 +122,7 @@ Includes: feature-flag defaults OFF, calc reconciliation, Fire/Safety access, se
 | FiguresEntryPage autosave debounce | Runs when `explicitSaveMode={false}` |
 | Leave/hide flush via `flushAllPendingPeriodRecords` | SiteLedgerApp legacy branch |
 | Period write uses `replace_period_entry_lines` | `syncOnePeriodRecord` legacy branch |
-| Structure write skips `apply_site_structure_diff` | `else` branch in setup save |
+| Structure write skips `apply_site_setup_batch` | `else` branch in setup save |
 
 ---
 
@@ -128,7 +136,7 @@ Includes: feature-flag defaults OFF, calc reconciliation, Fire/Safety access, se
 ### 6.2 Out of scope (hard)
 
 - Any `supabase db` / SQL Editor migration on production  
-- Applying `20261127140000_…` even if present in the git tree  
+- Applying `20261130140000_…` even if present in the git tree  
 - Enabling `VITE_SITE_LEDGER_*` in production build env  
 - Instructing users to set localStorage flag keys  
 - Staging finance bootstrap / Phase 3.1 (separate track)
@@ -169,7 +177,7 @@ Rollback is complete when prior UI is live and Site Ledger load + legacy figure 
 | Risk | Mitigation |
 |------|------------|
 | Operator enables localStorage atomic flag in browser | Document ban; support playbook: remove key + reload |
-| CD pipeline auto-applies all `supabase/migrations` | **Block** Phase 3 file from prod migrate job; UI-only release ≠ migrate |
+| CD pipeline auto-applies all `supabase/migrations` | CI never runs migrations (`deploy.yml` builds the frontend only). Migration B lives in `supabase/manual/`, so `supabase db push` cannot apply it; `npm run check:pnl-migrations` (CI) fails if it is moved into `supabase/migrations/` before the atomic frontend is live |
 | Browser UAT not yet done on production URL | Short post-deploy smoke (§6.3) before broad announce |
 | Working tree ahead of last push | Tag/commit UI release before deploy |
 

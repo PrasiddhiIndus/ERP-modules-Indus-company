@@ -4,7 +4,8 @@
  */
 import { supabase } from "../../../lib/supabase";
 import { isSupabaseEnvConfigured } from "../../../lib/supabaseConfig";
-import { financeErrorMsg, invalidateFinanceCache, isFinanceSchemaError } from "../../../services/financeApi";
+import { invalidateFinanceCache, isFinanceSchemaError } from "../../../services/financeApi";
+import { logTechnical, toUserMessage } from "../site-ledger/persistence/userErrors.js";
 import { diffSiteSetup, stableStringify } from "./siteSetupDiff";
 import { TOKENS } from "../../../theme/tokens";
 import { isAtomicConcurrencyEnabled } from "../site-ledger/featureFlags.js";
@@ -409,6 +410,10 @@ let cachedHeadMaps = null;
 const siteUuidByCode = new Map();
 /** Skip identical replace_period_entry_lines payloads after a successful sync. */
 const lastSyncedPeriodFingerprint = new Map();
+/** Atomic mode: last Site Setup batch that failed for a non-conflict reason — { fp, requestId }. */
+let lastFailedSetupAttempt = null;
+/** Atomic mode: this tab's last successful save per site-month — { base, revision }. */
+const ownPeriodRevisions = new Map();
 
 function invalidatePersistCaches() {
   cachedRevIdByCode = null;
@@ -646,6 +651,8 @@ function buildSites(raw, parentById, childById) {
       note: bv.note || "",
       revenue,
       expenses,
+      // OCC: the revision this tab loaded (not part of the change signature).
+      revision: bv.revision != null ? Number(bv.revision) || 1 : 1,
     });
   });
 
@@ -720,24 +727,147 @@ function buildRecords(raw, childById, revById) {
         const code = childById[l.child_head_id]?.code;
         if (code) records[key][code] = Number(l.amount);
       });
-    const meta = parsePeriodMeta(pe.notes);
-    if (meta.audit?.updatedAt) {
-      records[key]._audit = meta.audit;
-    }
-    if (Array.isArray(meta.reimbursements) && meta.reimbursements.length) {
-      records[key].reimbursements = meta.reimbursements;
-    } else if (meta.reimbursementType) {
-      records[key].reimbursementType = meta.reimbursementType;
-    }
-    if (meta.creditNoteRemark) {
-      records[key].creditNoteRemark = String(meta.creditNoteRemark);
-    }
+    applyPeriodNotesMeta(records[key], pe.notes);
     // Phase 3 OCC — additive; older DBs without the column yield undefined → treat as 0/1 on save.
     if (pe.revision != null) {
       records[key]._revision = Number(pe.revision) || 1;
     }
   });
   return records;
+}
+
+function applyPeriodNotesMeta(rec, notes) {
+  const meta = parsePeriodMeta(notes);
+  if (meta.audit?.updatedAt) rec._audit = meta.audit;
+  if (Array.isArray(meta.reimbursements) && meta.reimbursements.length) {
+    rec.reimbursements = meta.reimbursements;
+  } else if (meta.reimbursementType) {
+    rec.reimbursementType = meta.reimbursementType;
+  }
+  if (meta.creditNoteRemark) rec.creditNoteRemark = String(meta.creditNoteRemark);
+  return rec;
+}
+
+/**
+ * Database state returned with a REVISION_CONFLICT (save_period_entry_atomic `server`) →
+ * the same record shape the ledger uses ({ code: amount, reimbursements, _revision, … }).
+ */
+export function serverPeriodSnapshotToRecord(server) {
+  if (!server || typeof server !== "object") return {};
+  // Already converted (e.g. passed through twice).
+  if (!Array.isArray(server.revenue) && !Array.isArray(server.expense) && !("notes" in server)) {
+    return { ...server };
+  }
+  const rec = {};
+  for (const l of server.revenue || []) if (l?.code) rec[l.code] = Number(l.amount);
+  for (const l of server.expense || []) if (l?.code) rec[l.code] = Number(l.amount);
+  applyPeriodNotesMeta(rec, server.notes);
+  if (server.revision != null) rec._revision = Number(server.revision);
+  return rec;
+}
+
+/**
+ * Drop any queued (not yet written) figure payload for one site-month. Called when the user
+ * discards a draft, loads the database copy or resolves a conflict, so nothing stale is sent later.
+ */
+export function clearPendingPeriodRecord(siteCode, periodKey) {
+  const compoundKey = `${siteCode}__${periodKey}`;
+  const bucket = periodFlushBuckets.get(compoundKey);
+  if (bucket?.timer) clearTimeout(bucket.timer);
+  if (bucket) {
+    periodFlushBuckets.delete(compoundKey);
+    bucket.resolve?.({ cancelled: true });
+  }
+  pendingPeriodRecords.delete(compoundKey);
+  pendingPeriodContexts.delete(compoundKey);
+  pendingPeriodAudit.delete(compoundKey);
+}
+
+/** True when a figure payload for this site-month is queued but not yet written. */
+export function hasPendingPeriodRecord(siteCode, periodKey) {
+  const compoundKey = `${siteCode}__${periodKey}`;
+  return pendingPeriodRecords.has(compoundKey) || periodFlushBuckets.has(compoundKey);
+}
+
+/**
+ * A site-month as it was at `revision` (finance.period_entry_snapshots), in record shape.
+ * Used as the "opened as" copy when an old draft is reviewed against newer data. null = unknown.
+ */
+export async function fetchPeriodSnapshotRecord(siteCode, periodKey, revision) {
+  if (revision == null) return null;
+  if (Number(revision) <= 0) return {};
+  const siteUuid = siteUuidByCode.get(siteCode) || await getSiteUuidByCode(siteCode);
+  if (!siteUuid) return null;
+  const { data, error } = await t("period_entry_snapshots")
+    .select("revision, notes, revenue_rows, expense_rows")
+    .eq("site_id", siteUuid)
+    .eq("period_key", periodKey)
+    .eq("revision", Number(revision))
+    .maybeSingle();
+  if (error || !data) return null;
+  const maps = cachedHeadMaps || await loadHeadIdMaps();
+  const revMap = cachedRevIdByCode || await getRevIdByCode();
+  const childCodeById = Object.fromEntries(Object.entries(maps.childIdByCode || {}).map(([c, id]) => [id, c]));
+  const revCodeById = Object.fromEntries(Object.entries(revMap || {}).map(([c, id]) => [id, c]));
+  const rec = {};
+  for (const l of data.revenue_rows || []) {
+    const code = revCodeById[l.revenue_head_id];
+    if (code) rec[code] = Number(l.amount);
+  }
+  for (const l of data.expense_rows || []) {
+    const code = childCodeById[l.child_head_id];
+    if (code) rec[code] = Number(l.amount);
+  }
+  applyPeriodNotesMeta(rec, data.notes);
+  rec._revision = Number(data.revision);
+  return rec;
+}
+
+/**
+ * Current setup revision per site and revision per budget version (by browser id), for
+ * "apply my changes on latest" after a Site Setup conflict.
+ */
+export async function fetchSetupRevisions(siteCodes) {
+  const codes = [...new Set((siteCodes || []).filter(Boolean))];
+  if (!codes.length) return {};
+  const { data: sites, error } = await t("sites").select("id, code, setup_revision").in("code", codes);
+  if (error) throw error;
+  const out = {};
+  const byId = {};
+  for (const s of sites || []) {
+    out[s.code] = { setupRevision: Number(s.setup_revision) || 1, budgets: {} };
+    byId[s.id] = s.code;
+  }
+  const ids = Object.keys(byId);
+  if (ids.length) {
+    const { data: bvs, error: bvErr } = await t("budget_versions")
+      .select("id, site_id, external_id, revision")
+      .in("site_id", ids);
+    if (bvErr) throw bvErr;
+    for (const bv of bvs || []) {
+      const code = byId[bv.site_id];
+      if (code) out[code].budgets[String(bv.external_id || bv.id)] = Number(bv.revision) || 1;
+    }
+  }
+  return out;
+}
+
+/** Current revision of one site-month in the database (null = month not saved yet). */
+export async function fetchPeriodRevision(siteCode, periodKey) {
+  const siteUuid = siteUuidByCode.get(siteCode) || await getSiteUuidByCode(siteCode);
+  if (!siteUuid) return null;
+  const { data, error } = await t("period_entries")
+    .select("revision, updated_at, updated_by")
+    .eq("site_id", siteUuid)
+    .eq("period_key", periodKey)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return { revision: 0, updatedAt: null, updatedBy: null };
+  return {
+    revision: data.revision != null ? Number(data.revision) : null,
+    updatedAt: data.updated_at || null,
+    updatedBy: data.updated_by || null,
+  };
 }
 
 export async function loadLedgerStore(defaultParents, defaultLibrary) {
@@ -754,12 +884,13 @@ export async function loadLedgerStore(defaultParents, defaultLibrary) {
     if (raw.errors?.length) {
       const schemaErr = raw.errors.find((msg) => isFinanceSchemaError({ message: msg }));
       if (schemaErr) {
-        return { data: null, ok: false, error: financeErrorMsg({ message: schemaErr }, "Load Site Ledger") };
+        logTechnical("Load Site Ledger", schemaErr);
+        return { data: null, ok: false, error: toUserMessage({ message: "PGRST205 schema cache" }, "Load Site Ledger") };
       }
       return {
         data: null,
         ok: false,
-        error: financeErrorMsg({ message: raw.errors[0] }, "Load Site Ledger"),
+        error: (logTechnical("Load Site Ledger", raw.errors[0]), toUserMessage({ message: raw.errors[0] }, "Load Site Ledger")),
       };
     }
     const parentById = Object.fromEntries(raw.parents.map((p) => [p.id, p]));
@@ -784,6 +915,7 @@ export async function loadLedgerStore(defaultParents, defaultLibrary) {
     siteUuidByCode.clear();
     (raw.sites || []).forEach((s) => siteUuidByCode.set(s.code, s.id));
     lastSyncedPeriodFingerprint.clear();
+    ownPeriodRevisions.clear();
 
     return {
       data: { sites, records, library, parents },
@@ -892,6 +1024,21 @@ async function loadHeadIdMaps() {
 }
 
 async function syncSiteStructureBatch(siteId, structure, parentIdByCode, childIdByCode) {
+  const rows = buildStructureRows(structure, parentIdByCode, childIdByCode);
+  const { data: replacedCount, error: rpcErr } = await financeRpc("replace_site_structure", {
+    p_site_id: siteId,
+    p_rows: rows,
+  });
+  if (rpcErr) throw rpcErr;
+  if (Number(replacedCount) !== rows.length) {
+    throw new Error(
+      `Structure save failed: expected ${rows.length} rows after replace, got ${replacedCount}.`,
+    );
+  }
+}
+
+/** Ordered site_expense_structure rows for a site's whole structure (throws on unknown heads). */
+function buildStructureRows(structure, parentIdByCode, childIdByCode) {
   const deduped = dedupeSiteStructure(structure).map((g) => ({
     ...g,
     parent: migrateParentKey(g.parent),
@@ -928,17 +1075,7 @@ async function syncSiteStructureBatch(siteId, structure, parentIdByCode, childId
   if (assignedCount > 0 && rows.length === 0) {
     throw new Error("Structure save failed: assigned cost lines could not be written.");
   }
-
-  const { data: replacedCount, error: rpcErr } = await financeRpc("replace_site_structure", {
-    p_site_id: siteId,
-    p_rows: rows,
-  });
-  if (rpcErr) throw rpcErr;
-  if (Number(replacedCount) !== rows.length) {
-    throw new Error(
-      `Structure save failed: expected ${rows.length} rows after replace, got ${replacedCount}.`,
-    );
-  }
+  return rows;
 }
 
 async function getSiteUuidByCode(siteCode) {
@@ -1024,6 +1161,70 @@ async function upsertOneSpread(siteId, sp, childIdByCode) {
   }
 }
 
+/**
+ * Budget version payload for apply_site_setup_diff: head ids resolved, zero amounts dropped.
+ * Returns null when the estimate has no id / effective month (nothing to save).
+ */
+function buildBudgetPayload(site, est, childIdByCode, revIdByCode) {
+  if (!est?.id) return null;
+  const effectiveFrom = est.effectiveFrom || site.contractStart || null;
+  if (!effectiveFrom) return null;
+  const { revenueRows, expenseRows } = budgetLineRows(est, childIdByCode, revIdByCode);
+  return {
+    browser_id: String(est.id),
+    effective_from: effectiveFrom,
+    note: est.note || null,
+    revenue_rows: revenueRows,
+    expense_rows: expenseRows,
+  };
+}
+
+function budgetLineRows(est, childIdByCode, revIdByCode) {
+  const revenueRows = [];
+  const expenseRows = [];
+  const skippedRevenue = [];
+  const skippedExpense = [];
+  for (const [code, rawAmount] of Object.entries(est.revenue || {})) {
+    const amount = parseBudgetAmount(rawAmount);
+    if (amount == null || amount === 0) continue;
+    const rhId = revIdByCode[code];
+    if (!rhId) skippedRevenue.push(code);
+    else revenueRows.push({ revenue_head_id: rhId, amount });
+  }
+  for (const [code, rawAmount] of Object.entries(est.expenses || {})) {
+    const amount = parseBudgetAmount(rawAmount);
+    if (amount == null || amount === 0) continue;
+    const chId = childIdByCode[code];
+    if (!chId) skippedExpense.push(code);
+    else expenseRows.push({ child_head_id: chId, amount });
+  }
+  if (skippedRevenue.length || skippedExpense.length) {
+    const parts = [];
+    if (skippedRevenue.length) parts.push(`revenue: ${skippedRevenue.join(", ")}`);
+    if (skippedExpense.length) parts.push(`expenses: ${skippedExpense.join(", ")}`);
+    throw new Error(
+      `Some contract budget amounts could not be saved (${parts.join("; ")}). Check cost-line setup for this site, then try again.`,
+    );
+  }
+  return { revenueRows, expenseRows };
+}
+
+/** Cost spread payload for apply_site_setup_diff. */
+function buildSpreadPayload(sp, childIdByCode) {
+  if (!sp?.id) return null;
+  const childId = childIdByCode[sp.head];
+  if (!childId) throw new Error(`Cost spread "${sp.head}" has no saved cost line — check Site Setup.`);
+  return {
+    browser_id: String(sp.id),
+    child_head_id: childId,
+    total_amount: Number(sp.total),
+    start_period: sp.start,
+    months: Number(sp.months),
+    spread_mode: sp.mode || "fixed",
+    note: sp.note || null,
+  };
+}
+
 /** Create / update ONE budget version and replace its lines. Returns the version id (or null). */
 async function syncOneBudgetVersion(siteId, site, est, childIdByCode, revIdByCode) {
   if (!est.id) return null;
@@ -1054,46 +1255,7 @@ async function syncOneBudgetVersion(siteId, site, est, childIdByCode, revIdByCod
     if (byEffective?.id) existingBv = byEffective;
   }
 
-  const revenueRows = [];
-  const expenseRows = [];
-  const skippedRevenue = [];
-  const skippedExpense = [];
-
-  for (const [code, rawAmount] of Object.entries(est.revenue || {})) {
-    const amount = parseBudgetAmount(rawAmount);
-    if (amount == null || amount === 0) continue;
-    const rhId = revIdByCode[code];
-    if (!rhId) {
-      skippedRevenue.push(code);
-      continue;
-    }
-    revenueRows.push({
-      revenue_head_id: rhId,
-      amount,
-    });
-  }
-  for (const [code, rawAmount] of Object.entries(est.expenses || {})) {
-    const amount = parseBudgetAmount(rawAmount);
-    if (amount == null || amount === 0) continue;
-    const chId = childIdByCode[code];
-    if (!chId) {
-      skippedExpense.push(code);
-      continue;
-    }
-    expenseRows.push({
-      child_head_id: chId,
-      amount,
-    });
-  }
-
-  if (skippedRevenue.length || skippedExpense.length) {
-    const parts = [];
-    if (skippedRevenue.length) parts.push(`revenue: ${skippedRevenue.join(", ")}`);
-    if (skippedExpense.length) parts.push(`expenses: ${skippedExpense.join(", ")}`);
-    throw new Error(
-      `Some contract budget amounts could not be saved (${parts.join("; ")}). Check cost-line setup for this site, then try again.`,
-    );
-  }
+  const { revenueRows, expenseRows } = budgetLineRows(est, childIdByCode, revIdByCode);
 
   let bvId = existingBv?.id;
   if (bvId) {
@@ -1136,7 +1298,59 @@ async function syncSiteBudgets(siteId, site, childIdByCode, revIdByCode) {
   }
 }
 
+/**
+ * Every changed site's Site Setup in ONE database transaction (all or nothing). Site details,
+ * structure and spreads are guarded by sites.setup_revision; each budget version by its own revision.
+ * Throws FinanceConflictError when another user saved first (nothing is written then).
+ */
+async function applySiteSetupBatch(changes, requestId, retire = {}) {
+  const { data, error } = await financeRpc("apply_site_setup_batch", {
+    p_request_id: requestId || newFinanceRequestId(),
+    p_changes: changes,
+    p_retire_child_heads: retire.childIds || [],
+    p_retire_parent_heads: retire.parentIds || [],
+  });
+  if (error) throw error;
+  const parsed = parseFinanceSaveResult(data);
+  if (!parsed.ok) {
+    if (parsed.code === FINANCE_ERROR_CODES.REVISION_CONFLICT
+        || parsed.code === FINANCE_ERROR_CODES.DEPENDENCY_VIOLATION) {
+      throw new FinanceConflictError(parsed);
+    }
+    throw Object.assign(new Error(parsed.message || "Site Setup save failed"), { code: parsed.code });
+  }
+  return parsed.raw || { sites: [] };
+}
+
+/** Budget versions as the database revision-checks them: payload + the revision this tab loaded. */
+function budgetUpsertWithRevision(site, est, childIdByCode, revIdByCode, baselineSite) {
+  const payload = buildBudgetPayload(site, est, childIdByCode, revIdByCode);
+  if (!payload) return null;
+  const loaded = (baselineSite?.estimates || []).find((e) => String(e.id) === String(est.id));
+  return { ...payload, expected_revision: loaded ? Number(loaded.revision ?? 1) : null };
+}
+
+/** A new site as one batch item: the RPC creates the row and its setup in the same transaction. */
+function buildNewSiteChange(site, parentIdByCode, childIdByCode, revIdByCode, index) {
+  const structureUpsert = buildStructureRows(site.structure, parentIdByCode, childIdByCode);
+  const spreadUpsert = (site.spreads || [])
+    .filter((sp) => sp?.id)
+    .map((sp) => buildSpreadPayload(sp, childIdByCode));
+  const budgetUpsert = (site.estimates || [])
+    .map((est) => buildBudgetPayload(site, est, childIdByCode, revIdByCode))
+    .filter(Boolean)
+    .map((b) => ({ ...b, expected_revision: null }));
+  return {
+    create: siteRowColumns(site, index),
+    structure_upsert: structureUpsert,
+    spread_upsert: spreadUpsert,
+    budget_upsert: budgetUpsert,
+  };
+}
+
 async function syncSite(site, parentIdByCode, childIdByCode, revIdByCode, index) {
+  // Legacy path (atomic flag OFF — rollback only). The atomic path creates sites through
+  // apply_site_setup_batch (buildNewSiteChange).
   const siteId = await upsertSiteRow(site, index);
   const { parentKeys, childKeys } = collectStructureMapKeys(site.structure);
   const spreadHeads = (site.spreads || []).map((s) => s.head).filter(Boolean);
@@ -1196,6 +1410,24 @@ const PERIOD_META_KEYS = new Set([
   "_requestId",
 ]);
 
+/** Thrown when a figure is not a valid number (text, NaN, Infinity). Nothing is saved. */
+export class InvalidAmountError extends Error {
+  constructor(fields) {
+    super(`Some amounts are not valid numbers (${fields.join(", ")}). Correct them and save again.`);
+    this.name = "InvalidAmountError";
+    this.code = "INVALID_DATA";
+    this.fields = fields;
+  }
+}
+
+/** Blank → null (no value); a real number → that number; anything else → throws. */
+function strictPeriodAmount(value, code, invalid) {
+  if (value === undefined || value === null || value === "") return null;
+  const n = coercePeriodAmount(value);
+  if (n == null) invalid.push(code);
+  return n;
+}
+
 /** Coerce entered amounts (number or numeric string) without wiping valid values to 0. */
 export function coercePeriodAmount(value) {
   if (value === undefined || value === null || value === "") return null;
@@ -1209,8 +1441,14 @@ export function preparePeriodRecordForSave(rec, assignedExpenseKeys = []) {
   const assigned = new Set(assignedExpenseKeys || []);
 
   for (const key of assigned) {
-    const n = coercePeriodAmount(out[key]);
-    out[key] = n == null ? 0 : n;
+    const raw = out[key];
+    if (raw === undefined || raw === null || raw === "") {
+      out[key] = 0;
+      continue;
+    }
+    const n = coercePeriodAmount(raw);
+    // Invalid entries stay as typed so the save rejects them (never silently 0).
+    if (n != null) out[key] = n;
   }
 
   // Coerce any leftover string amounts (revenue / legacy) so sync never skips them as non-numbers.
@@ -1295,7 +1533,7 @@ export function formatPeriodFigureSaveError(error, context = "Figure save") {
   }
 
   if (error instanceof FinanceConflictError || code === FINANCE_ERROR_CODES.REVISION_CONFLICT) {
-    return `${context} failed: this period was updated elsewhere (revision conflict). Your draft is kept — review and save again.`;
+    return `${context} failed: someone else saved this month after you opened it. Your changes are kept — review the differences and save again.`;
   }
   if (code === FINANCE_ERROR_CODES.PERMISSION_DENIED) {
     return `${context} failed: you do not have permission to edit this site's figures. Ask a Finance admin to grant access.`;
@@ -1305,13 +1543,18 @@ export function formatPeriodFigureSaveError(error, context = "Figure save") {
   }
 
   if (isFinanceSchemaError(error) || isFinanceSchemaError({ message: raw })) {
-    return financeErrorMsg(error || { message: raw }, context);
+    logTechnical(context, error || raw);
+    return toUserMessage({ message: "PGRST205 schema cache" }, context);
+  }
+  if (/permission denied/i.test(raw) && /replace_period_entry_lines|period_entries|entry_lines/i.test(raw)) {
+    return `${context} failed: this page is out of date for the database. Reload Site Ledger (Ctrl+F5); nothing was overwritten.`;
   }
   if (/row-level security|RLS|policy|42501|permission denied/i.test(raw)) {
     return `${context} failed: you do not have permission to edit this site's figures. Ask a Finance admin to grant access.`;
   }
-  if (/save_period_entry_atomic|apply_site_structure_diff|PGRST202/i.test(raw)) {
-    return `${context} failed: concurrency RPC is missing. Apply migration 20261127140000_finance_period_concurrency_atomic.sql (or disable atomic concurrency flag).`;
+  if (/save_period_entry_atomic|apply_site_setup_batch|delete_site_atomic|PGRST202/i.test(raw)) {
+    // Technical detail for admins: migration 20261130140000_finance_pl_concurrency_atomic.sql is not applied.
+    return `${context} failed: the database has not been prepared for this version of Site Ledger yet. Your changes are kept; please contact your system administrator.`;
   }
   if (/Expense cost lines not (in database|saved)/i.test(raw) || /sync Site Setup first/i.test(raw)) {
     return `${context} failed: expense cost lines are missing in the database. Open Site Setup, save the structure, then retry.`;
@@ -1320,7 +1563,8 @@ export function formatPeriodFigureSaveError(error, context = "Figure save") {
     return `${context} failed: this site is not saved yet. Save Site Setup first, then enter figures again.`;
   }
   if (/replace_period_entry_lines|could not find the function|PGRST202|404/i.test(raw)) {
-    return `${context} failed: figure-save RPC is missing or outdated. Apply migration 20260807140000_finance_atomic_replace_lines.sql.`;
+    // Technical detail for admins: migration 20260807140000_finance_atomic_replace_lines.sql is not applied.
+    return `${context} failed: the database has not been prepared for saving figures yet. Your changes are kept; please contact your system administrator.`;
   }
   if (/Failed to fetch|NetworkError|network|timeout|ECONN|offline/i.test(raw)) {
     return `${context} failed: network interrupted. Check your connection and click Save to retry.`;
@@ -1331,7 +1575,8 @@ export function formatPeriodFigureSaveError(error, context = "Figure save") {
   if (code === "23503" || /foreign key/i.test(raw)) {
     return `${context} failed: a revenue or expense head is missing. Save Site Setup, then retry.`;
   }
-  return raw || `${context} failed — values were not written to the database.`;
+  logTechnical(context, error || raw);
+  return toUserMessage(error && typeof error === "object" ? error : { message: raw }, context);
 }
 
 function periodEntryNotesFromRecord(rec) {
@@ -1357,6 +1602,7 @@ async function syncOnePeriodRecord(
   syncOpts = {},
 ) {
   const notes = periodEntryNotesFromRecord(rec);
+  const invalidAmounts = [];
   const revRows = [];
   const missingRevenue = [];
   const revenueCodes = new Set(REVENUE_ITEMS.map((r) => r.key));
@@ -1372,9 +1618,9 @@ async function syncOnePeriodRecord(
     ) {
       continue;
     }
-    const n = coercePeriodAmount(amount);
-    if (n == null || !n) continue;
     if (!revenueCodes.has(code)) continue;
+    const n = strictPeriodAmount(amount, code, invalidAmounts);
+    if (n == null || !n) continue;
     const revId = revIdByCode[code];
     if (revId) {
       revRows.push({
@@ -1400,7 +1646,7 @@ async function syncOnePeriodRecord(
       missingHeads.push(code);
       continue;
     }
-    const amount = coercePeriodAmount(rec?.[code]) ?? 0;
+    const amount = strictPeriodAmount(rec?.[code], code, invalidAmounts) ?? 0;
     expRows.push({
       child_head_id: childId,
       amount,
@@ -1429,9 +1675,9 @@ async function syncOnePeriodRecord(
     ) {
       continue;
     }
-    const n = coercePeriodAmount(amount);
-    if (n == null || !n) continue;
     const childId = childIdByCode[code];
+    const n = childId ? strictPeriodAmount(amount, code, invalidAmounts) : coercePeriodAmount(amount);
+    if (n == null || !n) continue;
     if (!childId) {
       missingLegacy.push(code);
       continue;
@@ -1446,12 +1692,32 @@ async function syncOnePeriodRecord(
       `Expense cost lines not saved — sync Site Setup first: ${missingLegacy.join(", ")}`,
     );
   }
+  if (invalidAmounts.length) throw new InvalidAmountError([...new Set(invalidAmounts)]);
 
   const fpKey = `${siteUuid}__${periodKey}`;
   const fullFp = periodLinesFingerprint(revRows, expRows, notes);
   const linesFp = periodLinesOnlyFingerprint(revRows, expRows);
   const prevSync = lastSyncedPeriodFingerprint.get(fpKey);
-  if (prevSync && prevSync.fullFp === fullFp && prevSync.peId) {
+  const useAtomic = syncOpts.useAtomic != null
+    ? !!syncOpts.useAtomic
+    : isAtomicConcurrencyEnabled();
+
+  let expectedRevision = syncOpts.expectedRevision != null
+    ? Number(syncOpts.expectedRevision)
+    : (rec?._revision != null ? Number(rec._revision) : 0);
+  if (useAtomic) {
+    // Same-tab chaining: this tab's previous save moved the period from `base` to `revision`
+    // while this payload (built from the same, newer form) still carried `base`.
+    const own = ownPeriodRevisions.get(fpKey);
+    if (own && own.base === expectedRevision && own.revision > expectedRevision) {
+      expectedRevision = own.revision;
+    }
+  }
+
+  // Legacy path only: skip a payload identical to what this tab last wrote. In atomic mode the
+  // tab cannot know whether someone else changed the month since, so the RPC always decides
+  // (an unchanged month is a cheap no-op there; a changed one is a conflict, never a silent skip).
+  if (!useAtomic && prevSync && prevSync.fullFp === fullFp && prevSync.peId) {
     return {
       peId: prevSync.peId,
       revision: prevSync.revision != null ? Number(prevSync.revision) : (rec?._revision != null ? Number(rec._revision) : null),
@@ -1459,24 +1725,18 @@ async function syncOnePeriodRecord(
     };
   }
 
-  const useAtomic = syncOpts.useAtomic != null
-    ? !!syncOpts.useAtomic
-    : isAtomicConcurrencyEnabled();
-
   if (useAtomic) {
-    const expectedRevision = syncOpts.expectedRevision != null
-      ? Number(syncOpts.expectedRevision)
-      : (rec?._revision != null ? Number(rec._revision) : 0);
     const requestId = syncOpts.requestId || newFinanceRequestId();
     const { data, error } = await financeRpc("save_period_entry_atomic", {
       p_site_id: siteUuid,
       p_period_key: periodKey,
       p_notes: notes,
-      p_status: "submitted",
+      p_status: null,
       p_expected_revision: Number.isFinite(expectedRevision) ? expectedRevision : 0,
       p_request_id: requestId,
       p_revenue_rows: revRows,
       p_expense_rows: expRows,
+      p_allow_clear: !!syncOpts.allowClear,
     });
     if (error) {
       throw Object.assign(new Error(formatPeriodFigureSaveError(error, "Figure save")), {
@@ -1487,7 +1747,13 @@ async function syncOnePeriodRecord(
     const parsed = parseFinanceSaveResult(data);
     if (!parsed.ok) {
       if (parsed.code === FINANCE_ERROR_CODES.REVISION_CONFLICT) {
-        throw new FinanceConflictError(parsed);
+        // Hand the conflict UI the database copy in record shape (codes → amounts, reimbursements).
+        const serverRecord = parsed.server ? serverPeriodSnapshotToRecord(parsed.server) : {};
+        throw new FinanceConflictError({
+          ...parsed,
+          server: serverRecord,
+          raw: { ...(parsed.raw || {}), server: serverRecord, server_snapshot: parsed.server || null },
+        });
       }
       throw Object.assign(new Error(formatPeriodFigureSaveError({
         message: parsed.message,
@@ -1502,7 +1768,15 @@ async function syncOnePeriodRecord(
       ? Number(parsed.currentRevision)
       : null;
     lastSyncedPeriodFingerprint.set(fpKey, { peId, fullFp, linesFp, revision });
-    return { peId, revision, idempotentReplay: !!parsed.raw?.idempotent_replay };
+    if (revision != null && revision > expectedRevision) {
+      ownPeriodRevisions.set(fpKey, { base: expectedRevision, revision });
+    }
+    return {
+      peId,
+      revision,
+      idempotentReplay: !!parsed.raw?.idempotent_replay,
+      noChange: !!parsed.raw?.no_change,
+    };
   }
 
   // Legacy path (feature flag OFF): upsert then replace_period_entry_lines (two round-trips).
@@ -1575,15 +1849,8 @@ async function ensureHeadMapsForPeriodSave(siteCode, rec, context = {}) {
   const revKeys = [];
   const amountChildKeys = new Set(assignedExpenseKeys);
   for (const [code, amount] of Object.entries(rec || {})) {
-    if (
-      code === "reimbursementType" ||
-      code === "reimbursements" ||
-      code === "reimbursementOtherLabel" ||
-      code === "creditNoteRemark" ||
-      code === "_audit"
-    ) {
-      continue;
-    }
+    // Meta / bookkeeping fields (_revision, _requestId, _audit, reimbursements…) are not cost lines.
+    if (PERIOD_META_KEYS.has(code) || code.startsWith("_")) continue;
     const n = coercePeriodAmount(amount);
     if (n == null || !n) continue;
     // Candidate revenue codes — ensureRev map covers REVENUE_ITEMS after upsert.
@@ -1656,6 +1923,7 @@ async function executePeriodFlush(compoundKey) {
         expectedRevision: prepared._revision ?? ctx.expectedRevision ?? 0,
         requestId: prepared._requestId || ctx.requestId || null,
         useAtomic: ctx.useAtomic,
+        allowClear: !!ctx.allowClear,
       },
     );
     invalidateFinanceCache({ notify: false });
@@ -1663,7 +1931,17 @@ async function executePeriodFlush(compoundKey) {
       ? syncResult
       : { peId: syncResult || null, revision: null };
   } catch (err) {
-    // Re-queue so retry / Save figures can flush again. Prefer any newer pending patch.
+    // Atomic mode: never re-queue. The working copy and its IndexedDB draft stay with the save
+    // coordinator; a queued copy would only be merged into a later, different save.
+    if (ctx.useAtomic ?? isAtomicConcurrencyEnabled()) {
+      if (err instanceof FinanceConflictError || err instanceof InvalidAmountError) throw err;
+      throw Object.assign(new Error(formatPeriodFigureSaveError(err, "Figure save")), {
+        code: err?.code,
+        cause: err,
+        financeResult: err?.financeResult,
+      });
+    }
+    // Legacy: re-queue so retry / Save figures can flush again. Prefer any newer pending patch.
     const keys = assignedExpenseKeysFromContext(ctx, siteCode);
     const newer = pendingPeriodRecords.get(compoundKey);
     pendingPeriodRecords.set(
@@ -1774,18 +2052,24 @@ export async function savePeriodRecord(siteCode, periodKey, rec, context = {}, o
   const compoundKey = `${siteCode}__${periodKey}`;
   const site = context.sites?.find((s) => s.id === siteCode);
   const expenseHeadKeys = site ? assignedExpenseHeadKeys(site) : [];
+  const atomic = opts.useAtomic != null ? !!opts.useAtomic : isAtomicConcurrencyEnabled();
   const prev = pendingPeriodRecords.get(compoundKey);
   pendingPeriodRecords.set(
     compoundKey,
-    mergePeriodEntry(prev || {}, rec, expenseHeadKeys.length ? expenseHeadKeys : null),
+    // Atomic: the payload is the complete working copy. Merging an older queued (failed or
+    // conflicted) payload under it would bring back amounts the user has since cleared.
+    atomic
+      ? { ...(rec || {}) }
+      : mergePeriodEntry(prev || {}, rec, expenseHeadKeys.length ? expenseHeadKeys : null),
   );
   if (context.sites?.length || context.library?.length || context.parents?.length
-      || opts.expectedRevision != null || opts.requestId || opts.useAtomic != null) {
+      || opts.expectedRevision != null || opts.requestId || opts.useAtomic != null || opts.allowClear) {
     pendingPeriodContexts.set(compoundKey, {
       ...context,
       expectedRevision: opts.expectedRevision,
       requestId: opts.requestId,
       useAtomic: opts.useAtomic,
+      allowClear: !!opts.allowClear,
     });
   }
   const audit = opts.audit || {
@@ -2038,105 +2322,152 @@ async function saveSiteSetupChangesInner({ baseline, sites, library, parents }) 
   );
 
   // ── 3. Sites: apply only this user's changes ──
-  for (const { d, site, index, structRows } of plans) {
-    let siteUuid = await getSiteUuidByCode(site.id);
-    if (!siteUuid) {
-      siteUuid = await syncSite(site, parentIdByCode, childIdByCode, revIdByCode, index);
+  if (isAtomicConcurrencyEnabled()) {
+    // Every changed site in ONE transaction (all or nothing), revision-checked in the database.
+    const changes = [];
+    for (const { d, site, index, structRows } of plans) {
+      const siteUuid = await getSiteUuidByCode(site.id);
+      if (!siteUuid) {
+        changes.push(buildNewSiteChange(site, parentIdByCode, childIdByCode, revIdByCode, index));
+        continue;
+      }
       siteUuidByCode.set(site.id, siteUuid);
-      report.sitesSaved.push(site.id);
-      continue;
-    }
-    siteUuidByCode.set(site.id, siteUuid);
-
-    if (d.metaChanged) {
-      const { sort_order: _sortOrder, ...cols } = siteRowColumns(site, index);
-      const { error } = await t("sites").update(cols).eq("id", siteUuid);
-      if (error) throw error;
-    }
-
-    const removeIds = d.structure.removed.map((k) => childIdByCode[k]).filter(Boolean);
-    const toStructRow = (row) => ({
-      site_id: siteUuid,
-      parent_head_id: resolveParentId(row.parent, parentIdByCode),
-      child_head_id: childIdByCode[row.child],
-      sort_order: row.sort,
-    });
-    const hasStructureMutation = removeIds.length > 0 || structRows.length > 0;
-
-    if (hasStructureMutation && isAtomicConcurrencyEnabled()) {
-      const expectedSetupRevision = Number(
-        site.setupRevision ?? baseline?.sites?.find((s) => s.id === site.id)?.setupRevision ?? 1,
-      );
-      const upsertPayload = structRows.map((row) => {
-        const r = toStructRow(row);
-        return {
-          parent_head_id: r.parent_head_id,
-          child_head_id: r.child_head_id,
-          sort_order: r.sort_order,
-        };
-      });
-      if (upsertPayload.some((r) => !r.parent_head_id || !r.child_head_id)) {
+      const baselineSite = baseline?.sites?.find((s) => s.id === site.id);
+      const structureUpsert = structRows.map((row) => ({
+        parent_head_id: resolveParentId(row.parent, parentIdByCode),
+        child_head_id: childIdByCode[row.child],
+        sort_order: row.sort,
+      }));
+      if (structureUpsert.some((r) => !r.parent_head_id || !r.child_head_id)) {
         throw new Error("Structure save failed: some cost lines could not be matched in the database.");
       }
-      const { data: structResult, error: structErr } = await financeRpc("apply_site_structure_diff", {
-        p_site_id: siteUuid,
-        p_expected_setup_revision: Number.isFinite(expectedSetupRevision) ? expectedSetupRevision : 1,
-        p_remove_child_ids: removeIds,
-        p_upsert_rows: upsertPayload,
-        p_block_remove_with_history: true,
-      });
-      if (structErr) throw structErr;
-      const parsed = parseFinanceSaveResult(structResult);
-      if (!parsed.ok) {
-        if (parsed.code === FINANCE_ERROR_CODES.REVISION_CONFLICT
-            || parsed.code === FINANCE_ERROR_CODES.DEPENDENCY_VIOLATION) {
-          throw new FinanceConflictError(parsed);
-        }
-        throw new Error(parsed.message || "Structure save failed");
+      let meta = null;
+      if (d.metaChanged) {
+        const { sort_order: _sortOrder, code: _code, ...cols } = siteRowColumns(site, index);
+        meta = cols;
       }
-      site.setupRevision = parsed.raw?.setup_revision ?? (expectedSetupRevision + 1);
-    } else {
-      if (removeIds.length) {
-        const { error } = await t("site_expense_structure").delete().eq("site_id", siteUuid).in("child_head_id", removeIds);
+      const change = {
+        site_id: siteUuid,
+        expected_setup_revision: Number(baselineSite?.setupRevision ?? site.setupRevision ?? 1),
+        meta,
+        structure_remove: d.structure.removed.map((k) => childIdByCode[k]).filter(Boolean),
+        structure_upsert: structureUpsert,
+        spread_remove: d.spreads.removed.map(String),
+        spread_upsert: d.spreads.upserts.map((sp) => buildSpreadPayload(sp, childIdByCode)).filter(Boolean),
+        budget_remove: d.budgets.removed.map((id) => {
+          const loaded = (baselineSite?.estimates || []).find((e) => String(e.id) === String(id));
+          return { browser_id: String(id), expected_revision: loaded ? Number(loaded.revision ?? 1) : null };
+        }),
+        budget_upsert: d.budgets.upserts
+          .map((est) => budgetUpsertWithRevision(site, est, childIdByCode, revIdByCode, baselineSite))
+          .filter(Boolean),
+      };
+      const hasWork = !!meta || change.structure_remove.length || change.structure_upsert.length
+        || change.spread_remove.length || change.spread_upsert.length
+        || change.budget_remove.length || change.budget_upsert.length;
+      if (hasWork) changes.push(change);
+    }
+    // Library removals travel in the same transaction as the structure changes.
+    const retireChild = diff.heads.removed.map((k) => ({ key: k, id: childIdByCode[k] })).filter((x) => x.id);
+    const retireParent = diff.parents.removed.map((k) => ({ key: k, id: parentIdByCode[k] })).filter((x) => x.id);
+    if (changes.length || retireChild.length || retireParent.length) {
+      // A retry of exactly the same changes after a failed request reuses its request id, so a
+      // save whose response was lost is replayed instead of reported as a conflict.
+      const retire = { childIds: retireChild.map((x) => x.id), parentIds: retireParent.map((x) => x.id) };
+      const fp = stableStringify({ changes, retire });
+      const requestId = lastFailedSetupAttempt?.fp === fp ? lastFailedSetupAttempt.requestId : newFinanceRequestId();
+      let batch;
+      try {
+        batch = await applySiteSetupBatch(changes, requestId, retire);
+        lastFailedSetupAttempt = null;
+      } catch (e) {
+        lastFailedSetupAttempt = e instanceof FinanceConflictError ? null : { fp, requestId };
+        throw e;
+      }
+      const results = batch.sites || [];
+      const keyOf = (list, id) => list.find((x) => x.id === id)?.key;
+      for (const id of batch.heads_removed || []) { const k = keyOf(retireChild, id); if (k) report.headsRemoved.push(k); }
+      for (const id of batch.heads_kept || []) { const k = keyOf(retireChild, id); if (k) report.headsKept.push(k); }
+      for (const id of batch.parents_removed || []) { const k = keyOf(retireParent, id); if (k) report.parentsRemoved.push(k); }
+      for (const id of batch.parents_kept || []) { const k = keyOf(retireParent, id); if (k) report.parentsKept.push(k); }
+      report.setupRevisions = {};
+      for (const r of results) {
+        if (!r?.site_code) continue;
+        if (r.site_id) siteUuidByCode.set(r.site_code, r.site_id);
+        report.sitesSaved.push(r.site_code);
+        report.setupRevisions[r.site_code] = r.setup_revision != null ? Number(r.setup_revision) : null;
+      }
+    }
+  } else {
+    for (const { d, site, index, structRows } of plans) {
+      let siteUuid = await getSiteUuidByCode(site.id);
+      if (!siteUuid) {
+        siteUuid = await syncSite(site, parentIdByCode, childIdByCode, revIdByCode, index);
+        siteUuidByCode.set(site.id, siteUuid);
+        report.sitesSaved.push(site.id);
+        continue;
+      }
+      siteUuidByCode.set(site.id, siteUuid);
+
+      if (d.metaChanged) {
+        const { sort_order: _sortOrder, ...cols } = siteRowColumns(site, index);
+        const { error } = await t("sites").update(cols).eq("id", siteUuid);
         if (error) throw error;
       }
-      if (structRows.length) {
-        const rows = structRows.map(toStructRow);
-        if (rows.some((r) => !r.parent_head_id || !r.child_head_id)) {
-          throw new Error("Structure save failed: some cost lines could not be matched in the database.");
-        }
-        // New components: insert (or adopt the row if someone added the same line meanwhile).
-        const addedRows = d.structure.added.map(toStructRow);
-        if (addedRows.length) {
-          const { error } = await t("site_expense_structure").upsert(addedRows, { onConflict: "site_id,child_head_id" });
+
+      const removeIds = d.structure.removed.map((k) => childIdByCode[k]).filter(Boolean);
+      const toStructRow = (row) => ({
+        site_id: siteUuid,
+        parent_head_id: resolveParentId(row.parent, parentIdByCode),
+        child_head_id: childIdByCode[row.child],
+        sort_order: row.sort,
+      });
+      {
+        // Legacy path (atomic flag OFF — rollback only).
+        if (removeIds.length) {
+          const { error } = await t("site_expense_structure").delete().eq("site_id", siteUuid).in("child_head_id", removeIds);
           if (error) throw error;
         }
-        // Moved / reordered components: UPDATE only — a row another user removed meanwhile
-        // stays removed instead of being re-created from this tab's copy.
-        for (const row of [...d.structure.moved, ...d.structure.reordered].map(toStructRow)) {
-          const { error } = await t("site_expense_structure")
-            .update({ parent_head_id: row.parent_head_id, sort_order: row.sort_order })
-            .eq("site_id", siteUuid)
-            .eq("child_head_id", row.child_head_id);
-          if (error) throw error;
+        if (structRows.length) {
+          const rows = structRows.map(toStructRow);
+          if (rows.some((r) => !r.parent_head_id || !r.child_head_id)) {
+            throw new Error("Structure save failed: some cost lines could not be matched in the database.");
+          }
+          // New components: insert (or adopt the row if someone added the same line meanwhile).
+          const addedRows = d.structure.added.map(toStructRow);
+          if (addedRows.length) {
+            const { error } = await t("site_expense_structure").upsert(addedRows, { onConflict: "site_id,child_head_id" });
+            if (error) throw error;
+          }
+          // Moved / reordered components: UPDATE only — a row another user removed meanwhile
+          // stays removed instead of being re-created from this tab's copy.
+          for (const row of [...d.structure.moved, ...d.structure.reordered].map(toStructRow)) {
+            const { error } = await t("site_expense_structure")
+              .update({ parent_head_id: row.parent_head_id, sort_order: row.sort_order })
+              .eq("site_id", siteUuid)
+              .eq("child_head_id", row.child_head_id);
+            if (error) throw error;
+          }
         }
       }
+
+      await deleteBySiteAndBrowserIds("cost_allocations", siteUuid, d.spreads.removed);
+      for (const sp of d.spreads.upserts) {
+        await upsertOneSpread(siteUuid, sp, childIdByCode);
+      }
+
+      await deleteBySiteAndBrowserIds("budget_versions", siteUuid, d.budgets.removed);
+      for (const est of d.budgets.upserts) {
+        await syncOneBudgetVersion(siteUuid, site, est, childIdByCode, revIdByCode);
+      }
+      report.sitesSaved.push(site.id);
     }
 
-    await deleteBySiteAndBrowserIds("cost_allocations", siteUuid, d.spreads.removed);
-    for (const sp of d.spreads.upserts) {
-      await upsertOneSpread(siteUuid, sp, childIdByCode);
-    }
-
-    await deleteBySiteAndBrowserIds("budget_versions", siteUuid, d.budgets.removed);
-    for (const est of d.budgets.upserts) {
-      await syncOneBudgetVersion(siteUuid, site, est, childIdByCode, revIdByCode);
-    }
-    report.sitesSaved.push(site.id);
   }
 
   // ── 4. Library / parent removals: only when nothing anywhere still uses them ──
-  for (const key of diff.heads.removed) {
+  // (Atomic mode did this inside apply_site_setup_batch above; this loop is the legacy path.)
+  for (const key of isAtomicConcurrencyEnabled() ? [] : diff.heads.removed) {
     const id = childIdByCode[key];
     if (!id) continue;
     if (await childHeadInUse(id)) {
@@ -2146,7 +2477,7 @@ async function saveSiteSetupChangesInner({ baseline, sites, library, parents }) 
     await deleteOrDeactivate("expense_child_heads", id);
     report.headsRemoved.push(key);
   }
-  for (const key of diff.parents.removed) {
+  for (const key of isAtomicConcurrencyEnabled() ? [] : diff.parents.removed) {
     const id = parentIdByCode[key];
     if (!id) continue;
     if (await parentHeadInUse(id)) {
@@ -2176,13 +2507,20 @@ export async function saveSiteSetupChanges({ baseline, sites, library, parents, 
     try {
       return await saveSiteSetupChangesInner({ baseline, sites, library, parents });
     } catch (e) {
-      throw new Error(financeErrorMsg(e, "Save Site Setup"));
+      // Keep the type: the Site Setup conflict panel depends on it.
+      if (e instanceof FinanceConflictError) throw e;
+      logTechnical("Save Site Setup", e);
+      throw Object.assign(new Error(toUserMessage(e, "Save Site Setup")), { code: e?.code, cause: e });
     }
   }, { trigger: "user", action: "site_setup_save", ...(audit || {}) });
 }
 
-/** Delete whole sites (explicit, confirmed action). Never touches any other site. */
-export async function deleteLedgerSites(siteCodes, audit) {
+/**
+ * Delete whole sites (explicit, confirmed action). Never touches any other site.
+ * Atomic mode: finance.delete_site_atomic, revision-checked against what this tab loaded
+ * (opts.expectedRevisions[code]); the cascade is recorded line by line in the history tables.
+ */
+export async function deleteLedgerSites(siteCodes, audit, opts = {}) {
   const codes = [...new Set((siteCodes || []).filter(Boolean))];
   if (!codes.length) throw new Error("No site selected to delete");
   return enqueueSave(async () => {
@@ -2191,13 +2529,29 @@ export async function deleteLedgerSites(siteCodes, audit) {
         const existingId = await getSiteUuidByCode(code);
         if (!existingId) continue;
         invalidateSiteUuidCache(code);
+        if (isAtomicConcurrencyEnabled()) {
+          const { data, error } = await financeRpc("delete_site_atomic", {
+            p_site_id: existingId,
+            p_expected_setup_revision: Number(opts.expectedRevisions?.[code] ?? 1),
+            p_confirm_code: code,
+          });
+          if (error) throw error;
+          const parsed = parseFinanceSaveResult(data);
+          if (!parsed.ok) {
+            if (parsed.code === FINANCE_ERROR_CODES.REVISION_CONFLICT) throw new FinanceConflictError(parsed);
+            throw Object.assign(new Error(parsed.message || "Delete site failed"), { code: parsed.code });
+          }
+          continue;
+        }
         const { error } = await t("sites").delete().eq("id", existingId);
         if (error) throw error;
       }
       invalidateFinanceCache();
       return true;
     } catch (e) {
-      throw new Error(financeErrorMsg(e, "Delete site"));
+      if (e instanceof FinanceConflictError) throw e;
+      logTechnical("Delete site", e);
+      throw Object.assign(new Error(toUserMessage(e, "Delete site")), { code: e?.code, cause: e });
     }
   }, { trigger: "user", action: "site_delete", ...(audit || {}) });
 }

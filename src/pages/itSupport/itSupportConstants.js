@@ -122,7 +122,7 @@ export const HARDWARE_SUPPORT_PAGES = [
   {
     value: HARDWARE_ACCESS_KEYS.masters,
     label: "Masters",
-    paths: [`${IT_SUPPORT_BASE}/masters`],
+    paths: [`${IT_SUPPORT_BASE}/hardware/masters`],
   },
   {
     value: HARDWARE_ACCESS_KEYS.reports,

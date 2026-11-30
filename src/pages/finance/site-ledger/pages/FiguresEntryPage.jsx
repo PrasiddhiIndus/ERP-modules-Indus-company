@@ -16,9 +16,36 @@ import {
   normalizeReimbursementsFromRecord,
   reimbursementDisplayLines,
   FinanceConflictError,
+  fetchPeriodRevision,
+  serverPeriodSnapshotToRecord,
+  clearPendingPeriodRecord,
+  fetchPeriodSnapshotRecord,
 } from "../../api/siteLedgerStore";
-import { isAtomicConcurrencyEnabled, periodRecordKey } from "../index.js";
-import { newFinanceRequestId } from "../persistence/financeConcurrency.js";
+import { periodRecordKey } from "../index.js";
+import { newFinanceRequestId, rebaseOnServer } from "../persistence/financeConcurrency.js";
+import { broadcastLedgerEvent, subscribeLedgerEvents } from "../persistence/ledgerSync.js";
+import {
+  decideDraftResume,
+  decideFormReload,
+  detectClearing,
+  invalidAmountFields,
+  shouldSkipFormReload,
+  stillDirtyAfterSave,
+} from "../persistence/figureBase.js";
+import { confirmDialog } from "../../../../lib/dialog";
+
+/** Payload fingerprint for "is this the same save again?" (ignores bookkeeping fields). */
+function periodPayloadFingerprint(rec) {
+  const out = {};
+  for (const k of Object.keys(rec || {}).sort()) {
+    if (k === "_audit" || k === "_requestId") continue;
+    out[k] = rec[k];
+  }
+  return JSON.stringify(out);
+}
+
+/** How often Enter Figures checks whether this month was saved elsewhere (explicit-save mode). */
+const REMOTE_REVISION_POLL_MS = 30_000;
 import { DraftRecoveryPanel, DraftStatusChip } from "../components/DraftRecoveryPanel.jsx";
 import { ConflictResolutionPanel } from "../components/ConflictResolutionPanel.jsx";
 import { REVENUE_ITEMS, parentColor, parentLabel } from "../domain/constants.js";
@@ -104,6 +131,19 @@ export function entryRecordClean(form, expenseHeadKeys = []) {
   const remark = form.creditNoteRemark != null ? String(form.creditNoteRemark).trim() : "";
   if (remark) clean.creditNoteRemark = remark;
   return clean;
+}
+
+/**
+ * Put the reimbursement lines on a record AND recalculate the Reimbursement revenue line
+ * (esicBill) from them, so the saved total always matches the lines (added, changed or emptied).
+ */
+export function applyReimbursementsToRecord(base, reimbursementItems) {
+  const clean = entryRecordClean({ reimbursements: reimbursementItems || [] });
+  const merged = mergePeriodEntry(base || {}, clean);
+  const total = (clean.reimbursements || []).reduce((sum, it) => sum + parseEntryAmount(it.amount), 0);
+  if (total) merged.esicBill = total;
+  else delete merged.esicBill;
+  return merged;
 }
 
 export function buildReimbursementSavePayload(existing, reimbursementItems) {
@@ -246,6 +286,8 @@ export function FiguresEntryPage({
   onSave,
   onRecordPersisted,
   onRecordSaveFailed,
+  onReplaceRecord = null,
+  onReloadLedger = null,
   onPeriodSaveError,
   onPatchSite,
   onAdd,
@@ -269,10 +311,36 @@ export function FiguresEntryPage({
   const [draftLifecycle, setDraftLifecycle] = useState("idle");
   const [draftStatusChip, setDraftStatusChip] = useState(null);
   const [conflictInfo, setConflictInfo] = useState(null);
+  const [remoteUpdate, setRemoteUpdate] = useState(null);
+  const lastOwnRevision = useRef(new Map());
+  const forceFormReload = useRef(false);
+  /**
+   * F1: the database copy (and its revision) this screen's edits are based on, per site-month.
+   * Every save sends THIS revision — never a newer one that a background reload brought in while
+   * the form had unsaved edits — so the database rejects the save instead of overwriting.
+   */
+  const pinnedBase = useRef(new Map());
+  const pinBase = useCallback((key, rec) => {
+    pinnedBase.current.set(key, { record: { ...(rec || {}) }, revision: Number(rec?._revision ?? 0) });
+  }, []);
+  /** Last save that failed for a non-conflict reason: same payload again → same request id. */
+  const lastFailedRequest = useRef(new Map());
+  const remoteCheckRef = useRef(null);
+  const [otherTabEditing, setOtherTabEditing] = useState(false);
+  /** Head / field name as the user knows it (never an internal key). */
+  const labelFor = useCallback((key) => {
+    if (key === "reimbursements") return "Reimbursements";
+    if (key === "creditNoteRemark") return "Credit note remark";
+    return libMap?.[key]?.label || REVENUE_ITEMS.find((r) => r.key === key)?.label || key;
+  }, [libMap]);
   const formRef = useRef(form);
   const gridRef = useRef(null);
   formRef.current = form;
-  const suppressRecordReload = useRef(false);
+  /** R1: month key ("SITE__YYYY-MM") whose next reload must keep the form; null = none. */
+  const suppressRecordReload = useRef(null);
+  /** Month currently on screen, for async handlers that must not apply to another month. */
+  const currentKeyRef = useRef("");
+  currentKeyRef.current = `${siteId}__${mk}`;
   const formLoadKey = useRef("");
   const figurePersistGen = useRef(0);
   const reimbPersistGen = useRef(0);
@@ -299,16 +367,35 @@ export function FiguresEntryPage({
   useEffect(() => { setMk(month); }, [month]);
   useEffect(() => {
     const loadKey = `${siteId}__${mk}`;
-    if (suppressRecordReload.current) {
-      suppressRecordReload.current = false;
-      return;
-    }
-    const navigated = formLoadKey.current !== loadKey;
+    const skipReload = shouldSkipFormReload({
+      suppressKey: suppressRecordReload.current,
+      loadKey,
+      previousLoadKey: formLoadKey.current,
+    });
+    suppressRecordReload.current = null;
+    if (skipReload) return;
+    // forceFormReload: "Load latest" — replace the form with the reloaded database copy.
+    const navigated = formLoadKey.current !== loadKey || forceFormReload.current;
+    forceFormReload.current = false;
     formLoadKey.current = loadKey;
     const raw = records[loadKey];
+    const { fresh, remoteRevision } = decideFormReload({
+      navigated,
+      hasUnsaved: formDirtyRef.current || reimbDirtyRef.current,
+      pinnedRevision: pinnedBase.current.has(loadKey) ? pinnedBase.current.get(loadKey).revision : null,
+      incomingRevision: Number(raw?._revision ?? 0),
+      ownRevision: lastOwnRevision.current.get(loadKey) ?? null,
+    });
+    if (fresh) {
+      pinBase(loadKey, raw);
+    } else if (remoteRevision != null) {
+      // Newer data arrived while this form has unsaved edits: keep the edits AND the revision they
+      // are based on; the next save will show the differences instead of overwriting.
+      setRemoteUpdate({ revision: remoteRevision, updatedAt: null });
+    }
     setForm((prev) => {
       const loaded = recordToFormFields(raw);
-      if (!navigated) {
+      if (!fresh) {
         return { ...loaded, ...prev, reimbursements: prev.reimbursements ?? loaded.reimbursements };
       }
       return loaded;
@@ -325,9 +412,14 @@ export function FiguresEntryPage({
     }
     if (explicitSaveMode && saveCoordinator && siteId && mk) {
       saveCoordinator.setUserId?.(userId);
-      saveCoordinator.loadPeriod(siteId, mk, raw || {}, { forceReset: navigated });
+      if (fresh) {
+        saveCoordinator.loadPeriod(siteId, mk, raw || {}, {
+          forceReset: true,
+          sourceRevision: String(Number(raw?._revision ?? 0)),
+        });
+      }
     }
-  }, [siteId, mk, records, explicitSaveMode, saveCoordinator, userId]);
+  }, [siteId, mk, records, explicitSaveMode, saveCoordinator, userId, pinBase]);
 
   // Draft recovery evaluation (explicit mode only) — never auto-apply over server data.
   useEffect(() => {
@@ -335,7 +427,9 @@ export function FiguresEntryPage({
     let cancelled = false;
     (async () => {
       const server = records[`${siteId}__${mk}`] || {};
-      const evaluated = await saveCoordinator.evaluatePeriodDraft(siteId, mk, server, null);
+      const evaluated = await saveCoordinator.evaluatePeriodDraft(
+        siteId, mk, server, String(Number(server._revision ?? 0)),
+      );
       if (cancelled) return;
       setDraftStorageWarning(evaluated.storageWarning?.message || null);
       if (!evaluated.draft || !evaluated.comparison.differsFromServer) {
@@ -365,10 +459,12 @@ export function FiguresEntryPage({
     const site = sites.find((s) => s.id === siteId);
     const expenseHeadKeys = site ? siteChildKeys(site) : [];
     const clean = entryFiguresClean(nextForm, expenseHeadKeys);
-    const existing = records[`${siteId}__${mk}`] || {};
+    const key = `${siteId}__${mk}`;
+    const pin = pinnedBase.current.get(key);
+    const existing = pin?.record || records[key] || {};
     const withReimb = {
-      ...mergePeriodEntry(existing, clean, expenseHeadKeys),
-      reimbursements: nextForm.reimbursements || [],
+      ...applyReimbursementsToRecord(mergePeriodEntry(existing, clean, expenseHeadKeys), nextForm.reimbursements || []),
+      _revision: pin ? pin.revision : Number(existing._revision ?? 0),
     };
     saveCoordinator.editPeriod(siteId, mk, withReimb, {
       persistDraft: true,
@@ -382,25 +478,51 @@ export function FiguresEntryPage({
     }
   }, [explicitSaveMode, saveCoordinator, siteId, mk, sites, records]);
 
-  const persistForm = useCallback((data, { manual = false, immediate = false } = {}) => {
+  const persistForm = useCallback((data, { manual = false, immediate = false, base = null } = {}) => {
     const payload = data ?? formRef.current;
     const site = sites.find((s) => s.id === siteId);
     const expenseHeadKeys = site ? siteChildKeys(site) : [];
     // Figures only — reimbursements have their own save path/status (legacy).
     const clean = entryFiguresClean(payload, expenseHeadKeys);
-    const existing = records[`${siteId}__${mk}`] || {};
+    // `base` = the database copy after a conflict ("apply my changes on latest"); otherwise the
+    // record this screen loaded.
+    const recKey = `${siteId}__${mk}`;
+    if (base) pinBase(recKey, base);
+    const pin = pinnedBase.current.get(recKey);
+    const existing = base || pin?.record || records[recKey] || {};
+    const baseRevision = pin ? pin.revision : Number(existing._revision ?? 0);
     const prior = { ...existing };
     const toPersist = mergePeriodEntry(existing, clean, expenseHeadKeys);
 
     // Explicit-save path: working copy + coordinator; no optimistic commit; no autosave.
     if (explicitSaveMode && saveCoordinator) {
+      // R1: never save a form that was loaded for another site / month.
+      if (formLoadKey.current && formLoadKey.current !== recKey) {
+        setSaveUi("error");
+        onPeriodSaveError?.("This screen is still showing another month. Open the month again, then save.");
+        return Promise.resolve({ ok: false, error: "form_month_mismatch" });
+      }
+      // Invalid amounts are refused, never saved as 0.
+      const invalid = invalidAmountFields(payload);
+      if (invalid.length) {
+        setSaveUi("error");
+        onPeriodSaveError?.(`Some amounts are not valid numbers: ${invalid.map(labelFor).join(", ")}. Correct them and save again.`);
+        return Promise.resolve({ ok: false, error: "invalid_amounts", fields: invalid });
+      }
       const withReimb = {
-        ...toPersist,
-        reimbursements: payload.reimbursements || formRef.current.reimbursements || [],
-        _revision: existing._revision ?? 0,
+        ...applyReimbursementsToRecord(toPersist, payload.reimbursements || formRef.current.reimbursements || []),
+        _revision: baseRevision,
       };
-      const requestId = newFinanceRequestId();
-      const useAtomic = isAtomicConcurrencyEnabled();
+      // Same payload as a save that failed (network) → same request id, so a save whose
+      // response was lost is replayed by the database instead of written again.
+      const fp = periodPayloadFingerprint(withReimb);
+      const failed = lastFailedRequest.current.get(recKey);
+      const requestId = failed && failed.fp === fp ? failed.requestId : newFinanceRequestId();
+      // Explicit save always runs with OCC (the flags guarantee it; belt and braces here).
+      const useAtomic = true;
+      // In-flight save: what was on screen when Save was clicked (edits typed during the save stay unsaved).
+      const formAtStart = JSON.parse(JSON.stringify(formRef.current || {}));
+      const run = (allowClear) => {
       saveCoordinator.editPeriod(siteId, mk, withReimb, {
         persistDraft: true,
         siteCode: siteId,
@@ -413,7 +535,7 @@ export function FiguresEntryPage({
       setConflictInfo(null);
       if (saveUiTimer.current) clearTimeout(saveUiTimer.current);
       const gen = ++figurePersistGen.current;
-      const originalSnap = { ...(saveCoordinator.getRecord?.(periodRecordKey(siteId, mk))?.original || existing) };
+      const originalSnap = { ...existing };
       return saveCoordinator
         .savePeriod(siteId, mk, {
           persist: async (working) => {
@@ -421,13 +543,14 @@ export function FiguresEntryPage({
               const syncResult = await savePeriodRecord(
                 siteId,
                 mk,
-                { ...working, _revision: working._revision ?? existing._revision ?? 0, _requestId: requestId },
+                { ...working, _revision: baseRevision, _requestId: requestId },
                 periodSaveContext,
                 {
                   immediate: true,
-                  expectedRevision: working._revision ?? existing._revision ?? 0,
+                  expectedRevision: baseRevision,
                   requestId,
                   useAtomic,
+                  allowClear,
                   audit: { trigger: "user", action: "figure_explicit_save" },
                 },
               );
@@ -438,7 +561,11 @@ export function FiguresEntryPage({
               if (e instanceof FinanceConflictError) {
                 e.conflictOriginal = originalSnap;
                 e.conflictPending = working;
+                lastFailedRequest.current.delete(recKey);
+              } else {
+                lastFailedRequest.current.set(recKey, { fp, requestId });
               }
+              clearPendingPeriodRecord(siteId, mk);
               throw e;
             }
           },
@@ -468,16 +595,38 @@ export function FiguresEntryPage({
             setDraftStatusChip("draft_modified");
             return result;
           }
-          // Prefer server revision from coordinator / RPC; never guess +1 locally.
-          const committed = result.record?.working || result.record?.committed || withReimb;
+          // The saved record is exactly what was SENT (never the working copy, which may already
+          // hold newer edits typed during the save). Server revision from the RPC, never guessed.
+          const committed = result.record?.committed || withReimb;
           const nextRev = committed?._revision != null
             ? Number(committed._revision)
             : withReimb._revision;
-          suppressRecordReload.current = true;
-          onSave(siteId, mk, { ...withReimb, ...committed, _revision: nextRev });
+          const savedRecord = { ...withReimb, ...committed, _revision: nextRev };
+          if (nextRev != null) lastOwnRevision.current.set(recKey, Number(nextRev));
+          lastFailedRequest.current.delete(recKey);
+          pinBase(recKey, savedRecord);
+          setRemoteUpdate(null);
+          suppressRecordReload.current = `${siteId}__${mk}`;
+          onSave(siteId, mk, savedRecord);
+          broadcastLedgerEvent("ledger:period_saved", { siteCode: siteId, periodKey: mk, revision: nextRev });
+          onRecordPersisted?.();
+          if (currentKeyRef.current === recKey && stillDirtyAfterSave({
+            coordinatorDirty: !!result.record?.dirty,
+            formAtStart,
+            formNow: formRef.current,
+          })) {
+            // Saved what was on screen at the click; the edits made since are still unsaved.
+            setFormDirty(true);
+            setSaveUi("idle");
+            setDraftOffer(null);
+            setDraftComparison(null);
+            setConflictInfo(null);
+            setDraftLifecycle("pending");
+            setDraftStatusChip("draft_modified");
+            return result;
+          }
           setFormDirty(false);
           setReimbDirty(false);
-          onRecordPersisted?.();
           setSaveUi("saved");
           setDraftOffer(null);
           setDraftComparison(null);
@@ -511,11 +660,30 @@ export function FiguresEntryPage({
           }
           onPeriodSaveError?.(e);
         });
+      };
+      // Emptying all revenue / all costs / all reimbursements of the month needs a confirmation
+      // (the database refuses it otherwise).
+      const clearing = detectClearing(existing, withReimb, REVENUE_ITEMS.map((r) => r.key));
+      if (clearing.length) {
+        const what = clearing.map((c) => (c === "revenue" ? "all revenue" : c === "expense" ? "all costs" : "all reimbursements"));
+        return confirmDialog({
+          title: "Clear figures for this month?",
+          message: `This save removes ${what.join(" and ")} for ${monthLabelOf ? monthLabelOf(mk) : mk}. Continue?`,
+          confirmLabel: "Clear and save",
+          tone: "danger",
+        }).then((ok) => {
+          if (ok) return run(true);
+          setSaveUi("idle");
+          setDraftStatusChip("draft_modified");
+          return { ok: false, cancelled: true };
+        });
+      }
+      return run(false);
     }
 
     // Legacy autosave path (feature flag OFF).
     const gen = ++figurePersistGen.current;
-    suppressRecordReload.current = true;
+    suppressRecordReload.current = `${siteId}__${mk}`;
     onSave(siteId, mk, toPersist);
     setMonth(mk);
     setActiveSite(siteId);
@@ -532,13 +700,13 @@ export function FiguresEntryPage({
       .catch((e) => {
         if (gen !== figurePersistGen.current) return;
         console.error("Figure save failed:", e);
-        suppressRecordReload.current = true;
+        suppressRecordReload.current = `${siteId}__${mk}`;
         onRecordSaveFailed?.(siteId, mk, prior);
         onPeriodSaveError?.(e);
         setFormDirty(true);
         setSaveUi("error");
       });
-  }, [siteId, mk, records, sites, onSave, onRecordPersisted, onRecordSaveFailed, onPeriodSaveError, setMonth, setActiveSite, periodSaveContext, explicitSaveMode, saveCoordinator]);
+  }, [siteId, mk, records, sites, onSave, onRecordPersisted, onRecordSaveFailed, onPeriodSaveError, setMonth, setActiveSite, periodSaveContext, explicitSaveMode, saveCoordinator, pinBase, labelFor]);
 
   const saveReimbursements = useCallback(() => {
     const existing = records[`${siteId}__${mk}`] || {};
@@ -560,7 +728,7 @@ export function FiguresEntryPage({
       );
     }
 
-    suppressRecordReload.current = true;
+    suppressRecordReload.current = `${siteId}__${mk}`;
     onSave(siteId, mk, merged);
     setReimbDirty(false);
     setReimbSaveUi("saving");
@@ -579,7 +747,7 @@ export function FiguresEntryPage({
       .catch((e) => {
         if (gen !== reimbPersistGen.current) return;
         console.error("Reimbursement save failed:", e);
-        suppressRecordReload.current = true;
+        suppressRecordReload.current = `${siteId}__${mk}`;
         onRecordSaveFailed?.(siteId, mk, prior);
         onPeriodSaveError?.(formatPeriodFigureSaveError(e, "Reimbursement save"));
         setReimbDirty(true);
@@ -651,11 +819,150 @@ export function FiguresEntryPage({
     };
   }, [persistForm, saveReimbursements, siteId, mk, explicitSaveMode]);
 
+  // "Updated elsewhere" watcher (explicit-save mode): another user / browser / tab saved this
+  // month after it was loaded here. Never reloads over unsaved edits; the next Save is rejected
+  // by the database and opens the conflict panel instead.
+  useEffect(() => {
+    setRemoteUpdate(null);
+    if (!explicitSaveMode || !siteId || !mk) return undefined;
+    let cancelled = false;
+    const key = `${siteId}__${mk}`;
+    const check = async () => {
+      if (cancelled || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+      try {
+        const remote = await fetchPeriodRevision(siteId, mk);
+        if (cancelled || !remote || remote.revision == null) return;
+        const localRev = pinnedBase.current.get(key)?.revision ?? Number(records[key]?._revision ?? 0);
+        const ownRev = lastOwnRevision.current.get(key);
+        if (remote.revision > localRev && remote.revision !== ownRev) {
+          setRemoteUpdate({ revision: remote.revision, updatedAt: remote.updatedAt });
+        } else {
+          setRemoteUpdate(null);
+        }
+      } catch {
+        /* offline / transient — the save itself is still protected by the revision check */
+      }
+    };
+    remoteCheckRef.current = check;
+    const timer = setInterval(check, REMOTE_REVISION_POLL_MS);
+    const onVisible = () => { if (document.visibilityState === "visible") void check(); };
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    void check();
+    return () => {
+      cancelled = true;
+      if (remoteCheckRef.current === check) remoteCheckRef.current = null;
+      clearInterval(timer);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [explicitSaveMode, siteId, mk, records]);
+
+  // Cross-tab (same browser): another tab committed this month → check now; another tab of the
+  // same user has an unsaved draft of this month → say so.
+  useEffect(() => {
+    setOtherTabEditing(false);
+    if (!explicitSaveMode || !siteId || !mk) return undefined;
+    const draftKey = periodRecordKey(siteId, mk);
+    return subscribeLedgerEvents((ev) => {
+      if (ev.type === "ledger:period_saved" && ev.siteCode === siteId && ev.periodKey === mk) {
+        void remoteCheckRef.current?.();
+        setOtherTabEditing(false);
+      } else if (ev.type === "draft:put" && ev.recordKey === draftKey && (!ev.userId || ev.userId === userId)) {
+        setOtherTabEditing(true);
+      } else if (ev.type === "draft:delete" && ev.recordKey === draftKey) {
+        setOtherTabEditing(false);
+      }
+    });
+  }, [explicitSaveMode, siteId, mk, userId]);
+
+  /** Conflict → show the database copy (discards this screen's unsaved figures for this month). */
+  const loadServerCopy = useCallback(() => {
+    const server = conflictInfo?.server && Object.keys(conflictInfo.server).length
+      ? serverPeriodSnapshotToRecord(conflictInfo.server)
+      : null;
+    clearPendingPeriodRecord(siteId, mk);
+    lastFailedRequest.current.delete(`${siteId}__${mk}`);
+    suppressRecordReload.current = `${siteId}__${mk}`;
+    if (server && onReplaceRecord) {
+      pinBase(`${siteId}__${mk}`, server);
+      onReplaceRecord(siteId, mk, server);
+      saveCoordinator?.loadPeriod?.(siteId, mk, server, { forceReset: true });
+      setForm(recordToFormFields(server));
+    } else {
+      suppressRecordReload.current = null;
+      forceFormReload.current = true;
+      onReloadLedger?.();
+    }
+    setFormDirty(false);
+    setReimbDirty(false);
+    setConflictInfo(null);
+    setRemoteUpdate(null);
+    setDraftLifecycle("idle");
+    setDraftStatusChip(null);
+    void saveCoordinator?.discardPeriodDraft?.(siteId, mk);
+  }, [conflictInfo, onReplaceRecord, onReloadLedger, saveCoordinator, siteId, mk, pinBase]);
+
+  /** Conflict → re-apply only this user's changes on top of the database copy, then save. */
+  const applyMineOnServer = useCallback(() => {
+    if (!conflictInfo || conflictInfo.originalKnown === false) return undefined;
+    clearPendingPeriodRecord(siteId, mk);
+    const server = serverPeriodSnapshotToRecord(conflictInfo.server || {});
+    const merged = rebaseOnServer({
+      original: conflictInfo.original || {},
+      server,
+      pending: conflictInfo.pending || {},
+    });
+    const formData = recordToFormFields(merged);
+    // Values this user cleared must be sent as cleared, not inherited from the database copy.
+    for (const k of Object.keys(server)) {
+      if (k.startsWith("_") || k in merged || k === "reimbursements" || k === "creditNoteRemark") continue;
+      formData[k] = "";
+    }
+    if (!("creditNoteRemark" in merged)) formData.creditNoteRemark = "";
+    suppressRecordReload.current = `${siteId}__${mk}`;
+    onReplaceRecord?.(siteId, mk, server);
+    saveCoordinator?.loadPeriod?.(siteId, mk, server, { forceReset: true });
+    setForm(formData);
+    setConflictInfo(null);
+    return persistForm(formData, { manual: true, immediate: true, base: server });
+  }, [conflictInfo, onReplaceRecord, saveCoordinator, siteId, mk, persistForm]);
+
   const resumeDraft = useCallback(async () => {
     if (!saveCoordinator || !siteId || !mk) return;
+    const key = `${siteId}__${mk}`;
+    const current = records[key] || {};
+    const currentRev = Number(current._revision ?? 0);
+    const draftPeek = await saveCoordinator.peekPeriodDraft?.(siteId, mk);
+    if (currentKeyRef.current !== key) return; // user moved to another site / month meanwhile
+    const decision = decideDraftResume({ draftRow: draftPeek, currentRevision: currentRev });
+    const draftWorking = decision.working;
+    const draftRev = decision.draftRevision;
+    if (decision.mode === "review") {
+      // The month changed since this draft was made. Never put it back as-is (saving it would
+      // overwrite the newer figures): show it against the latest, like a save conflict.
+      clearPendingPeriodRecord(siteId, mk);
+      const opened = await fetchPeriodSnapshotRecord(siteId, mk, draftRev).catch(() => null);
+      if (currentKeyRef.current !== key) return;
+      pinBase(key, current);
+      setDraftOffer(null);
+      setDraftComparison(null);
+      setDraftLifecycle("conflict");
+      setDraftStatusChip("draft_conflict");
+      setConflictInfo({
+        message: "This draft was started before the latest saved figures for this month. Compare it below; nothing has been overwritten.",
+        original: opened || {},
+        originalKnown: !!opened,
+        server: current,
+        pending: draftWorking,
+        fromDraft: true,
+      });
+      return;
+    }
     const next = await saveCoordinator.resumePeriodDraft(siteId, mk);
-    if (!next?.working) return;
-    suppressRecordReload.current = true;
+    if (!next?.working || currentKeyRef.current !== key) return;
+    pinBase(key, current);
+    suppressRecordReload.current = `${siteId}__${mk}`;
     setForm(recordToFormFields(next.working));
     setFormDirty(true);
     setReimbDirty(true);
@@ -663,21 +970,24 @@ export function FiguresEntryPage({
     setDraftLifecycle("recovered");
     setDraftStatusChip("draft_recovered");
     // Keep comparison visible briefly so the user knows this is not a DB commit.
-  }, [saveCoordinator, siteId, mk]);
+  }, [saveCoordinator, siteId, mk, records, pinBase]);
 
   const discardDraftOffer = useCallback(async () => {
     if (!saveCoordinator || !siteId || !mk) return;
     await saveCoordinator.discardPeriodDraft(siteId, mk);
+    clearPendingPeriodRecord(siteId, mk);
+    lastFailedRequest.current.delete(`${siteId}__${mk}`);
+    pinBase(`${siteId}__${mk}`, records[`${siteId}__${mk}`]);
     setDraftOffer(null);
     setDraftComparison(null);
     setDraftLifecycle("idle");
     setDraftStatusChip(null);
     const raw = records[`${siteId}__${mk}`];
-    suppressRecordReload.current = true;
+    suppressRecordReload.current = `${siteId}__${mk}`;
     setForm(recordToFormFields(raw));
     setFormDirty(false);
     setReimbDirty(false);
-  }, [saveCoordinator, siteId, mk, records]);
+  }, [saveCoordinator, siteId, mk, records, pinBase]);
   // Hooks (including the spread effect below) must stay above the early returns (Rules of Hooks).
   const site = sites.find((s) => s.id === siteId);
   // If a user adds a spread and had typed the full total into the start month,
@@ -971,7 +1281,7 @@ export function FiguresEntryPage({
             <div className="fe-save-row">
               {explicitSaveMode && <DraftStatusChip state={draftStatusChip} />}
               {unsaved && !draftStatusChip && <StatusChip label="Unsaved changes" severity="warning" />}
-              {revision != null && <span data-testid="entry-revision"><StatusChip label={`Revision ${revision}`} severity="neutral" /></span>}
+              {revision != null && <span data-testid="entry-revision"><StatusChip label={`Saved version ${revision}`} severity="neutral" /></span>}
               {periodStatus && <span className="entry-period-st">{periodStatus}</span>}
               <PrimaryButton
                 className="entry-save-btn"
@@ -1004,22 +1314,66 @@ export function FiguresEntryPage({
           message={conflictInfo.message}
           busy={saveUi === "saving"}
           onKeepEditing={() => {
+            const info = conflictInfo;
             setConflictInfo(null);
             setDraftStatusChip("draft_modified");
             setFormDirty(true);
+            if (info?.fromDraft) {
+              // Put the draft on screen, still based on the revision it was made on: saving it
+              // goes through the revision check again (and comes back here if still stale).
+              const opened = info.originalKnown ? info.original : info.pending;
+              pinBase(`${siteId}__${mk}`, { ...opened, _revision: Number(info.pending?._revision ?? 0) });
+              suppressRecordReload.current = `${siteId}__${mk}`;
+              setForm(recordToFormFields(info.pending));
+              setReimbDirty(true);
+            }
           }}
-          onReloadServer={() => {
-            const raw = records[`${siteId}__${mk}`];
-            suppressRecordReload.current = true;
-            setForm(recordToFormFields(raw));
-            setFormDirty(false);
-            setReimbDirty(false);
-            setConflictInfo(null);
-            setDraftLifecycle("idle");
-            setDraftStatusChip(null);
-            void saveCoordinator?.discardPeriodDraft?.(siteId, mk);
-          }}
+          onApplyMine={onReplaceRecord && conflictInfo.originalKnown !== false ? () => { void applyMineOnServer(); } : undefined}
+          originalUnknown={conflictInfo.originalKnown === false}
+          labelFor={labelFor}
+          onReloadServer={loadServerCopy}
         />
+      )}
+      {explicitSaveMode && otherTabEditing && !conflictInfo && (
+        <div role="status" data-testid="other-tab-editing" style={{
+          margin: "10px 0 0", padding: "8px 12px", borderRadius: 8, fontSize: 13,
+          border: "1px solid var(--border, #d0d5dd)", background: "var(--surface-2, #f8fafc)", color: "var(--ink, #1f2937)",
+        }}>
+          This month also has unsaved changes in another tab of yours. Only one of them can be saved
+          without a conflict — finish in one tab.
+        </div>
+      )}
+      {explicitSaveMode && !conflictInfo && remoteUpdate && (
+        <div
+          role="status"
+          data-testid="remote-update-banner"
+          style={{
+            margin: "10px 0 0",
+            padding: "10px 14px",
+            borderRadius: 8,
+            border: "1px solid var(--warning-border, #f3d48b)",
+            background: "var(--warning-soft, #fff8e6)",
+            color: "var(--ink, #1f2937)",
+            fontSize: 13,
+            display: "flex",
+            gap: 10,
+            alignItems: "center",
+            flexWrap: "wrap",
+          }}
+        >
+          <span>
+            <strong>Updated elsewhere.</strong>{" "}
+            This month was saved by another user, browser or tab after you opened it.{" "}
+            {formDirty || reimbDirty
+              ? "Your unsaved changes are kept — when you Save you will see what differs before anything is written."
+              : "Load the latest figures before editing."}
+          </span>
+          {!(formDirty || reimbDirty) && onReloadLedger && (
+            <button type="button" className="ghost-d" onClick={() => { setRemoteUpdate(null); forceFormReload.current = true; onReloadLedger(); }}>
+              Load latest
+            </button>
+          )}
+        </div>
       )}
       {explicitSaveMode && !conflictInfo && (draftOffer || draftStorageWarning || draftLifecycle === "recovered" || draftLifecycle === "save_failed") && (
         <DraftRecoveryPanel
@@ -1036,6 +1390,7 @@ export function FiguresEntryPage({
           } : null)}
           storageWarning={draftStorageWarning}
           lifecycle={draftLifecycle === "conflict" ? "conflict" : draftLifecycle}
+          labelFor={labelFor}
           onResume={() => void resumeDraft()}
           onDiscard={() => void discardDraftOffer()}
           busy={saveUi === "saving"}

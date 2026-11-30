@@ -267,7 +267,7 @@ function collectSubModulePaths(profile, userMetadata = null) {
         paths.add("/app/it-support/software/queue");
       }
       if (subKey === "itIs.helpdesk-admin") {
-        paths.add("/app/it-support/masters");
+        paths.add("/app/it-support/software/masters");
         paths.add("/app/it-support/reports");
       }
       continue;

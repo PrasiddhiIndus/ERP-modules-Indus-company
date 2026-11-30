@@ -14,6 +14,7 @@
     "lint": "eslint .",
     "security-check": "node scripts/security-check.mjs",
     "security:rls": "node scripts/security/check-rls-policies.mjs",
+    "check:pnl-migrations": "node scripts/finance-pl/check-pnl-migrations.mjs",
     "security:rls-compare": "vite-node scripts/security/rls-permission-compare.mjs --",
     "test:security": "vitest run tests/erpDataScopes.test.js tests/rlsPolicyCheck.test.js tests/c2RlsMigration.test.js tests/ocSignoffNotifySecurity.test.js",
     "hooks:install": "node scripts/install-git-hooks.mjs",

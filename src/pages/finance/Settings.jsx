@@ -15,6 +15,12 @@ export default function Settings() {
     setWarn(String(warnMargin));
   }, [targetMargin, warnMargin]);
 
+  useEffect(() => {
+    if (data?.loadErrors?.length) {
+      console.error("[Finance Settings] Partial load failures:", data.loadErrors);
+    }
+  }, [data?.loadErrors]);
+
   const save = async () => {
     if (!permissions.canEditMasters) return;
     setSaving(true);
@@ -79,21 +85,18 @@ export default function Settings() {
         <ul className="text-sm text-gray-700 space-y-2">
           <li><strong>Finance Admin</strong> — full masters, budget approval, import/export, all sites</li>
           <li><strong>Management</strong> — portfolio view, budget vs actual, reports (via finance module access)</li>
-          <li><strong>Site Managers</strong> — scoped to sites in <code className="text-xs bg-gray-100 px-1 rounded">finance.user_site_access</code></li>
+          <li><strong>Site Managers</strong> — scoped to sites assigned to them</li>
         </ul>
         <p className="text-xs text-gray-500 mt-3">
-          Assign finance module access in User Management. Site manager scope is configured in the database.
+          Assign finance module access in User Management. Site manager scope is configured by a Finance admin.
         </p>
       </SectionCard>
 
       {data?.loadErrors?.length > 0 && (
         <SectionCard title="Connection Notes">
           <p className="text-sm text-amber-800">
-            Some finance tables could not be loaded. Ensure the <code>finance</code> schema is exposed in Supabase API settings and migrations are applied.
+            Some finance data could not be loaded. Please contact your system administrator.
           </p>
-          <ul className="text-xs text-gray-600 mt-2 list-disc pl-4">
-            {data.loadErrors.map((e, i) => <li key={i}>{e}</li>)}
-          </ul>
         </SectionCard>
       )}
     </div>
