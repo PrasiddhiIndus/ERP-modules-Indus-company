@@ -688,25 +688,23 @@ describe('validatePlClSlConsecutiveMark', () => {
     { employee_code: emp, register_date: '2026-08-07', mark: 'WO' },
   ];
 
-  it('blocks PL or CL after SL bridged through WO', () => {
+  it('allows PL or CL after SL bridged through WO', () => {
     for (const mark of ['PL', 'CL', 'P/PL', 'LWP/CL']) {
       const check = validatePlClSlConsecutiveMark(rows, '2026-08-08', mark, { employeeCode: emp });
-      expect(check.ok).toBe(false);
-      expect(check.message).toMatch(/SL/);
+      expect(check.ok).toBe(true);
     }
   });
 
-  it('allows SL continuation; legacy dates still allow CO after SL', () => {
+  it('allows SL continuation and CO after SL', () => {
     expect(
       validatePlClSlConsecutiveMark(rows, '2026-08-08', 'SL', { employeeCode: emp }).ok
     ).toBe(true);
-    // Before CO_PL_MERGE_ONLY_FROM — existing CO mixes with CL/SL stay valid
     expect(
       validatePlClSlConsecutiveMark(rows, '2026-08-08', 'CO', { employeeCode: emp }).ok
     ).toBe(true);
   });
 
-  it('from 2026-10-29 allows PL after CO / CO after PL; blocks CL/SL after CO', () => {
+  it('allows any leave type next to CO (PL, CL, SL)', () => {
     const coRows = [
       { employee_code: emp, register_date: '2026-10-28', mark: 'CO' },
     ];
@@ -718,10 +716,10 @@ describe('validatePlClSlConsecutiveMark', () => {
     ).toBe(true);
     expect(
       validatePlClSlConsecutiveMark(coRows, '2026-10-29', 'CL', { employeeCode: emp }).ok
-    ).toBe(false);
+    ).toBe(true);
     expect(
       validatePlClSlConsecutiveMark(coRows, '2026-10-29', 'SL', { employeeCode: emp }).ok
-    ).toBe(false);
+    ).toBe(true);
     expect(
       validatePlClSlConsecutiveMark(
         [{ employee_code: emp, register_date: '2026-10-28', mark: 'PL' }],
@@ -732,7 +730,7 @@ describe('validatePlClSlConsecutiveMark', () => {
     ).toBe(true);
   });
 
-  it('bridges NH/PH and NHPH between leave types', () => {
+  it('bridges NH/PH and NHPH between any leave types', () => {
     const nhRows = [
       { employee_code: emp, register_date: '2026-08-04', mark: 'PL' },
       { employee_code: emp, register_date: '2026-08-05', mark: 'NH/PH' },
@@ -747,7 +745,7 @@ describe('validatePlClSlConsecutiveMark', () => {
         'SL',
         { employeeCode: emp }
       ).ok
-    ).toBe(false);
+    ).toBe(true);
     expect(
       validatePlClSlConsecutiveMark(
         [
@@ -761,11 +759,11 @@ describe('validatePlClSlConsecutiveMark', () => {
     ).toBe(true);
   });
 
-  it('validates bulk upserts in staged date order', () => {
+  it('allows mixed leave types in bulk upserts', () => {
     const failures = validatePlClSlMarksForUpserts(rows, [
       { employee_code: emp, register_date: '2026-08-08', mark: 'PL' },
     ]);
-    expect(failures).toHaveLength(1);
+    expect(failures).toHaveLength(0);
   });
 });
 

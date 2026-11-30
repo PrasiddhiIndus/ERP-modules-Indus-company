@@ -261,31 +261,18 @@ export function registerMarkPlClSlType(mark) {
 }
 
 /**
- * From this date (inclusive), only PL↔CO may merge. Earlier dates keep the old
- * behaviour for CO (CO did not participate in mix checks), so already-saved
- * CO+CL / CO+SL rows are left alone and can still be re-touched.
- * PL/CL/SL mutual no-mixing is unchanged for all dates.
+ * Legacy cutoff previously used when only PL↔CO could merge.
+ * Kept for callers/tests; mix of any leave types is now allowed on all dates.
  */
 export const CO_PL_MERGE_ONLY_FROM = "2026-10-29";
 
 /**
- * Consecutive leave merge rule: same type always OK; PL↔CO always OK.
- * From CO_PL_MERGE_ONLY_FROM, CO may not sit next to CL/SL.
- * Before that date, CO is treated as compatible with any leave type (legacy).
+ * Consecutive leave merge rule: any leave types may sit next to each other
+ * (e.g. CL + PL + SL + CO). Balance, punch, and approval rules are unchanged.
  */
-export function leaveTypesCanMerge(a, b, onDate = null) {
+export function leaveTypesCanMerge(a, b, _onDate = null) {
   if (!a || !b) return true;
-  if (a === b) return true;
-  if ((a === "PL" && b === "CO") || (a === "CO" && b === "PL")) return true;
-
-  const involvesCo = a === "CO" || b === "CO";
-  if (involvesCo) {
-    const d = String(onDate || "").slice(0, 10);
-    if (!d || d < CO_PL_MERGE_ONLY_FROM) return true;
-    return false;
-  }
-
-  return false;
+  return true;
 }
 
 /** WO and NH/PH marks bridge PL/CL/SL/CO sequences without breaking them. */
@@ -354,8 +341,8 @@ function validatePlClSlOnMarksByDate(marksByDate, registerDate, mark) {
 }
 
 /**
- * Block mixing leave types across calendar-adjacent days (WO / NH/PH bridge only).
- * Same type OK; only PL↔CO may merge. Mirrors server register/leave enforce rules.
+ * Consecutive leave-type check across calendar-adjacent days (WO / NH/PH bridge).
+ * Any leave types may combine; kept so callers share one validation entry point.
  */
 export function validatePlClSlConsecutiveMark(
   yearRowsForEmp,
