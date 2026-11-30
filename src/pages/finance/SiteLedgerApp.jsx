@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { loadLedgerStore, saveSiteSetupChanges, computeSiteSetupDiff, deleteLedgerSites, flushAllPendingPeriodRecords, mergePeriodEntry, formatPeriodFigureSaveError } from "./api/siteLedgerStore";
+import { loadLedgerStore, saveSiteSetupChanges, computeSiteSetupDiff, deleteLedgerSites, flushAllPendingPeriodRecords, mergePeriodEntry, formatPeriodFigureSaveError, fetchSetupRevisions } from "./api/siteLedgerStore";
 import { describeRemovals, describeSetupChanges } from "./api/siteSetupDiff";
 import { describeRemovalDependencies } from "./site-ledger/validation/setupDependencies.js";
 import {
@@ -7,7 +7,14 @@ import {
   attachLedgerNavigationGuard,
   confirmLeaveIfDirty,
   isExplicitFigureSaveEnabled,
+  broadcastLedgerEvent,
+  subscribeLedgerEvents,
+  getDraft,
+  deleteDraft,
+  setupRecordKey,
 } from "./site-ledger";
+
+import { buildSetupDraftRestore } from "./site-ledger/persistence/setupDraftRestore.js";
 import { FinanceConflictError } from "./api/siteLedgerStore";
 import {
   REVENUE_ITEMS,
@@ -255,6 +262,8 @@ export default function SiteLedgerApp({ embedded = true }) {
   const setupDirtyRef = useRef(false);
   /** Set when a Site Setup save was rejected because the database changed (never auto-overwritten). */
   const [setupConflict, setSetupConflict] = useState(null);
+  /** An unsaved Site Setup draft (IndexedDB) found on load: { draft, restorable, updatedAt }. */
+  const [setupDraftOffer, setSetupDraftOffer] = useState(null);
   const figuresDirtyRef = useRef(false);
   const ledgerLoadOkRef = useRef(false);
   /** Phase 1: working-copy + save coordinator (flag-gated for figures). */
@@ -406,7 +415,8 @@ export default function SiteLedgerApp({ embedded = true }) {
       if (document.visibilityState === "hidden") flushToDb();
     };
     const onBeforeUnload = (e) => {
-      if (!setupDirtyRef.current) return undefined;
+      // Warn for unsaved / in-flight figures too: the leave-flush above is best-effort only.
+      if (!setupDirtyRef.current && !figuresDirtyRef.current) return undefined;
       e.preventDefault();
       e.returnValue = "";
       return "";
@@ -542,6 +552,7 @@ export default function SiteLedgerApp({ embedded = true }) {
       }
 
       lastSaveAt.current = Date.now();
+      broadcastLedgerEvent("ledger:setup_saved", { siteCodes: report?.sitesSaved || [] });
       // Reload so the screen (and the next baseline) include other users' changes too.
       await reloadLedger();
       setSaveState("saved");
@@ -577,22 +588,131 @@ export default function SiteLedgerApp({ embedded = true }) {
       tone: "danger",
     });
     if (!ok) return;
+    await deleteDraft(user?.id || "anon", setupRecordKey("ledger")).catch(() => {});
+    setSetupDraftOffer(null);
     await reloadLedger();
     setSetupConflict(null);
     setSaveState("idle");
-  }, [reloadLedger]);
+  }, [reloadLedger, user?.id]);
 
   /** Conflict: drop the on-screen draft and reload the baseline from the database. */
   const reloadSetupBaseline = useCallback(async () => {
     setSetupConflict(null);
+    await deleteDraft(user?.id || "anon", setupRecordKey("ledger")).catch(() => {});
     await reloadLedger();
     markSetupDirty(false);
     setSaveState("idle");
-  }, [reloadLedger, markSetupDirty]);
-  /** Conflict: keep editing the local draft; the user may Save again. */
-  const keepSetupDraft = useCallback(() => {
-    setSetupConflict(null);
+  }, [reloadLedger, markSetupDirty, user?.id]);
+  /**
+   * Conflict: keep my changes on top of the latest saved setup. The baseline's revisions are moved
+   * to the database's current ones, so the next Save writes only this user's diff (still in one
+   * revision-checked transaction) instead of failing again and again.
+   */
+  const keepSetupDraft = useCallback(async () => {
+    const base = baselineRef.current;
+    if (!base) {
+      setSetupConflict(null);
+      return;
+    }
+    try {
+      const diff = computeSiteSetupDiff(base, stateRef.current);
+      const codes = (diff.sites || []).map((d) => d.siteCode);
+      const latest = await fetchSetupRevisions(codes);
+      baselineRef.current = {
+        ...base,
+        sites: base.sites.map((site) => {
+          const l = latest[site.id];
+          if (!l) return site;
+          return {
+            ...site,
+            setupRevision: l.setupRevision,
+            estimates: (site.estimates || []).map((e) => (
+              l.budgets[String(e.id)] != null ? { ...e, revision: l.budgets[String(e.id)] } : e
+            )),
+          };
+        }),
+      };
+      // Budgets this user edits that someone else created meanwhile are now known to the baseline.
+      stateRef.current = {
+        ...stateRef.current,
+        sites: stateRef.current.sites.map((site) => {
+          const l = latest[site.id];
+          if (!l) return site;
+          return {
+            ...site,
+            setupRevision: l.setupRevision,
+            estimates: (site.estimates || []).map((e) => (
+              l.budgets[String(e.id)] != null ? { ...e, revision: l.budgets[String(e.id)] } : e
+            )),
+          };
+        }),
+      };
+      setSetupConflict(null);
+      toast.info("Your changes are kept", "Save again to apply them on top of the latest Site Setup.");
+    } catch (e) {
+      toast.error(e?.message || "Could not read the latest Site Setup. Try again.");
+    }
   }, []);
+
+  /** Restore a Site Setup draft found on load (only when nothing it touches changed since). */
+  const restoreSetupDraft = useCallback(() => {
+    const offer = setupDraftOffer;
+    // Re-check against the latest loaded setup (it may have reloaded since the offer appeared).
+    const plan = offer?.draft && baselineRef.current ? buildSetupDraftRestore(offer.draft, baselineRef.current) : null;
+    if (!plan?.restorable) {
+      setSetupDraftOffer(offer ? { ...offer, restorable: false, message: plan?.message || offer.message } : null);
+      return;
+    }
+    const { sites: rs, library: rl, parents: rp } = plan.state;
+    setSites(rs);
+    setLibrary(rl);
+    setParents(rp);
+    stateRef.current = { ...stateRef.current, sites: rs, library: rl, parents: rp };
+    markSetupDirty(true);
+    setSetupDraftOffer(null);
+    toast.info(
+      "Unsaved Site Setup changes restored",
+      plan.message || "Review them and click Save to write them to the database.",
+    );
+  }, [setupDraftOffer, markSetupDirty]);
+  const discardSetupDraft = useCallback(async () => {
+    await deleteDraft(user?.id || "anon", setupRecordKey("ledger")).catch(() => {});
+    setSetupDraftOffer(null);
+  }, [user?.id]);
+
+  // On load: offer an unsaved Site Setup draft left by a closed tab / crash.
+  useEffect(() => {
+    if (!loaded || !baselineRef.current || setupDirtyRef.current) return undefined;
+    let cancelled = false;
+    (async () => {
+      const row = await getDraft(user?.id || "anon", setupRecordKey("ledger")).catch(() => null);
+      const draft = row?.payload;
+      if (cancelled || !draft?.sites) return;
+      const diff = computeSiteSetupDiff(baselineRef.current, draft);
+      if (!diff.hasChanges) {
+        await deleteDraft(user?.id || "anon", setupRecordKey("ledger")).catch(() => {});
+        return;
+      }
+      const plan = buildSetupDraftRestore(draft, baselineRef.current);
+      setSetupDraftOffer({
+        draft,
+        restorable: plan.restorable,
+        message: plan.message,
+        updatedAt: row.updatedAt || null,
+      });
+    })();
+    return () => { cancelled = true; };
+  }, [loaded, user?.id]);
+
+  // Cross-tab: another tab of this browser saved Site Setup.
+  useEffect(() => subscribeLedgerEvents((ev) => {
+    if (ev.type !== "ledger:setup_saved") return;
+    if (!setupDirtyRef.current && !figuresDirtyRef.current) {
+      void reloadLedger();
+    } else {
+      setActionNotice("Site Setup was saved in another tab. Your unsaved changes are kept; Save will show any conflict.");
+    }
+  }), [reloadLedger]);
 
   /**
    * Site Setup edit: updates the screen only. Nothing is written until Save.
@@ -858,7 +978,10 @@ export default function SiteLedgerApp({ embedded = true }) {
     setSaveState("saving");
     setActionNotice("");
     try {
-      await deleteLedgerSites([id], { trigger: "user", action: "site_delete" });
+      await deleteLedgerSites([id], { trigger: "user", action: "site_delete" }, {
+        expectedRevisions: { [id]: site.setupRevision ?? 1 },
+      });
+      broadcastLedgerEvent("ledger:setup_saved", { siteCodes: [id] });
       lastSaveAt.current = Date.now();
       setSaveState(setupDirtyRef.current ? "dirty" : "saved");
       setLoadError(null);
@@ -1024,7 +1147,7 @@ export default function SiteLedgerApp({ embedded = true }) {
       <main className="main">
         {loadError && (
           <div style={{ margin: "12px 24px 0", padding: "12px 14px", borderRadius: 8, background: "var(--critical-soft)", border: "1px solid var(--critical-border)", color: "var(--critical)", fontSize: 13, lineHeight: 1.5 }}>
-            <strong>{isFinanceSchemaError({ message: loadError }) ? "Database setup required." : "Could not load Site Ledger."}</strong>{" "}
+            <strong>{isFinanceSchemaError({ message: loadError }) ? "Finance is not available." : "Could not load Site Ledger."}</strong>{" "}
             {loadError}
           </div>
         )}
@@ -1186,6 +1309,8 @@ export default function SiteLedgerApp({ embedded = true }) {
               onSave={saveRecord}
               onRecordPersisted={onRecordPersisted}
               onRecordSaveFailed={revertRecord}
+              onReplaceRecord={revertRecord}
+              onReloadLedger={reloadLedger}
               onPeriodSaveError={onPeriodSaveError}
               onPatchSite={patchSiteAndSave}
               onAdd={() => setShowAdd(true)}
@@ -1196,6 +1321,27 @@ export default function SiteLedgerApp({ embedded = true }) {
               userId={user?.id || "anon"}
               onFiguresDirtyChange={onFiguresDirtyChange}
             />
+          )}
+          {view === "config" && setupDraftOffer && (
+            <div role="status" data-testid="setup-draft-offer" style={{
+              margin: "0 0 12px", padding: "10px 14px", borderRadius: 8, fontSize: 13,
+              border: "1px solid var(--warning-border, #f3d48b)", background: "var(--warning-soft, #fff8e6)", color: "var(--ink, #1f2937)",
+            }}>
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>Unsaved Site Setup changes found</div>
+              <div style={{ marginBottom: 8 }}>
+                {setupDraftOffer.updatedAt ? `Last edited ${new Date(setupDraftOffer.updatedAt).toLocaleString()}. ` : ""}
+                {setupDraftOffer.restorable
+                  ? "They were never saved. Restore them to review and save, or discard them."
+                  : "They cannot be restored safely because Site Setup has changed since (restoring would undo those changes). Discard them and make the change again."}
+                {setupDraftOffer.message ? ` ${setupDraftOffer.message}` : ""}
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {setupDraftOffer.restorable && (
+                  <button type="button" className="primary" data-testid="setup-draft-restore" onClick={restoreSetupDraft}>Restore changes</button>
+                )}
+                <button type="button" className="ghost-d" data-testid="setup-draft-discard" onClick={() => void discardSetupDraft()}>Discard</button>
+              </div>
+            </div>
           )}
           {view === "config" && <SiteSetupPage sites={sitesL} sitesAll={sitesAllL} library={library} parents={parents} activeSite={activeSite} setActiveSite={setActiveSite} records={records} month={month} onPatchSite={patchSite} onApplySetupChange={applySiteSetupChange} onRemoveHead={removeLibraryHead} onRenameHead={renameLibraryHead} onAdd={() => setShowAdd(true)} onRenameParent={renameParent} onSetParentColor={setParentColor} onSaveSetup={commitSiteSetup} onDiscardSetup={discardSetupChanges} setupDirty={setupDirty} saveState={saveState} onViewBudget={setBudgetViewSiteId} onSaveBudget={saveSiteBudget} setupConflict={setupConflict} onReloadSetupBaseline={reloadSetupBaseline} onKeepSetupDraft={keepSetupDraft} />}
           {view === "reports" && (

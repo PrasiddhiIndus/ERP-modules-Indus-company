@@ -248,7 +248,8 @@ describe('SetupDependencyPanel / SetupConflictPanel markup', () => {
     const html = renderToStaticMarkup(React.createElement(SetupConflictPanel, { message: 'Changed elsewhere' }));
     expect(html).toContain('data-testid="setup-conflict-panel"');
     expect(html).toContain('Changed elsewhere');
-    expect(html).toContain('Keep my draft');
+    expect(html).toContain('Keep my changes');
+    expect(html).toContain('data-testid="setup-keep-mine"');
     expect(html).toContain('Load latest from database');
   });
 });

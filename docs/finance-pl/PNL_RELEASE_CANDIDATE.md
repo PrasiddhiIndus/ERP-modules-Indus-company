@@ -1,5 +1,13 @@
 # Finance → P&L — Staging / UAT Release Candidate
 
+> **Superseded (2026-11-30).** This document records the 2026-11-27 UI-only release, when both
+> Site Ledger flags stayed OFF and no migration was applied. The concurrency fix has since been
+> built; its **only document of record** for deployment, flags and rollback is
+> [`PNL_CONCURRENCY_DEPLOY_RUNBOOK.md`](./PNL_CONCURRENCY_DEPLOY_RUNBOOK.md). File and RPC names
+> below were corrected to the current ones: `supabase/migrations/20261130140000_finance_pl_concurrency_atomic.sql`
+> (migration A), `supabase/manual/20261130141000_finance_pl_retire_legacy_writes.sql` (migration B,
+> never auto-applied), `apply_site_setup_batch` (replaces the never-shipped `apply_site_structure_diff`).
+
 **RC ID:** `PNL-RC-2026-11-27`  
 **Git HEAD (at packaging):** `5f95b5c` (branch `rahul`; working tree may include uncommitted local redesign)  
 **Packaged (UTC):** 2026-11-27T08:53Z  
@@ -80,7 +88,7 @@ Coverage includes: concurrency/atomic (PGlite), drafts, save coordinator, setup 
 
 | Artifact | Assessment |
 |----------|------------|
-| `supabase/migrations/20261127140000_finance_period_concurrency_atomic.sql` | **Additive only** — revision columns `IF NOT EXISTS`, new table, new RPCs; no amount rewrites; no drops of finance fact tables |
+| `supabase/migrations/20261130140000_finance_pl_concurrency_atomic.sql` | **Additive only** — revision columns `IF NOT EXISTS`, new table, new RPCs; no amount rewrites; no drops of finance fact tables |
 | `…atomic.rollback.sql` | Drops new RPCs + `period_save_requests`; revision columns **kept** by default (optional drop commented) |
 | Audit recovery migration | **Not in repo as applied migration** — draft only (see §7 / `PNL_AUDIT_RECOVERY_GAP.md`) |
 

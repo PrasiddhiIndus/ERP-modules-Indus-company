@@ -14,6 +14,7 @@ import { resolveItSupportAccess } from "./itSupportAccess";
 import {
   createItSupportRefreshScheduler,
   listMyTickets,
+  listUnreadTicketIds,
   subscribeItSupportRealtime,
 } from "./itSupportApi";
 import StatusBadge from "./components/StatusBadge";
@@ -27,6 +28,7 @@ export default function MyTicketsPage() {
   const navigate = useNavigate();
   const access = resolveItSupportAccess(userProfile);
   const [rows, setRows] = useState([]);
+  const [unreadIds, setUnreadIds] = useState(() => new Set());
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -39,12 +41,16 @@ export default function MyTicketsPage() {
     else setLoading(true);
     setError("");
     try {
-      const data = await listMyTickets({
-        userId: user.id,
-        search: filters.search,
-        status: filters.status,
-      });
+      const [data, unread] = await Promise.all([
+        listMyTickets({
+          userId: user.id,
+          search: filters.search,
+          status: filters.status,
+        }),
+        listUnreadTicketIds().catch(() => []),
+      ]);
       setRows(data);
+      setUnreadIds(new Set(unread || []));
       hasLoadedRef.current = true;
     } catch (err) {
       setError(err.message || "Could not load tickets.");
@@ -64,14 +70,17 @@ export default function MyTicketsPage() {
     const scheduler = createItSupportRefreshScheduler(load, 400);
     const unsub = subscribeItSupportRealtime(() => scheduler.schedule(), {
       channelName: "it-support-my-tickets-live",
-      includeNotifications: false,
+      includeNotifications: true,
     });
     const onFocus = () => scheduler.schedule();
+    const onNotifs = () => scheduler.schedule();
     window.addEventListener("focus", onFocus);
+    window.addEventListener("it-support-notifications-refresh", onNotifs);
     return () => {
       scheduler.cancel();
       unsub();
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("it-support-notifications-refresh", onNotifs);
     };
   }, [user?.id, load]);
 
@@ -83,7 +92,14 @@ export default function MyTicketsPage() {
     {
       key: "ticket_no",
       label: "Ticket",
-      render: (r) => <span className="font-medium text-ink-strong">{r.ticket_no || "—"}</span>,
+      render: (r) => (
+        <span className="inline-flex items-center gap-1.5 font-medium text-ink-strong">
+          {unreadIds.has(r.id) ? (
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Unread activity" aria-label="Unread" />
+          ) : null}
+          {r.ticket_no || "—"}
+        </span>
+      ),
     },
     {
       key: "viewer_role",

@@ -1,5 +1,13 @@
 # Production UI-Only Deploy Report — PNL-RC-2026-11-27
 
+> **Superseded (2026-11-30).** This document records the 2026-11-27 UI-only release, when both
+> Site Ledger flags stayed OFF and no migration was applied. The concurrency fix has since been
+> built; its **only document of record** for deployment, flags and rollback is
+> [`PNL_CONCURRENCY_DEPLOY_RUNBOOK.md`](./PNL_CONCURRENCY_DEPLOY_RUNBOOK.md). File and RPC names
+> below were corrected to the current ones: `supabase/migrations/20261130140000_finance_pl_concurrency_atomic.sql`
+> (migration A), `supabase/manual/20261130141000_finance_pl_retire_legacy_writes.sql` (migration B,
+> never auto-applied), `apply_site_setup_batch` (replaces the never-shipped `apply_site_structure_diff`).
+
 **Authorized:** Frontend-only production deployment  
 **Target:** https://indus-erp.in  
 **Baseline (pre-deploy):** `origin/main` `9372490`  
@@ -17,7 +25,7 @@
 ## Explicitly excluded
 
 - Applying any Supabase migration
-- `20261127140000_finance_period_concurrency_atomic.sql` (+ rollback)
+- `20261130140000_finance_pl_concurrency_atomic.sql` (+ rollback)
 - Staging bootstrap / Phase 3.1 scripts
 - Enabling `explicitFigureSave` / `atomicConcurrency`
 

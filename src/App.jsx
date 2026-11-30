@@ -820,12 +820,12 @@ function App() {
             <Route path="it-support" element={<ItSupportLayout />}>
               <Route path="my" element={<ItSupportMyTicketsPage />} />
               <Route path="tickets/:id" element={<ItSupportTicketDetailPage />} />
-              <Route path="masters" element={<ItSupportMastersPage />} />
               <Route path="reports" element={<ItSupportReportsPage />} />
               <Route path=":supportType" element={<ItSupportSupportTypeRoute />}>
                 <Route index element={<ItSupportDashboardPage />} />
                 <Route path="raise" element={<ItSupportRaiseTicketPage />} />
                 <Route path="queue" element={<ItSupportTicketQueuePage />} />
+                <Route path="masters" element={<ItSupportMastersPage />} />
               </Route>
             </Route>
             <Route path="qa" element={<QaLayout />}>

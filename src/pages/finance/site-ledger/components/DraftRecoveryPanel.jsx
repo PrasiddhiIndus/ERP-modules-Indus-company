@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { formatDraftReviewLines } from "../persistence/draftCompare.js";
+import { describeConflictField } from "../persistence/conflictLabels.js";
 
 const STATUS_STYLES = {
   available: {
@@ -38,13 +39,24 @@ export function DraftRecoveryPanel({
   lifecycle = "available",
   onResume,
   onDiscard,
+  labelFor = null,
   busy = false,
 }) {
   const [reviewOpen, setReviewOpen] = useState(false);
-  const lines = useMemo(
-    () => (comparison ? formatDraftReviewLines(comparison, 16) : []),
-    [comparison],
-  );
+  const lines = useMemo(() => {
+    if (!comparison) return [];
+    if (!labelFor) return formatDraftReviewLines(comparison, 16);
+    // Business wording: head names and money, never internal keys or raw JSON.
+    const diffs = (comparison.fieldDiffs || []).filter((d) => !String(d.path).startsWith("_"));
+    const out = diffs.slice(0, 16).map((d) => {
+      const key = String(d.path).split(".")[0];
+      const draft = describeConflictField(key, d.draftValue, labelFor);
+      const saved = describeConflictField(key, d.serverValue, labelFor);
+      return `${draft.label}: draft ${draft.value} · saved ${saved.value}`;
+    });
+    if (diffs.length > 16) out.push(`…and ${diffs.length - 16} more`);
+    return out;
+  }, [comparison, labelFor]);
 
   if (!comparison?.hasDraft || !comparison.differsFromServer) {
     if (!storageWarning && lifecycle !== "recovered" && lifecycle !== "committed") return null;
@@ -54,7 +66,7 @@ export function DraftRecoveryPanel({
   const style = STATUS_STYLES[tone] || STATUS_STYLES.available;
 
   const title = comparison?.isConflict
-    ? "Draft conflict — review before resuming"
+    ? "This draft is older than the saved figures — compare before using it"
     : lifecycle === "recovered"
       ? "Draft recovered (not saved to database)"
       : lifecycle === "save_failed"
@@ -101,8 +113,15 @@ export function DraftRecoveryPanel({
       )}
       {comparison?.differsFromServer && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <button type="button" className="primary" disabled={busy} onClick={() => onResume?.()}>
-            Resume draft
+          <button
+            type="button"
+            className="primary"
+            data-testid="draft-resume"
+            disabled={busy}
+            onClick={() => onResume?.()}
+          >
+            {/* A draft made on an older revision is never put back as-is: it is compared with the latest. */}
+            {comparison?.isConflict ? "Compare with latest" : "Resume draft"}
           </button>
           <button type="button" className="ghost-d" disabled={busy} onClick={() => onDiscard?.()}>
             Discard draft

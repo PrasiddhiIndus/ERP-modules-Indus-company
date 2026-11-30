@@ -1,5 +1,13 @@
 # P&L / Site Ledger — Production Readiness Checklist
 
+> **Superseded (2026-11-30).** This document records the 2026-11-27 UI-only release, when both
+> Site Ledger flags stayed OFF and no migration was applied. The concurrency fix has since been
+> built; its **only document of record** for deployment, flags and rollback is
+> [`PNL_CONCURRENCY_DEPLOY_RUNBOOK.md`](./PNL_CONCURRENCY_DEPLOY_RUNBOOK.md). File and RPC names
+> below were corrected to the current ones: `supabase/migrations/20261130140000_finance_pl_concurrency_atomic.sql`
+> (migration A), `supabase/manual/20261130141000_finance_pl_retire_legacy_writes.sql` (migration B,
+> never auto-applied), `apply_site_setup_batch` (replaces the never-shipped `apply_site_structure_diff`).
+
 **Date:** 2026-11-27  
 **RC:** `PNL-RC-2026-11-27`  
 **Active strategy:** **Production UI-only release** (no backend migration)  

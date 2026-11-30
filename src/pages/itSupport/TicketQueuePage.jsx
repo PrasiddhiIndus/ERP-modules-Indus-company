@@ -23,6 +23,7 @@ import {
   listAgents,
   listCategories,
   listQueueTickets,
+  listUnreadTicketIds,
   subscribeItSupportRealtime,
 } from "./itSupportApi";
 import { formatErpModulePath, getItSupportModuleOptions } from "./itSupportModuleOptions";
@@ -97,6 +98,7 @@ export default function TicketQueuePage() {
 
   const [view, setView] = useState("table");
   const [rows, setRows] = useState([]);
+  const [unreadIds, setUnreadIds] = useState(() => new Set());
   const [agents, setAgents] = useState([]);
   const [categories, setCategories] = useState([]);
   const [raisers, setRaisers] = useState([]);
@@ -129,7 +131,7 @@ export default function TicketQueuePage() {
     (async () => {
       try {
         const [agentList, cats, seedTickets] = await Promise.all([
-          listAgents(),
+          listAgents({ supportType }),
           listCategories({ supportType }),
           // Seed Raised by options from this support-type queue.
           listQueueTickets({ supportType }),
@@ -156,9 +158,13 @@ export default function TicketQueuePage() {
       else setLoading(true);
       setError("");
       try {
-        const tickets = await listQueueTickets({ ...filters, supportType });
+        const [tickets, unread] = await Promise.all([
+          listQueueTickets({ ...filters, supportType }),
+          listUnreadTicketIds().catch(() => []),
+        ]);
         if (reqId !== requestIdRef.current) return;
         setRows(tickets);
+        setUnreadIds(new Set(unread || []));
         setRaisers((prev) => mergeRaisers(prev, tickets));
       } catch (err) {
         if (reqId !== requestIdRef.current) return;
@@ -188,14 +194,17 @@ export default function TicketQueuePage() {
     );
     const unsub = subscribeItSupportRealtime(() => scheduler.schedule(), {
       channelName: `it-support-queue-${supportType}-live`,
-      includeNotifications: false,
+      includeNotifications: true,
     });
     const onFocus = () => scheduler.schedule();
+    const onNotifs = () => scheduler.schedule();
     window.addEventListener("focus", onFocus);
+    window.addEventListener("it-support-notifications-refresh", onNotifs);
     return () => {
       scheduler.cancel();
       unsub();
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("it-support-notifications-refresh", onNotifs);
     };
   }, [allowed, loadTickets, supportType]);
 
@@ -204,7 +213,14 @@ export default function TicketQueuePage() {
       {
         key: "ticket_no",
         label: "Ticket",
-        render: (r) => <span className="font-medium text-ink-strong">{r.ticket_no}</span>,
+        render: (r) => (
+          <span className="inline-flex items-center gap-1.5 font-medium text-ink-strong">
+            {unreadIds.has(r.id) ? (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Unread activity" aria-label="Unread" />
+            ) : null}
+            {r.ticket_no}
+          </span>
+        ),
       },
       {
         key: "title",
@@ -260,7 +276,7 @@ export default function TicketQueuePage() {
             : "—",
       },
     ],
-    []
+    [unreadIds]
   );
 
   const byStatus = useMemo(() => {
@@ -433,7 +449,12 @@ export default function TicketQueuePage() {
                     onClick={() => navigate(`${IT_SUPPORT_BASE}/tickets/${t.id}`)}
                     className="rounded-lg border border-border bg-surface p-2.5 shadow-sm cursor-grab active:cursor-grabbing hover:border-accent-border"
                   >
-                    <p className="text-[11px] font-medium text-accent">{t.ticket_no}</p>
+                    <p className="text-[11px] font-medium text-accent inline-flex items-center gap-1.5">
+                      {unreadIds.has(t.id) ? (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Unread activity" />
+                      ) : null}
+                      {t.ticket_no}
+                    </p>
                     <p className="text-xs text-ink-strong mt-0.5 line-clamp-2">{t.title}</p>
                     <p className="text-[10px] text-ink-muted mt-1 line-clamp-1" title={formatErpModulePath(t)}>
                       {formatErpModulePath(t)}

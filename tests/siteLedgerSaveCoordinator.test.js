@@ -332,8 +332,8 @@ describe("feature flag", () => {
     expect(isExplicitFigureSaveEnabled({ envValue: false, storageValue: false })).toBe(false);
   });
 
-  it("storage override wins over env", () => {
-    expect(isExplicitFigureSaveEnabled({ envValue: false, storageValue: true })).toBe(true);
+  it("explicit save never turns on without atomic concurrency", () => {
+    expect(isExplicitFigureSaveEnabled({ envValue: false, storageValue: true })).toBe(false);
     expect(isExplicitFigureSaveEnabled({ storageValue: false, envValue: true })).toBe(false);
   });
 

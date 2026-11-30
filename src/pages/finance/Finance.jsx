@@ -20,8 +20,10 @@ function FinanceSchemaBanner() {
   if (!error || !isFinanceSchemaError({ message: error })) return null;
   return (
     <div className="mx-4 sm:mx-6 mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-      <p className="font-semibold">Finance database not configured</p>
-      <p className="mt-1 text-red-700">{error}</p>
+      <p className="font-semibold">Finance is not available</p>
+      <p className="mt-1 text-red-700">
+        Finance data could not be loaded. Please contact your system administrator.
+      </p>
     </div>
   );
 }
