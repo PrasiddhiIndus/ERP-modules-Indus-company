@@ -1264,8 +1264,17 @@ export function EmployeeAttendanceDailyPage() {
         year: monthMeta?.year,
         month: monthMeta?.month,
         holidayDates: holidayDatesInYear,
+        markSources: manualMarkSources,
       }),
-    [dayFilteredRows, manualMarks, daysInMonth, monthMeta?.year, monthMeta?.month, holidayDatesInYear]
+    [
+      dayFilteredRows,
+      manualMarks,
+      manualMarkSources,
+      daysInMonth,
+      monthMeta?.year,
+      monthMeta?.month,
+      holidayDatesInYear,
+    ]
   );
 
   const summaryFooter = useMemo(() => computeRegisterSummaryFooter(rowsWithSummary), [rowsWithSummary]);
