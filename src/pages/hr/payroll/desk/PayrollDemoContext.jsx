@@ -13,6 +13,7 @@ import {
   solveBasicForCtc,
   stamp,
 } from "./model";
+import { standardFormulaBook } from "./formulaCatalog";
 
 const KEY = "indus-payroll-desk-demo-v1";
 const Ctx = createContext(null);
@@ -23,6 +24,11 @@ function load() {
     if (!raw) return createSeed();
     const parsed = JSON.parse(raw);
     if (!parsed?.sites || !parsed?.employees || !parsed?.components) return createSeed();
+    if (!Array.isArray(parsed.formulaBook) || !parsed.formulaBook.length) {
+      const book = standardFormulaBook();
+      parsed.formulaBook = book;
+      parsed.nextFormulaId = book.length + 1;
+    }
     return parsed;
   } catch {
     return createSeed();
@@ -643,6 +649,44 @@ export function PayrollDemoProvider({ children }) {
             `${siteOf(prev, siteId)?.name}: site formula saved`
           );
         }, "Formula saved. Unlocked salary sheets use it the next time they open."),
+      saveFormulaRow: (id, fields) =>
+        patch((prev) => {
+          const name = String(fields.name || "").trim();
+          const formula = String(fields.formula || "").trim();
+          if (!name || !formula) return prev;
+          const sites = String(fields.sites || "").trim();
+          return withLog(
+            {
+              ...prev,
+              formulaBook: (prev.formulaBook || []).map((row) => (row.id === id ? { ...row, name, formula, sites } : row)),
+            },
+            `Formula updated: ${name}`
+          );
+        }, "Formula saved."),
+      deleteFormulaRow: (id) =>
+        patch((prev) => {
+          const row = (prev.formulaBook || []).find((item) => item.id === id);
+          if (!row) return prev;
+          return withLog(
+            { ...prev, formulaBook: prev.formulaBook.filter((item) => item.id !== id) },
+            `Formula removed: ${row.name}`
+          );
+        }, "Formula removed from the standard list."),
+      addFormulaRow: ({ name, formula, sites }) =>
+        patch((prev) => {
+          const label = String(name || "").trim();
+          const text = String(formula || "").trim();
+          if (!label || !text) return prev;
+          const id = prev.nextFormulaId || (prev.formulaBook || []).length + 1;
+          return withLog(
+            {
+              ...prev,
+              nextFormulaId: id + 1,
+              formulaBook: [...(prev.formulaBook || []), { id, name: label, formula: text, sites: String(sites || "").trim() }],
+            },
+            `Formula added: ${label}`
+          );
+        }, "Formula added to the standard list."),
       addComponent: ({ name, type, sheet, amount }) =>
         patch((prev) => {
           const id = `X${prev.components.length + 1}`;

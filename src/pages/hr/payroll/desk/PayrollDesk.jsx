@@ -23,7 +23,7 @@ const TITLES = {
   masters: ["Statutory master", "PF, ESI, professional tax, and labour welfare fund"],
 };
 
-const DIVISION_KEY = { held: "heldDiv", employees: "employeeDiv", reports: "reportDiv", compliance: "regDiv" };
+const DIVISION_KEY = { held: "heldDiv", employees: "employeeDiv", reports: "reportDiv", compliance: "regDiv", formulas: "formulaDiv" };
 
 function DivisionTabs({ value, onChange }) {
   return (
@@ -67,6 +67,7 @@ export default function PayrollDesk({ view }) {
               if (view === "employees") return { ...next, employeeSite: 0, employeeId: 0 };
               if (view === "reports") return { ...next, reportSite: 0 };
               if (view === "compliance") return { ...next, regSite: 0 };
+              if (view === "formulas") return { ...next, formulaSite: 0 };
               return next;
             })}
           />

@@ -1,5 +1,7 @@
 /** Demo payroll figures for HR Site › Payroll. No network, no eval. */
 
+import { standardFormulaBook } from "./formulaCatalog";
+
 export const MONTH = "October 2026";
 export const MONTHS = ["October 2026", "September 2026", "August 2026", "July 2026"];
 export const TODAY = "2026-11-14";
@@ -371,6 +373,8 @@ export function createSeed() {
     runs: {},
     held: {},
     alwOv: {},
+    formulaBook: standardFormulaBook(),
+    nextFormulaId: standardFormulaBook().length + 1,
     log: [],
     ratesSaved: "",
     ui: {
