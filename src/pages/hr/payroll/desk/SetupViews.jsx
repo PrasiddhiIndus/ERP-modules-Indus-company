@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { listAllSites } from "../../../../lib/siteAttendance/siteAttendanceApi";
 import { toast } from "../../../../lib/toast";
 import { KpiTile, Modal, PrimaryButton, SecondaryButton, SectionCard } from "../../../../components/erpUi";
@@ -22,6 +22,7 @@ import {
   siteOf,
   stateOf,
 } from "./model";
+import { evaluateFormula, formatFormulaAmount, formulaExpression, formulaKey } from "./formulaCalc";
 import { usePayrollDemo } from "./PayrollDemoContext";
 
 const REPORT_TABS = [
@@ -425,84 +426,452 @@ export function SiteSetupView() {
 export function FormulaView() {
   const demo = usePayrollDemo();
   const { state, setUi } = demo;
+  const division = state.ui.formulaDiv || "Fire";
   const siteId = state.ui.formulaSite || 0;
   const [edit, setEdit] = useState(null);
-  const [draft, setDraft] = useState({ name: "", type: "Earning", sheet: "sal", amount: "0" });
-  const ordered = siteId ? layout(state, siteId).concat(state.components.filter((c) => c.type !== "Total" && !state.siteMap[siteId][c.id]?.on)) : state.components;
-  const visible = siteId ? state.components.filter((c) => state.siteMap[siteId].ord.includes(c.id)).sort((a, b) => state.siteMap[siteId].ord.indexOf(a.id) - state.siteMap[siteId].ord.indexOf(b.id)) : state.components;
+  const [editor, setEditor] = useState(null);
+  const [query, setQuery] = useState("");
+  const [attendanceSites, setAttendanceSites] = useState([]);
+
+  useEffect(() => {
+    let cancel = false;
+    listAllSites()
+      .then((rows) => { if (!cancel) setAttendanceSites(Array.isArray(rows) ? rows : []); })
+      .catch((err) => console.error("Formula master could not load attendance sites", err));
+    return () => { cancel = true; };
+  }, []);
+
+  const divisionSites = attendanceSites.filter((row) => row.site_type === division);
+  const picked = divisionSites.find((row) => Number(row.id) === Number(siteId)) || null;
+  const showSite = Boolean(picked && state.siteMap[Number(picked.id)]);
+  const workSiteId = showSite ? Number(picked.id) : 0;
+  const q = query.trim().toLowerCase();
+  const book = (state.formulaBook || []).filter((row) => !q || row.name.toLowerCase().includes(q) || String(row.formula || "").toLowerCase().includes(q));
+  const ordered = workSiteId ? layout(state, workSiteId).concat(state.components.filter((c) => c.type !== "Total" && !state.siteMap[workSiteId][c.id]?.on)) : state.components;
+  const visible = (workSiteId ? state.components.filter((c) => state.siteMap[workSiteId].ord.includes(c.id)).sort((a, b) => state.siteMap[workSiteId].ord.indexOf(a.id) - state.siteMap[workSiteId].ord.indexOf(b.id)) : state.components)
+    .filter((c) => !q || c.name.toLowerCase().includes(q) || String(ruleSummary(state, workSiteId, c) || "").toLowerCase().includes(q));
   return (
     <div className="space-y-4">
-      <p className="text-xs text-ink-secondary">The standard component list and formulas. Each site chooses which components apply, renames them, and decides which go on the salary sheet and which on the allowances sheet.</p>
-      <SectionCard title="Edit for">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <Field label="Edit for">
-            <select className={inputClass()} value={siteId} onChange={(e) => setUi((ui) => ({ ...ui, formulaSite: Number(e.target.value) }))}>
-              <option value={0}>Standard list (all sites)</option>
-              {state.sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
-            </select>
-          </Field>
-          {siteId ? (
-            <div className="flex gap-2">
-              <SecondaryButton onClick={() => demo.resetSiteLayout(siteId)}>Reset to standard</SecondaryButton>
-              <PrimaryButton onClick={() => demo.saveLayout(siteId)}>Save site components</PrimaryButton>
-            </div>
-          ) : null}
+      <div className="flex flex-wrap items-end gap-2">
+        <input
+          className={`${inputClass()} min-w-[220px] flex-1`}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search component or formula"
+          aria-label="Search component or formula"
+        />
+        <Field label="Site">
+          <select className={inputClass()} value={picked ? picked.id : 0} onChange={(e) => setUi((ui) => ({ ...ui, formulaSite: Number(e.target.value) }))}>
+            <option value={0}>Standard list</option>
+            {divisionSites.map((site) => <option key={site.id} value={site.id}>{site.site_name}</option>)}
+          </select>
+        </Field>
+        <PrimaryButton onClick={() => setEditor({ mode: "add" })}>Add formula</PrimaryButton>
+      </div>
+      <p className="text-xs text-ink-secondary">
+        {DIV[division]} · {divisionSites.length} attendance {divisionSites.length === 1 ? "site" : "sites"}. The standard list is the same on HR Fire and HR Safety.
+        {picked && !showSite ? ` ${picked.site_name} uses this standard list.` : ""}
+      </p>
+      {showSite ? (
+        <div className="flex flex-wrap justify-end gap-2">
+          <SecondaryButton onClick={() => demo.resetSiteLayout(workSiteId)}>Reset to standard</SecondaryButton>
+          <PrimaryButton onClick={() => demo.saveLayout(workSiteId)}>Save site components</PrimaryButton>
         </div>
-        {siteId && state.siteMap[siteId]?.saved ? <p className="mt-2 text-xs text-ink-muted">Saved {state.siteMap[siteId].saved}</p> : null}
-      </SectionCard>
-      <SectionCard title={siteId ? siteOf(state, siteId)?.name : "Standard list"}>
+      ) : null}
+      {showSite && state.siteMap[workSiteId]?.saved ? <p className="text-xs text-ink-muted">Saved {state.siteMap[workSiteId].saved}</p> : null}
+      <SectionCard title={showSite ? (picked.site_name || siteOf(state, workSiteId)?.name) : "Standard list"}>
+        {!showSite ? (
+          <ScrollTable maxHeight="560px">
+            <thead>
+              <tr>
+                <Th>Component</Th>
+                <Th>Formula</Th>
+                <Th />
+              </tr>
+            </thead>
+            <tbody>
+              {book.map((row) => (
+                <tr key={row.id}>
+                  <Td>{row.name}</Td>
+                  <Td>{row.formula}</Td>
+                  <Td>
+                    <span className="flex gap-2 whitespace-nowrap">
+                      <SecondaryButton onClick={() => setEditor({ mode: "edit", ...row })}>Edit</SecondaryButton>
+                      <button type="button" className="text-[11px] font-semibold text-critical" onClick={() => demo.deleteFormulaRow(row.id)}>Delete</button>
+                    </span>
+                  </Td>
+                </tr>
+              ))}
+              {!book.length ? <tr><td colSpan={3} className="px-2.5 py-3 text-xs text-ink-muted">{q ? "No formulas match that search." : "No formulas in the standard list."}</td></tr> : null}
+            </tbody>
+          </ScrollTable>
+        ) : (
         <ScrollTable>
           <thead>
             <tr>
-              {siteId ? <><Th>Order</Th><Th>Use</Th><Th>Name at this site</Th><Th>Type</Th><Th>Sheet</Th><Th>Calculated as</Th><Th /></> : <><Th>Order</Th><Th>Component</Th><Th>Type</Th><Th>Category</Th><Th>Formula logic</Th><Th>Calculated as</Th><Th /></>}
+              <Th>Order</Th><Th>Use</Th><Th>Name at this site</Th><Th>Type</Th><Th>Sheet</Th><Th>Calculated as</Th><Th />
             </tr>
           </thead>
           <tbody>
             {visible.map((c) => {
-              const en = siteId ? state.siteMap[siteId][c.id] : { on: true, label: "", rule: null, sh: c.sh };
+              const en = state.siteMap[workSiteId][c.id] || { on: true, label: "", rule: null, sh: c.sh };
               const total = c.type === "Total";
               return (
                 <tr key={c.id} className={total ? "bg-surface-sunken font-semibold" : en.on ? "" : "opacity-50"}>
-                  <Td>{total || c.id === "EBASIC" ? "" : <span className="whitespace-nowrap"><button type="button" className="mr-1" onClick={() => demo.moveComponent(siteId, c.id, -1)}>↑</button><button type="button" onClick={() => demo.moveComponent(siteId, c.id, 1)}>↓</button></span>}</Td>
-                  {siteId ? <Td><input type="checkbox" checked={en.on || total} disabled={total} onChange={() => demo.toggleComponent(siteId, c.id)} /></Td> : null}
+                  <Td>{total || c.id === "EBASIC" ? "" : <span className="whitespace-nowrap"><button type="button" className="mr-1" onClick={() => demo.moveComponent(workSiteId, c.id, -1)}>↑</button><button type="button" onClick={() => demo.moveComponent(workSiteId, c.id, 1)}>↓</button></span>}</Td>
+                  <Td><input type="checkbox" checked={en.on || total} disabled={total} onChange={() => demo.toggleComponent(workSiteId, c.id)} /></Td>
                   <Td>
-                    <input className={inputClass()} disabled={total} defaultValue={en.label || c.name} key={`${siteId}-${c.id}-${en.label || c.name}`} onBlur={(e) => demo.renameComponent(siteId, c.id, e.target.value)} />
-                    {siteId && en.label && en.label !== c.name ? <div className="text-[11px] text-ink-muted">Standard name: {c.name}</div> : null}
-                    {!siteId ? <div className="max-w-[260px] truncate text-[11px] text-ink-muted">{c.ap}</div> : null}
+                    <input className={inputClass()} disabled={total} defaultValue={en.label || c.name} key={`${workSiteId}-${c.id}-${en.label || c.name}`} onBlur={(e) => demo.renameComponent(workSiteId, c.id, e.target.value)} />
+                    {en.label && en.label !== c.name ? <div className="text-[11px] text-ink-muted">Standard name: {c.name}</div> : null}
                   </Td>
                   <Td>{c.type}</Td>
-                  {!siteId ? <Td>{c.cat}<div className="text-[11px] text-ink-muted">{c.cls}</div></Td> : (
-                    <Td>{c.type === "Earning" && c.id !== "EBASIC" ? (
-                      <select className={inputClass()} value={en.sh === "alw" ? "alw" : "sal"} onChange={(e) => demo.setSheet(siteId, c.id, e.target.value)}>
-                        <option value="sal">Salary sheet</option><option value="alw">Allowances sheet</option>
-                      </select>
-                    ) : "–"}</Td>
-                  )}
-                  {!siteId ? <Td>{c.lg}</Td> : null}
-                  <Td>{ruleSummary(state, siteId, c)}{en.rule ? <div className="text-[11px] text-accent">site formula</div> : null}</Td>
+                  <Td>{c.type === "Earning" && c.id !== "EBASIC" ? (
+                    <select className={inputClass()} value={en.sh === "alw" ? "alw" : "sal"} onChange={(e) => demo.setSheet(workSiteId, c.id, e.target.value)}>
+                      <option value="sal">Salary sheet</option><option value="alw">Allowances sheet</option>
+                    </select>
+                  ) : "–"}</Td>
+                  <Td>{ruleSummary(state, workSiteId, c)}{en.rule ? <div className="text-[11px] text-accent">site formula</div> : null}</Td>
                   <Td>{(en.rule || c.rule)?.k === "sys" ? <span className="text-ink-muted">Automatic</span> : <SecondaryButton onClick={() => setEdit(c)}>Edit formula</SecondaryButton>}</Td>
                 </tr>
               );
             })}
+            {!visible.length ? <tr><td colSpan={7} className="px-2.5 py-3 text-xs text-ink-muted">No components match that search.</td></tr> : null}
           </tbody>
         </ScrollTable>
-        {!siteId ? (
-          <div className="mt-4 flex flex-wrap items-end gap-2">
-            <Field label="Name"><input className={inputClass()} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="e.g. Shift allowance" /></Field>
-            <Field label="Type"><select className={inputClass()} value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })}><option>Earning</option><option>Deduction</option></select></Field>
-            <Field label="Sheet"><select className={inputClass()} value={draft.sheet} onChange={(e) => setDraft({ ...draft, sheet: e.target.value })}><option value="sal">Salary sheet</option><option value="alw">Allowances sheet</option></select></Field>
-            <Field label="Fixed amount (₹)"><input className={inputClass()} type="number" min="0" value={draft.amount} onChange={(e) => setDraft({ ...draft, amount: e.target.value })} /></Field>
-            <PrimaryButton onClick={() => { if (!draft.name.trim()) { toast.warning("Enter a name."); return; } demo.addComponent(draft); setDraft({ ...draft, name: "" }); }}>Add component</PrimaryButton>
-          </div>
-        ) : null}
+        )}
       </SectionCard>
       <SectionCard title="Change log">
         {(state.log || []).slice(0, 8).map((row, i) => <div key={i} className="border-b border-divider py-1.5 text-xs">{row.t} · {row.text}</div>)}
         {!state.log?.length ? <p className="text-xs text-ink-muted">Changes are recorded here.</p> : null}
       </SectionCard>
-      <FormulaModal state={state} siteId={siteId} component={edit} onClose={() => setEdit(null)} onSave={(rule) => { demo.saveRule(siteId, edit.id, rule); setEdit(null); }} />
+      <FormulaModal state={state} siteId={workSiteId} component={edit} onClose={() => setEdit(null)} onSave={(rule) => { demo.saveRule(workSiteId, edit.id, rule); setEdit(null); }} />
+      <FormulaEditor
+        open={Boolean(editor)}
+        mode={editor?.mode === "edit" ? "edit" : "add"}
+        row={editor?.mode === "edit" ? editor : null}
+        catalog={state.formulaBook || []}
+        onClose={() => setEditor(null)}
+        onSave={(fields) => {
+          if (editor?.mode === "edit") demo.saveFormulaRow(editor.id, { ...fields, sites: editor.sites || "" });
+          else demo.addFormulaRow({ ...fields, sites: "" });
+          setEditor(null);
+        }}
+      />
       {void ordered}
     </div>
+  );
+}
+
+const CALC_KEYS = [
+  [{ label: "C", action: "clear" }, { label: "(", insert: "(" }, { label: ")", insert: ")" }, { label: "⌫", action: "back" }],
+  [{ label: "7", insert: "7" }, { label: "8", insert: "8" }, { label: "9", insert: "9" }, { label: "÷", insert: " / ", op: true }],
+  [{ label: "4", insert: "4" }, { label: "5", insert: "5" }, { label: "6", insert: "6" }, { label: "×", insert: " * ", op: true }],
+  [{ label: "1", insert: "1" }, { label: "2", insert: "2" }, { label: "3", insert: "3" }, { label: "−", insert: " - ", op: true }],
+  [{ label: "0", insert: "0" }, { label: ".", insert: "." }, { label: "%", insert: "%", op: true }, { label: "+", insert: " + ", op: true }],
+];
+
+function FormulaEditor({ open, mode, row, catalog, onClose, onSave }) {
+  const [name, setName] = useState("");
+  const [formula, setFormula] = useState("");
+  const [query, setQuery] = useState("");
+  const [amounts, setAmounts] = useState({});
+  const [activePart, setActivePart] = useState("");
+  const [dropOver, setDropOver] = useState(false);
+  const [picked, setPicked] = useState([]);
+  const [replaceIndex, setReplaceIndex] = useState(null);
+  const formulaRef = useRef(null);
+  const editing = mode === "edit";
+
+  useEffect(() => {
+    if (!open) return;
+    setName(row?.name || "");
+    setFormula(row?.formula || "");
+    setQuery("");
+    setAmounts({});
+    setActivePart("");
+    setDropOver(false);
+    setReplaceIndex(null);
+    setPicked(row?.formula ? [{ id: row.id, name: row.name || "Formula", formula: row.formula }] : []);
+  }, [open, row]);
+
+  const calc = useMemo(() => evaluateFormula(formula, amounts), [formula, amounts]);
+  const q = query.trim().toLowerCase();
+  const key = formulaKey(formula);
+  const existing = key
+    ? catalog.filter((item) => item.id !== row?.id && formulaKey(item.formula) === key)
+    : [];
+  const savedMatch = Boolean(key && catalog.some((item) => formulaKey(item.formula) === key));
+  const matches = catalog.filter((item) => !q || item.name.toLowerCase().includes(q) || String(item.formula || "").toLowerCase().includes(q));
+
+  const placeFormula = (next, pos) => {
+    setFormula(next);
+    requestAnimationFrame(() => {
+      const node = formulaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(pos, pos);
+    });
+  };
+
+  const insertIntoFormula = (text) => {
+    const el = formulaRef.current;
+    const start = el ? el.selectionStart : formula.length;
+    const end = el ? el.selectionEnd : formula.length;
+    placeFormula(`${formula.slice(0, start)}${text}${formula.slice(end)}`, start + text.length);
+  };
+
+  const backspaceFormula = () => {
+    const el = formulaRef.current;
+    const start = el ? el.selectionStart : formula.length;
+    const end = el ? el.selectionEnd : formula.length;
+    if (start !== end) {
+      placeFormula(`${formula.slice(0, start)}${formula.slice(end)}`, start);
+      return;
+    }
+    if (!start) return;
+    placeFormula(`${formula.slice(0, start - 1)}${formula.slice(start)}`, start - 1);
+  };
+
+  const amountTarget = calc.names.includes(activePart) ? activePart : (calc.names[0] || "");
+
+  useEffect(() => {
+    if (amountTarget && amountTarget !== activePart) setActivePart(amountTarget);
+  }, [amountTarget, activePart]);
+
+  const typeAmount = (ch) => {
+    setAmounts((prev) => {
+      const cur = String(prev[amountTarget] ?? "");
+      if (ch === "." && cur.includes(".")) return prev;
+      const next = cur === "0" && ch !== "." ? ch : `${cur}${ch}`;
+      return { ...prev, [amountTarget]: next };
+    });
+  };
+
+  const pressKey = (key) => {
+    const writesAmount = Boolean(amountTarget) && !key.op && key.insert !== "(" && key.insert !== ")";
+    if (key.action === "clear") {
+      if (writesAmount) setAmounts((prev) => ({ ...prev, [amountTarget]: "" }));
+      else placeFormula("", 0);
+      return;
+    }
+    if (key.action === "back") {
+      if (writesAmount) setAmounts((prev) => ({ ...prev, [amountTarget]: String(prev[amountTarget] ?? "").slice(0, -1) }));
+      else backspaceFormula();
+      return;
+    }
+    if (writesAmount) {
+      typeAmount(key.insert);
+      return;
+    }
+    if (key.op && String(formula).trim()) {
+      const symbol = key.label === "×" ? "*" : key.label === "÷" ? "/" : key.label === "−" ? "-" : key.label === "%" ? "%" : "+";
+      setFormula((current) => `${String(current || "").trim().replace(/\s+[+\-*/%]\s*$/, "")} ${symbol}`);
+      return;
+    }
+    insertIntoFormula(key.insert);
+  };
+
+  const asPiece = (text) => {
+    const expr = formulaExpression(text) || String(text || "").trim();
+    if (!expr) return "";
+    return /[+\-*/]/.test(expr) ? `(${expr})` : expr;
+  };
+
+  const joinPieces = (list) => list.map((item, index) => {
+    const piece = asPiece(item.formula);
+    if (!piece) return "";
+    if (index === 0) return piece;
+    return `${item.join || "+"} ${piece}`;
+  }).filter(Boolean).join(" ");
+
+  const addFormulaPiece = (piece, item) => {
+    const next = asPiece(piece);
+    if (!next) return;
+    if (replaceIndex != null && picked[replaceIndex]) {
+      const list = picked.map((row, index) => (index === replaceIndex ? { ...row, ...(item || {}), formula: piece } : row));
+      setPicked(list);
+      setFormula(joinPieces(list));
+      setReplaceIndex(null);
+      setActivePart("");
+      return;
+    }
+    const baseNow = String(formula || "").trim();
+    const chosen = (baseNow.match(/([+\-*/%])\s*$/) || [])[1] || "+";
+    const entry = { ...(item || {}), id: item?.id || `d${Date.now()}`, name: item?.name || "Formula", formula: piece, join: chosen };
+    setPicked((list) => [...list, entry]);
+    setFormula((current) => {
+      const base = String(current || "").trim();
+      if (!base) return next;
+      if (/[+\-*/%]\s*$/.test(base)) return `${base.replace(/\s+$/, "")} ${next}`;
+      return `${base} ${chosen} ${next}`;
+    });
+    setActivePart("");
+  };
+
+  const removePicked = (index) => {
+    const list = picked.filter((_, i) => i !== index);
+    setPicked(list);
+    setFormula(joinPieces(list));
+    setReplaceIndex(null);
+    setActivePart("");
+  };
+
+  const useRow = (item) => {
+    if (!name.trim()) setName(item.name || "");
+    if (!formula.trim() && replaceIndex == null) {
+      setPicked([item]);
+      setFormula(asPiece(item.formula));
+      setActivePart("");
+      return;
+    }
+    addFormulaPiece(item.formula, item);
+  };
+
+  const save = () => {
+    if (!name.trim() || !formula.trim()) {
+      toast.warning("Enter a component name and a formula.");
+      return;
+    }
+    if (existing.length) {
+      const who = existing.map((item) => item.name).filter((value, index, list) => list.indexOf(value) === index).join(", ");
+      toast.warning(`This formula already exists for ${who}. Change it to save a new one.`);
+      return;
+    }
+    onSave({ name: name.trim(), formula: formula.trim() });
+  };
+
+  return (
+    <Modal
+      open={open}
+      title={editing ? "Edit formula" : "Add formula"}
+      onClose={onClose}
+      widthClass="max-w-5xl"
+      footer={(
+        <div className="flex justify-end gap-2">
+          <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
+          <PrimaryButton onClick={save}>{existing.length ? "Formula already exists" : editing ? "Save" : "Add formula"}</PrimaryButton>
+        </div>
+      )}
+    >
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <section className="min-w-0">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-ink-secondary">Components</h3>
+          <div className="mt-2">
+            <Field label="Component name">
+              <input className={`${inputClass()} w-full`} value={name} onChange={(e) => setName(e.target.value)} placeholder="New name, or the component you pick" />
+            </Field>
+          </div>
+          <input className={`${inputClass()} mt-2 w-full`} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search component or formula" aria-label="Search component or formula" />
+          <p className="mt-2 text-[11px] text-ink-muted">Choose the first formula, press + − × ÷ or % on the calculator, then choose the second formula.</p>
+          <div className="mt-2 max-h-[220px] space-y-1 overflow-auto pr-0.5">
+            {matches.map((item) => {
+              const same = key && formulaKey(item.formula) === key;
+              return (
+                <div
+                  key={item.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("text/plain", item.formula || "");
+                    e.dataTransfer.effectAllowed = "copy";
+                  }}
+                  className={`cursor-grab rounded-control border px-2 py-1.5 active:cursor-grabbing ${same ? "border-warning-border bg-warning-soft" : "border-border"}`}
+                >
+                  <button type="button" onClick={() => useRow(item)} className="block w-full text-left">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-ink">{item.name}</span>
+                      {same ? <span className="text-[10px] font-semibold text-warning">Existing</span> : null}
+                    </div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-ink-secondary">{item.formula}</div>
+                  </button>
+                </div>
+              );
+            })}
+            {!matches.length ? <p className="px-1 py-3 text-[11px] text-ink-muted">No component matches that search.</p> : null}
+          </div>
+          <h3 className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-ink-secondary">Formula</h3>
+          <textarea
+            ref={formulaRef}
+            className={`mt-2 min-h-[72px] w-full rounded-control border bg-surface px-3 py-2 text-left text-xs text-ink font-mono ${dropOver ? "border-accent ring-2 ring-accent" : "border-border"}`}
+            value={formula}
+            onChange={(e) => setFormula(e.target.value)}
+            onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setDropOver(true); }}
+            onDragLeave={() => setDropOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDropOver(false);
+              addFormulaPiece(e.dataTransfer.getData("text/plain"));
+            }}
+            placeholder="The formula you are building"
+            rows={3}
+            aria-label="Formula"
+          />
+          <h3 className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-ink-secondary">Selected formulas</h3>
+          <div className="mt-2 space-y-1">
+            {picked.map((item, index) => (
+              <div key={`${item.id}-${index}`} className={`flex items-start gap-2 rounded-control border px-2 py-1.5 ${replaceIndex === index ? "border-accent bg-accent-soft" : "border-border"}`}>
+                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setReplaceIndex(index)}>
+                  <span className="text-xs font-semibold text-ink">{index + 1}. {item.name}</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-ink-secondary">{item.formula}</span>
+                </button>
+                <button type="button" className="shrink-0 text-[11px] font-semibold text-critical" onClick={() => removePicked(index)}>Remove</button>
+              </div>
+            ))}
+            {!picked.length ? <p className="text-[11px] text-ink-muted">Selected formulas show here. Remove one, or click it and pick another to change it.</p> : null}
+          </div>
+        </section>
+        <section className="rounded-card border border-border bg-surface-sunken p-3">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-ink-secondary">Amounts</h3>
+          {calc.names.length ? (
+            <div className="mt-2 grid gap-2">
+              {calc.names.map((part) => (
+                <Field key={part} label={part}>
+                  <input
+                    className={`${inputClass()} w-full text-right tabular-nums ${part === amountTarget ? "border-accent ring-1 ring-accent" : ""}`}
+                    type="number"
+                    step="0.01"
+                    placeholder="0"
+                    value={amounts[part] ?? ""}
+                    onFocus={() => setActivePart(part)}
+                    onChange={(e) => { setActivePart(part); setAmounts((prev) => ({ ...prev, [part]: e.target.value })); }}
+                  />
+                </Field>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-2 text-[11px] text-ink-muted">Choose a formula. Each part, including when two formulas are added, gets an amount here.</p>
+          )}
+          <h3 className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-ink-secondary">Result</h3>
+          <div className="mt-1 rounded-control border border-border bg-surface px-3 py-3 text-right">
+            <p className="text-2xl font-semibold tabular-nums text-ink-strong">{calc.ready ? formatFormulaAmount(calc.result) : "—"}</p>
+            {amountTarget ? <p className="mt-1 text-[11px] text-ink-secondary">Amount for {amountTarget}: {amounts[amountTarget] || "0"}</p> : null}
+            {calc.error ? <p className="mt-1 text-[11px] text-critical">{calc.error}</p> : null}
+            {calc.round && calc.ready ? <p className="mt-1 text-[11px] text-ink-muted">Rounded off</p> : null}
+          </div>
+          {existing.length ? (
+            <div className="mt-2 rounded-control border border-warning-border bg-warning-soft px-2 py-1.5">
+              <p className="text-[11px] font-semibold text-warning">Existing formula</p>
+              {existing.map((item) => (
+                <p key={item.id} className="mt-0.5 text-[11px] text-ink"><span className="font-semibold">{item.name}</span> · {item.formula}</p>
+              ))}
+            </div>
+          ) : savedMatch ? <p className="mt-1 text-[11px] text-ink-muted">Existing formula. Enter the amounts on the calculator to check the result.</p> : formula.trim() ? <p className="mt-1 text-[11px] text-ink-muted">This is a new formula. Enter the amounts and check the result above.</p> : null}
+          <h3 className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-ink-secondary">Calculator</h3>
+          <p className="mt-1 text-[11px] text-ink-muted">Numbers enter the selected amount. After the first formula, + − × ÷ % sets how the next formula is added.</p>
+          <div className="mt-2 grid grid-cols-4 gap-2">
+            {CALC_KEYS.flat().map((key) => (
+              <button
+                key={key.label}
+                type="button"
+                onClick={() => pressKey(key)}
+                className={`h-12 rounded-control border text-sm font-semibold ${key.op ? "border-accent bg-accent-soft text-accent" : key.action ? "border-border bg-surface text-ink-secondary" : "border-border bg-surface text-ink"}`}
+              >
+                {key.label}
+              </button>
+            ))}
+          </div>
+        </section>
+      </div>
+    </Modal>
   );
 }
 
