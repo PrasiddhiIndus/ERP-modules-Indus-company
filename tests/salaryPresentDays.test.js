@@ -222,6 +222,35 @@ describe("register Total present", () => {
     );
     expect(rmPresent.summary.totalPresent).toBe(1);
   });
+
+  it("credits manual WO on working days and ignores auto WO / blank", () => {
+    // Oct 2026: Mon 5 working; Sun 4 week off; Production works 3rd Sat 17.
+    const rows = [
+      {
+        empCode: "2001",
+        employeeName: "A",
+        department: "HR",
+        dayMarks: { 4: "WO", 5: "WO", 6: "P" },
+      },
+      {
+        empCode: "2002",
+        employeeName: "B",
+        department: "Production",
+        dayMarks: { 17: "WO" },
+      },
+    ];
+    const [hr, prod] = attachRegisterRowSummaries(rows, {}, 31, {
+      year: 2026,
+      month: 10,
+      markSources: {
+        2001: { 4: "auto_wo", 5: "manual" },
+        2002: { 17: "manual" },
+      },
+    });
+    expect(hr.summary.totalPresent).toBe(2); // manual Mon WO + P; auto Sunday WO ignored
+    expect(prod.summary.totalPresent).toBe(1); // manual WO on worked 3rd Saturday
+    expect(salaryPresentDaysFromDayMarks({ 5: "WO", 6: "P" }, 2026, 10, "HR")).toBe(1); // no markSource → no manual WO credit
+  });
 });
 
 describe("worked WO / NH/PH does not add P days (from Oct 2026)", () => {
