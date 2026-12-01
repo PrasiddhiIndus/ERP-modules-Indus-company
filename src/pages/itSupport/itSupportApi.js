@@ -62,17 +62,51 @@ function liveTickets(query) {
   return query.is("deleted_at", null);
 }
 
-export async function listMyTickets({ userId, search = "", status = "" } = {}) {
-  // Prefer RPC: raised by me OR I am on CC, with viewer_role.
-  const rpc = await supabase.rpc("it_list_my_tickets", {
+function ticketMatchesSupportType(row, typeFilter) {
+  if (!typeFilter) return true;
+  const rowType = row?.support_type === "hardware" ? "hardware" : "software";
+  return rowType === typeFilter;
+}
+
+export async function listMyTickets({ userId, search = "", status = "", supportType = "" } = {}) {
+  const typeFilter = normalizeTypeFilter(supportType);
+
+  // Prefer RPC: raised by me OR I am on CC, with viewer_role — scoped to support type.
+  const rpcArgs = {
     p_search: search?.trim() || null,
     p_status: status || null,
-  });
+  };
+  if (typeFilter) rpcArgs.p_support_type = typeFilter;
+
+  let rpc = await supabase.rpc("it_list_my_tickets", rpcArgs);
+
+  // Older DB without p_support_type: retry and filter in the client.
+  if (
+    rpc.error &&
+    typeFilter &&
+    /p_support_type|could not find the function|PGRST202/i.test(String(rpc.error.message || ""))
+  ) {
+    rpc = await supabase.rpc("it_list_my_tickets", {
+      p_search: search?.trim() || null,
+      p_status: status || null,
+    });
+    if (!rpc.error && Array.isArray(rpc.data)) {
+      return rpc.data
+        .filter((row) => ticketMatchesSupportType(row, typeFilter))
+        .map((row) => ({
+          ...row,
+          viewer_role: row.viewer_role || (row.requester_id === userId ? "requester" : "cc"),
+        }));
+    }
+  }
+
   if (!rpc.error && Array.isArray(rpc.data)) {
-    return rpc.data.map((row) => ({
-      ...row,
-      viewer_role: row.viewer_role || (row.requester_id === userId ? "requester" : "cc"),
-    }));
+    return rpc.data
+      .filter((row) => ticketMatchesSupportType(row, typeFilter))
+      .map((row) => ({
+        ...row,
+        viewer_role: row.viewer_role || (row.requester_id === userId ? "requester" : "cc"),
+      }));
   }
 
   // Fallback if migration not applied yet — own tickets only.
@@ -83,6 +117,7 @@ export async function listMyTickets({ userId, search = "", status = "" } = {}) {
       .eq("requester_id", userId)
       .order("created_at", { ascending: false })
   );
+  if (typeFilter) q = q.eq("support_type", typeFilter);
   if (status) q = q.eq("status", status);
   if (search.trim()) {
     const s = `%${search.trim()}%`;
@@ -92,7 +127,9 @@ export async function listMyTickets({ userId, search = "", status = "" } = {}) {
   }
   const { data, error } = await q;
   throwIf(error || rpc.error, "Could not load your tickets.");
-  return (data || []).map((row) => ({ ...row, viewer_role: "requester" }));
+  return (data || [])
+    .filter((row) => ticketMatchesSupportType(row, typeFilter))
+    .map((row) => ({ ...row, viewer_role: "requester" }));
 }
 
 /** Employee Master typeahead for Raise Ticket CC. */

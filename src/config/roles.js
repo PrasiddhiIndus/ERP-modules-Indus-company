@@ -1995,11 +1995,20 @@ export function isPathAllowed(pathname, accessibleModules, subModulePaths, acces
   if (accessibleModules.has("overview") && pathname === "/app/dashboard") return true;
   if (accessibleModules.has("settings") && pathname.startsWith("/app/settings")) return true;
 
-  // IT Support hard gate: Super Admin / full itIs, or an explicit IT Support sub-path grant.
-  // No open access for every active user.
+  // IT Support: hub + Raise + My Tickets (+ ticket detail) open to every signed-in user.
+  // Queue / Dashboard / Masters / Reports stay grant-gated (or full itIs / Super Admin paths).
   if (pathname.startsWith("/app/it-support")) {
     const normalizedIt = normalizeAppPath(pathname);
     if (accessibleModules.has("itIs")) return true;
+    const openExact = new Set([
+      "/app/it-support",
+      "/app/it-support/my",
+      "/app/it-support/software/raise",
+      "/app/it-support/hardware/raise",
+    ]);
+    if (openExact.has(normalizedIt) || normalizedIt.startsWith("/app/it-support/tickets")) {
+      return true;
+    }
     if (subModulePaths?.size) {
       for (const p of subModulePaths) {
         const prefix = normalizeAppPath(p);
