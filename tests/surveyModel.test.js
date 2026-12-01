@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   aggregateSurveyResponses,
   formatAnswer,
+  isMultiAnswerQuestion,
   normalizeSurveyInput,
   summarizeAssignments,
   surveyKindLabel,
@@ -36,6 +37,22 @@ describe('normalizeSurveyInput', () => {
   it('keeps unique selected employee codes (case-insensitive)', () => {
     const s = normalizeSurveyInput({ audience_type: 'selected', audience_employee_codes: ['v-001', 'V-001', ' V-002 '] });
     expect(s.audience_employee_codes).toEqual(['v-001', 'V-002']);
+  });
+
+  it('preserves question array order and accepts multi_answer without options', () => {
+    const s = normalizeSurveyInput({
+      title: 'Order',
+      questions: [
+        { id: 'q_b', type: 'short_text', label: 'Second later' },
+        { id: 'q_a', type: 'multi_answer', label: 'Points', required: true, options: ['ignored'] },
+        { id: 'q_c', type: 'rating', label: 'Rate' },
+      ],
+    });
+    expect(s.questions.map((q) => q.id)).toEqual(['q_b', 'q_a', 'q_c']);
+    expect(s.questions[1].type).toBe('multi_answer');
+    expect(s.questions[1].options).toBeUndefined();
+    expect(isMultiAnswerQuestion(s.questions[1].type)).toBe(true);
+    expect(validateSurvey(s, { today })).toEqual({});
   });
 });
 
@@ -85,26 +102,30 @@ describe('aggregates', () => {
     { id: 'r', type: 'rating', label: 'Rate' },
     { id: 'c', type: 'multi_choice', label: 'Pick', options: ['A', 'B'] },
     { id: 't', type: 'long_text', label: 'Why' },
+    { id: 'p', type: 'multi_answer', label: 'Points' },
   ];
   const responses = [
-    { answers: { r: 5, c: ['A', 'B'], t: 'ok' } },
-    { answers: { r: 3, c: ['A'] } },
-    { answers: { r: '', c: [] } },
+    { answers: { r: 5, c: ['A', 'B'], t: 'ok', p: ['First', 'Second'] } },
+    { answers: { r: 3, c: ['A'], p: ['Only'] } },
+    { answers: { r: '', c: [], p: [] } },
   ];
 
   it('averages ratings and counts choices', () => {
-    const [rating, choice, text] = aggregateSurveyResponses(questions, responses);
+    const [rating, choice, text, points] = aggregateSurveyResponses(questions, responses);
     expect(rating.average).toBe(4);
     expect(rating.answered).toBe(2);
     expect(rating.distribution[5]).toBe(1);
     expect(choice.counts).toEqual({ A: 2, B: 1 });
     expect(text.answered).toBe(1);
+    expect(points.answered).toBe(2);
+    expect(points.counts).toBeUndefined();
   });
 
   it('formats answers for export', () => {
     expect(formatAnswer(questions[0], 4)).toBe('4/5');
     expect(formatAnswer(questions[1], ['A', 'B'])).toBe('A; B');
     expect(formatAnswer(questions[2], null)).toBe('');
+    expect(formatAnswer(questions[3], ['First', 'Second'])).toBe('1. First | 2. Second');
   });
 
   it('summarizes assignments excluding revoked rows', () => {

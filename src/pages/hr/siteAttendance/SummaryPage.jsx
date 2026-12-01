@@ -124,7 +124,7 @@ export default function SummaryPage() {
               : map[`${employee.id}_${dateStr}`];
             if (!record) continue;
             const code = String(record.att_code || "").trim().toUpperCase();
-            dutyPerf += getDutyContribution(record.att_code, site);
+            dutyPerf += getDutyContribution(record.att_code, site, dateStr);
             if (code === "WO") woCount++;
             const hours = Number(record.ot_hours) || 0;
             if (hours > 0) otHours += hours;

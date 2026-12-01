@@ -440,10 +440,13 @@ export function useAttendanceGrid({ readOnly = false, siteIds } = {}) {
           const rec = getRecord(row.person_id || row.id, day.dateString, row.grid_designation || row.designation);
           if (decimalOt) {
             // Custom OT billing: duty total is attendance marks only; OT is a separate daily row.
-            sum += getDutyContribution(rec?.att_code, site);
+            sum += getDutyContribution(rec?.att_code, site, day.dateString);
           } else {
             // Designation-scoped row: attendance mark + OT both count toward Duty total
-            sum += getRecordDutyContribution(rec, site);
+            sum += getRecordDutyContribution(
+              rec ? { ...rec, att_date: rec.att_date || day.dateString } : rec,
+              site
+            );
           }
         });
         return roundDutyTotal(sum);
