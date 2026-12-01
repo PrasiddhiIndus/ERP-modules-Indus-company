@@ -40,16 +40,30 @@ export function isCustomDutyCode(code, site) {
   return parseCustomDutyValue(code) != null;
 }
 
-export function getDutyContribution(code, site) {
+/**
+ * Site Master NH/PH day factor. Blank/invalid → default 1; 0 is kept as 0.
+ */
+export function resolveNhPhFactor(raw, fallback = 1) {
+  if (raw === null || raw === undefined) return fallback;
+  const text = String(raw).trim();
+  if (!text) return fallback;
+  const n = Number(text);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return n;
+}
+
+export function getDutyContribution(code, site, dateString) {
+  const nh = dateString ? isNhPhDay(site, dateString) : false;
+  const presentFactor = nh ? resolveNhPhFactor(site?.nh_ph_present) : 1;
   if (siteAllowsCustomizedDutyHours(site)) {
     const custom = parseCustomDutyValue(code);
-    if (custom != null) return custom;
+    if (custom != null) return roundDutyTotal(custom * presentFactor);
   }
   const normalized = (code || "").trim().toUpperCase();
   if (normalized === "P" || normalized === "A" || normalized === "B" || normalized === "C" || normalized === "G") {
-    return 1;
+    return presentFactor;
   }
-  if (normalized === "HD") return 0.5;
+  if (normalized === "HD") return roundDutyTotal(0.5 * presentFactor);
   return 0;
 }
 
@@ -119,7 +133,8 @@ export function getOtDutyContribution(otHours, site) {
 /** Attendance mark duty + OT duty for one record (designation-scoped row). */
 export function getRecordDutyContribution(record, site) {
   if (!record) return 0;
-  return getDutyContribution(record.att_code, site) + getOtDutyContribution(record.ot_hours, site);
+  const dateString = record.att_date || record.dateString || null;
+  return getDutyContribution(record.att_code, site, dateString) + getOtDutyContribution(record.ot_hours, site);
 }
 
 export function roundDutyTotal(value) {
@@ -328,43 +343,47 @@ export function computeEmployeeTotals(employee, visibleDays, getRecord, site) {
     const code = rawCode.toUpperCase();
     const customDuty = siteAllowsCustomizedDutyHours(site) ? parseCustomDutyValue(rawCode) : null;
     const nh = isNhPhDay(site, dayInfo.dateString);
+    // On NH/PH calendar dates, Site Master factors replace the default day value (1 / 0.5).
+    const presentFactor = nh ? resolveNhPhFactor(site?.nh_ph_present) : 1;
+    const leaveFactor = nh ? resolveNhPhFactor(site?.nh_ph_leave) : 1;
+    const weekoffFactor = nh ? resolveNhPhFactor(site?.nh_ph_weekoff) : 1;
 
     if (nh && (code || customDuty != null)) {
       let weightage = 0;
       if (customDuty != null) {
-        weightage = customDuty * (site.nh_ph_present ?? 1);
+        weightage = customDuty * presentFactor;
       } else if (code === "P" || code === "A" || code === "B" || code === "C" || code === "G") {
-        weightage = site.nh_ph_present ?? 1;
+        weightage = presentFactor;
       } else if (code === "HD") {
-        weightage = (site.nh_ph_present ?? 1) * 0.5 + (site.nh_ph_leave ?? 1) * 0.5;
+        weightage = presentFactor * 0.5 + leaveFactor * 0.5;
       } else if (code === "L") {
-        weightage = site.nh_ph_leave ?? 1;
+        weightage = leaveFactor;
       } else if (code === "WO") {
-        weightage = site.nh_ph_weekoff ?? 1;
+        weightage = weekoffFactor;
       } else if (code === "CO") {
-        weightage = site.nh_ph_present ?? 1;
+        weightage = presentFactor;
       }
       totalNH_PH += weightage;
     }
 
     if (customDuty != null) {
-      totalPresent += customDuty;
+      totalPresent += customDuty * presentFactor;
     } else if (code === "P" || code === "A" || code === "B" || code === "C" || code === "G") {
-      totalPresent++;
+      totalPresent += presentFactor;
     } else if (code === "HD") {
-      totalPresent += 0.5;
-      totalLeave += 0.5;
+      totalPresent += 0.5 * presentFactor;
+      totalLeave += 0.5 * leaveFactor;
     } else if (code === "L") {
-      totalLeave++;
+      totalLeave += leaveFactor;
     } else if (code === "WO") {
-      totalWeekoff++;
-      appliedWeekoff++;
+      totalWeekoff += weekoffFactor;
+      appliedWeekoff += weekoffFactor;
       if (site && site.weekoff_counts_as_present === true && !nh) {
-        weekoffTowardTotalPresent++;
+        weekoffTowardTotalPresent += weekoffFactor;
       }
     } else if (code === "CO") {
       totalCO++;
-      totalPresent++;
+      totalPresent += presentFactor;
     }
 
     if (record.ot_hours) addOt();
@@ -379,11 +398,11 @@ export function computeEmployeeTotals(employee, visibleDays, getRecord, site) {
       : roundedHours;
 
   return {
-    totalPresent: totalPresent + weekoffTowardTotalPresent,
-    totalLeave,
-    totalWeekoff,
-    appliedWeekoff,
-    totalNH_PH,
+    totalPresent: roundDutyTotal(totalPresent + weekoffTowardTotalPresent),
+    totalLeave: roundDutyTotal(totalLeave),
+    totalWeekoff: roundDutyTotal(totalWeekoff),
+    appliedWeekoff: roundDutyTotal(appliedWeekoff),
+    totalNH_PH: roundDutyTotal(totalNH_PH),
     totalOtHours: regularOt ? 0 : roundedHours,
     totalOT,
     totalCO,

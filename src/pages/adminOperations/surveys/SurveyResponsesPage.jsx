@@ -62,6 +62,7 @@ function QuestionStats({ stat, index }) {
     multi_choice: "Multiple choice",
     short_text: "Short text",
     long_text: "Long text",
+    multi_answer: "Multiple answers (point-wise)",
   }[stat.type];
   let body = null;
   if (stat.type === "rating") {
@@ -98,6 +99,8 @@ function QuestionStats({ stat, index }) {
         ))}
       </div>
     );
+  } else if (stat.type === "multi_answer") {
+    body = <p className="text-[11px] text-ink-muted">Point-wise lists — see individual responses.</p>;
   } else {
     body = <p className="text-[11px] text-ink-muted">Free-text answers — see individual responses.</p>;
   }
@@ -204,7 +207,8 @@ export default function SurveyResponsesPage() {
     );
   }
 
-  const firstPreviewQuestion = questions.find((q) => q.type !== "long_text") || questions[0];
+  const firstPreviewQuestion =
+    questions.find((q) => q.type !== "long_text" && q.type !== "multi_answer") || questions[0];
 
   const responseColumns = [
     ...(anonymous
