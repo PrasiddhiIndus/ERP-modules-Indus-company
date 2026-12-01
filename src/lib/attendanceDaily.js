@@ -673,6 +673,23 @@ export function isProductionSaturdayWeekoffPresentCredit(mark, { year, month, da
 }
 
 /**
+ * Total present only: Admin-entered WO on a day that is a working day for the employee
+ * (weekly-off config does not treat it as week off) credits 1.
+ * Auto-generated WO, blank cells, and WO on actual weekly offs are excluded here
+ * (paid 3rd-Saturday weekoff WO still uses isPaidThirdSaturdayWeekoffCell).
+ */
+export function isManualWoOnWorkingDayPresentCredit(mark, ctx = {}) {
+  if (String(mark ?? "").trim() !== "WO") return false;
+  const { year, month, day, department, employeeCode = null, markSource = null } = ctx;
+  if (!year || !month || !day) return false;
+  if (!isManualMarkSource(markSource)) return false;
+  const iso = registerDateFromDay(monthKeyFromParts(year, month), day);
+  if (!iso) return false;
+  if (isWeeklyOffDate(iso, department, employeeCode)) return false;
+  return true;
+}
+
+/**
  * CO, P/CO, or CO/P taken on a weekly off or NH/PH date.
  * Total present credits 0. The same marks on any other date stay at 1.
  */
@@ -696,6 +713,7 @@ function isCoOnWoNhPhDate(mark, ctx = {}) {
  * P/PL, P/CL, P/SL count as 1 (display); 3rd-Saturday WO counts as 1 only when that day
  * is a weekly off for the employee. Worked 3rd Saturday credits only actual Present marks.
  * PL/CL/SL on that paid 3rd-Saturday weekoff also counts as 1 (Total present only).
+ * Manual WO on any working day for that employee also counts as 1 (Total present only).
  * CO / P/CO / CO/P on a weekly off or NH/PH date count as 0; on any other date they count as 1.
  * Days strictly before DOJ never credit.
  * Does not change day-level present/absent logic or compensatory-off balance deduction.
@@ -710,6 +728,7 @@ export function registerPresentDaySummaryCreditForCell(mark, ctx = {}) {
   if (isPaidThirdSaturdayWeekoffCell(mark, ctx)) return 1;
   if (isPaidThirdSaturdayWorkingDeptCell(mark, ctx)) return 1;
   if (isProductionSaturdayWeekoffPresentCredit(mark, ctx)) return 1;
+  if (isManualWoOnWorkingDayPresentCredit(mark, ctx)) return 1;
   if (isPlClSlOnPaidThirdSaturdayWeekoff(mark, ctx)) return 1;
   const compositeCredit = registerCompositePaidLeaveSummaryCredit(mark);
   if (compositeCredit > 0) return compositeCredit;
@@ -4339,6 +4358,7 @@ export async function fetchMonthlyRegisterPayrollTotals(supabase, monthValue, { 
     year: monthMeta.year,
     month: monthMeta.month,
     holidayDates: holidaySet,
+    markSources: manualMarks.markSources || {},
   });
 
   return {
@@ -4394,7 +4414,7 @@ export function computeEmployeeRegisterSummary(
   row,
   manualMarksForEmp = {},
   daysInMonth,
-  { year, month, holidayDates = null } = {}
+  { year, month, holidayDates = null, markSourcesForEmp = null } = {}
 ) {
   const summary = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, totalPresent: 0 };
   const excludeOffDayWork = isOffDayWorkExcludedFromPresentMonth(year, month);
@@ -4414,6 +4434,7 @@ export function computeEmployeeRegisterSummary(
       employeeCode: row.empCode || null,
       holidayDates,
       dateOfJoining,
+      markSource: markSourcesForEmp?.[day] ?? markSourcesForEmp?.[String(day)] ?? null,
     };
     const presentMark = excludeOffDayWork
       ? totalPresentCreditMark(mark, { ...cellCtx, holidayDates })
@@ -4429,13 +4450,19 @@ export function computeEmployeeRegisterSummary(
   return summary;
 }
 
-export function attachRegisterRowSummaries(rows, manualMarks, daysInMonth, { year, month, holidayDates = null } = {}) {
+export function attachRegisterRowSummaries(
+  rows,
+  manualMarks,
+  daysInMonth,
+  { year, month, holidayDates = null, markSources = null } = {}
+) {
   return rows.map((row) => ({
     ...row,
     summary: computeEmployeeRegisterSummary(row, manualMarks[row.empCode] || {}, daysInMonth, {
       year,
       month,
       holidayDates,
+      markSourcesForEmp: markSources?.[row.empCode] || null,
     }),
   }));
 }
