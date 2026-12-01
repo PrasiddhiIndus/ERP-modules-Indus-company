@@ -3011,7 +3011,11 @@ export function finalizeRegisterMarksAndRemarks({
   };
 }
 
-function canTourSyncApplyToExisting(existing) {
+/**
+ * Whether approved-tour sync may write/link a tour onto an existing register cell.
+ * Auto NH/PH is linkable (keep mark, set tour_request_id) so C/O can earn on holidays.
+ */
+export function canTourSyncApplyToExisting(existing) {
   if (!existing?.mark) return true;
   if (isManualMarkSource(existing.mark_source)) return false;
   if (isPunchMarkSource(existing.mark, existing.mark_source)) return false;
@@ -3027,6 +3031,12 @@ function canTourSyncApplyToExisting(existing) {
     const src = String(existing.mark_source ?? "").trim().toLowerCase();
     return src === REGISTER_MARK_SOURCE_AUTO_WO || !src;
   }
+  // Tour on auto holiday: keep NH/PH, link tour_request_id so weekoff-cell C/O earn runs.
+  if (isRegisterNhphMark(mark)) {
+    if (String(existing.mark_remark ?? "").trim()) return false;
+    const src = String(existing.mark_source ?? "").trim().toLowerCase();
+    return src === REGISTER_MARK_SOURCE_AUTO_HOLIDAY || src === "auto" || !src;
+  }
   if (isTourMarkSource(existing.mark_source, existing.tour_request_id)) {
     return !String(existing.mark_remark ?? "").trim();
   }
@@ -3035,7 +3045,9 @@ function canTourSyncApplyToExisting(existing) {
 }
 
 /**
- * Upsert approved tour days as T with location/reason comments on the register.
+ * Upsert approved tour days onto the register.
+ * Blank / convertible cells become T; auto NH/PH keeps the holiday mark and links
+ * tour_request_id so indus_one.comp_off_earn_for_tour_weekoff_cell can credit C/O.
  * Runs after punch sync so machine Present wins when both exist.
  */
 export async function syncApprovedToursToRegister(supabase, fromDate, toDate, options = {}) {
@@ -3067,13 +3079,17 @@ export async function syncApprovedToursToRegister(supabase, fromDate, toDate, op
       skipped += 1;
       continue;
     }
+    const existingMark = String(existing?.mark ?? "").trim();
+    const keepNhph = Boolean(existing && isRegisterNhphMark(existingMark));
     toUpsert.push({
       ...row,
       employee_code: dbCode,
       register_date: date,
       month_key: date.slice(0, 7),
-      mark: "T",
-      mark_source: REGISTER_MARK_SOURCE_TOUR,
+      mark: keepNhph ? REGISTER_MARK_NHPH : "T",
+      mark_source: keepNhph
+        ? existing.mark_source || REGISTER_MARK_SOURCE_AUTO_HOLIDAY
+        : REGISTER_MARK_SOURCE_TOUR,
       updated_at: new Date().toISOString(),
     });
   }

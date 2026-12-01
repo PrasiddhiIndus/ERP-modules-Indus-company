@@ -10,7 +10,7 @@ import {
   SectionCard,
 } from "../../components/erpUi";
 import { useAuth } from "../../contexts/AuthContext";
-import { resolveItSupportAccess } from "./itSupportAccess";
+import { resolveSupportTypeAccess } from "./itSupportAccess";
 import {
   createItSupportRefreshScheduler,
   listMyTickets,
@@ -20,13 +20,15 @@ import {
 import StatusBadge from "./components/StatusBadge";
 import PriorityBadge from "./components/PriorityBadge";
 import TicketFilters from "./components/TicketFilters";
-import { impactLabel, supportTypeLabel } from "./itSupportConstants";
+import { impactLabel, supportTypeLabel as typeLabelFn } from "./itSupportConstants";
 import { formatErpModulePath } from "./itSupportModuleOptions";
+import { useSupportType } from "./SupportTypeContext";
 
 export default function MyTicketsPage() {
   const { user, userProfile } = useAuth();
   const navigate = useNavigate();
-  const access = resolveItSupportAccess(userProfile);
+  const { supportType, supportTypeLabel } = useSupportType();
+  const typeAccess = resolveSupportTypeAccess(userProfile, supportType);
   const [rows, setRows] = useState([]);
   const [unreadIds, setUnreadIds] = useState(() => new Set());
   const [loading, setLoading] = useState(true);
@@ -34,6 +36,7 @@ export default function MyTicketsPage() {
   const [error, setError] = useState("");
   const [filters, setFilters] = useState({ search: "", status: "" });
   const hasLoadedRef = useRef(false);
+  const prevTypeRef = useRef(supportType);
 
   const load = useCallback(async () => {
     if (!user?.id) return;
@@ -46,11 +49,14 @@ export default function MyTicketsPage() {
           userId: user.id,
           search: filters.search,
           status: filters.status,
+          supportType,
         }),
         listUnreadTicketIds().catch(() => []),
       ]);
       setRows(data);
-      setUnreadIds(new Set(unread || []));
+      // Unread dots only matter for tickets currently listed (this support type).
+      const visibleIds = new Set((data || []).map((r) => r.id));
+      setUnreadIds(new Set((unread || []).filter((id) => visibleIds.has(id))));
       hasLoadedRef.current = true;
     } catch (err) {
       setError(err.message || "Could not load tickets.");
@@ -58,7 +64,18 @@ export default function MyTicketsPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user?.id, filters.search, filters.status]);
+  }, [user?.id, filters.search, filters.status, supportType]);
+
+  // Reset list when switching Software ↔ Hardware so counts/filters stay type-scoped.
+  useEffect(() => {
+    if (prevTypeRef.current === supportType) return;
+    prevTypeRef.current = supportType;
+    hasLoadedRef.current = false;
+    setRows([]);
+    setUnreadIds(new Set());
+    setFilters({ search: "", status: "" });
+    setLoading(true);
+  }, [supportType]);
 
   useEffect(() => {
     const t = setTimeout(load, filters.search ? 300 : 0);
@@ -69,7 +86,7 @@ export default function MyTicketsPage() {
     if (!user?.id) return undefined;
     const scheduler = createItSupportRefreshScheduler(load, 400);
     const unsub = subscribeItSupportRealtime(() => scheduler.schedule(), {
-      channelName: "it-support-my-tickets-live",
+      channelName: `it-support-my-tickets-${supportType}-live`,
       includeNotifications: true,
     });
     const onFocus = () => scheduler.schedule();
@@ -82,9 +99,9 @@ export default function MyTicketsPage() {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("it-support-notifications-refresh", onNotifs);
     };
-  }, [user?.id, load]);
+  }, [user?.id, load, supportType]);
 
-  if (!(access.software.canMyTickets || access.hardware.canMyTickets)) {
+  if (!typeAccess.canMyTickets) {
     return <EmptyState title="No access" message="You cannot view IT support tickets." />;
   }
 
@@ -114,21 +131,6 @@ export default function MyTicketsPage() {
         ),
     },
     {
-      key: "support_type",
-      label: "Type",
-      render: (r) => (
-        <span
-          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-            r.support_type === "hardware"
-              ? "border-amber-200 bg-amber-50 text-amber-900"
-              : "border-indigo-200 bg-indigo-50 text-indigo-900"
-          }`}
-        >
-          {r.support_type === "hardware" ? "Hardware" : "Software"}
-        </span>
-      ),
-    },
-    {
       key: "title",
       label: "Title",
       render: (r) => <span className="max-w-[220px] truncate block">{r.title}</span>,
@@ -140,12 +142,12 @@ export default function MyTicketsPage() {
         <span
           className="max-w-[180px] truncate block"
           title={
-            r.support_type === "hardware"
-              ? r.category?.name || supportTypeLabel(r.support_type)
+            supportType === "hardware"
+              ? r.category?.name || typeLabelFn(r.support_type)
               : formatErpModulePath(r)
           }
         >
-          {r.support_type === "hardware"
+          {supportType === "hardware"
             ? r.category?.name || "Hardware"
             : formatErpModulePath(r)}
         </span>
@@ -177,8 +179,12 @@ export default function MyTicketsPage() {
   return (
     <>
       <PageTaskHeader
-        title="My tickets"
-        subtitle="All software and hardware tickets you raised or were kept on CC — with live status."
+        title={`My ${supportTypeLabel} tickets`}
+        subtitle={
+          supportType === "hardware"
+            ? "Hardware tickets you raised or were kept on CC — live status for this section only."
+            : "Software tickets you raised or were kept on CC — live status for this section only."
+        }
       />
       <TicketFilters
         search={filters.search}
@@ -195,12 +201,12 @@ export default function MyTicketsPage() {
       ) : null}
       <SectionCard title={`Tickets (${rows.length})`}>
         {loading && rows.length === 0 ? (
-          <LoadingBlock label="Loading your tickets…" />
+          <LoadingBlock label={`Loading your ${supportTypeLabel.toLowerCase()} tickets…`} />
         ) : rows.length === 0 ? (
           <EmptyState
             icon={Ticket}
             title="No tickets yet"
-            message="Tickets you raise or are CC’d on will show up here."
+            message={`No ${supportTypeLabel.toLowerCase()} tickets you raised or are CC’d on.`}
           />
         ) : (
           <DenseTable
