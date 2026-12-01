@@ -859,7 +859,7 @@ const Layout = () => {
     amc: AMC_NAV_PATHS.some((path) => canSubPath(path)),
     itIsSubscriptions: isSuperAdminTier || (can("itIs") && canSub("itIs.subscriptions")),
     itIsApiHealth: isSuperAdminTier || (can("itIs") && canSub("itIs.api-health")),
-    // Raise/my tickets: every active signed-in user (agent/admin still grant-gated inside the page).
+    // IT Support module + Raise/My Tickets: every active signed-in user (other tabs stay grant-gated).
     itIsHelpdesk: resolveItSupportAccess(userProfile).hasAny,
   };
   const ievVisible =

@@ -7,11 +7,11 @@ const rpc = (name, args) => supabase.schema(PROJECTS_SCHEMA).rpc(name, args);
 /** After first save, only these fields stay editable on the enquiry. */
 export const POST_SAVE_EDITABLE_KEYS = ['target_date', 'completed_on', 'current_status', 'remarks'];
 
-/** Target Date / Completed Date always require L1 for non-managers (enter or change). */
+/** Date fields historically held for L1 create flows (helpers still used by tests / callers). */
 export const DATE_APPROVAL_KEYS = ['target_date', 'completed_on'];
 
 const POST_SAVE_EDITABLE = new Set(POST_SAVE_EDITABLE_KEYS);
-const DATE_APPROVAL = new Set(DATE_APPROVAL_KEYS);
+const COMPLETION_TOUCH_KEYS = new Set(['completed_on', 'target_date', 'current_status']);
 
 function hasDateApprovalValue(value) {
   if (value == null) return false;
@@ -23,7 +23,7 @@ export function hasDateApprovalValues(data = {}) {
   return DATE_APPROVAL_KEYS.some((key) => hasDateApprovalValue(data?.[key]));
 }
 
-/** Copy of data with Target Date / Completed Date cleared (held pending L1). */
+/** Copy of data with Target Date / Completed Date cleared. */
 export function stripDateApprovalKeys(data = {}) {
   const next = { ...(data || {}) };
   for (const key of DATE_APPROVAL_KEYS) next[key] = null;
@@ -131,13 +131,17 @@ function statusFromData(data = {}) {
   return String(data?.current_status || '').trim().toLowerCase();
 }
 
+function touchesCompletionFields(changes = []) {
+  return (changes || []).some((c) => COMPLETION_TOUCH_KEYS.has(c.field_key));
+}
+
 /** Completed Date value is strictly before today (local). */
 export function isPastCompletedOnValue(value) {
   const d = toLocalDate(value);
   return Boolean(d && d < startOfToday());
 }
 
-/** Entering a past Completed Date requires L1 approval. */
+/** Entering a past Completed Date (legacy helper; L1 is no longer based on past alone). */
 export function isPastCompletedDateChange(changes = []) {
   const row = (changes || []).find((c) => c.field_key === 'completed_on');
   if (!row) return false;
@@ -154,9 +158,30 @@ export function isCompletedDateBeforeTargetDate(completedOn, targetDate) {
   return Boolean(completed && target && completed < target);
 }
 
-/** Target Date or Completed Date was entered or changed — always L1 for non-managers. */
-export function isDateApprovalChange(changes = []) {
-  return (changes || []).some((c) => DATE_APPROVAL.has(c.field_key));
+/** Completed Date is strictly after Target Date (calendar days). Missing either → not after. */
+export function isCompletedDateAfterTargetDate(completedOn, targetDate) {
+  const completed = toLocalDate(completedOn);
+  const target = toLocalDate(targetDate);
+  return Boolean(completed && target && completed > target);
+}
+
+/** Completed Date is on or before Target Date. Missing target with a completed date → allowed. */
+export function isCompletedDateOnOrBeforeTargetDate(completedOn, targetDate) {
+  const completed = toLocalDate(completedOn);
+  const target = toLocalDate(targetDate);
+  if (!completed) return false;
+  if (!target) return true;
+  return completed <= target;
+}
+
+/**
+ * L1 for dates: only when final Completed Date > final Target Date
+ * and the edit touches status / Completed Date / Target Date.
+ * Target Date-only changes never require L1.
+ */
+export function isDateApprovalChange(changes = [], data = {}) {
+  if (!touchesCompletionFields(changes)) return false;
+  return isCompletedDateAfterTargetDate(data?.completed_on, data?.target_date);
 }
 
 /** True when the only edits are Completed status and/or Completed Date. */
@@ -172,8 +197,7 @@ export function isCompletedOnlyChange(changes = []) {
 }
 
 /**
- * Status → Completed with Completed Date strictly before Target Date:
- * save directly (no L1). Target Date changes and other cases stay on L1.
+ * Status → Completed with Completed Date on or before Target Date: save directly (no L1).
  */
 export function isEarlyCompletedDirectChange(changes = [], data = {}) {
   if (statusFromData(data) !== 'completed') return false;
@@ -183,15 +207,16 @@ export function isEarlyCompletedDirectChange(changes = [], data = {}) {
   if (!keys.size) return false;
   for (const key of keys) {
     if (!POST_SAVE_EDITABLE.has(key)) return false;
-    if (key === 'target_date') return false;
   }
 
-  return isCompletedDateBeforeTargetDate(data?.completed_on, data?.target_date);
+  if (isCompletedDateAfterTargetDate(data?.completed_on, data?.target_date)) return false;
+  return isCompletedDateOnOrBeforeTargetDate(data?.completed_on, data?.target_date);
 }
 
 /**
  * Progress status (Not Started / Work in Progress) with only post-save fields —
- * applies immediately without L1. Target Date / Completed Date are never direct.
+ * applies immediately without L1. Target Date may change freely.
+ * On-time Completed Date is handled as `completed` by enquiryEditSaveMode (not here).
  */
 export function isProgressDirectChange(changes = [], data = {}) {
   const status = statusFromData(data);
@@ -200,7 +225,8 @@ export function isProgressDirectChange(changes = [], data = {}) {
   if (!keys.size) return false;
   for (const key of keys) {
     if (!POST_SAVE_EDITABLE.has(key)) return false;
-    if (DATE_APPROVAL.has(key)) return false;
+    // Late Completed Date is never a progress save; on-time is routed to `completed` first.
+    if (key === 'completed_on') return false;
   }
   return true;
 }
@@ -211,24 +237,79 @@ export function isRegretStatusChange(changes = []) {
 }
 
 /**
+ * Exact date rule for L1 (final values):
+ *   Completed Date > Target Date → needs L1
+ *   Completed Date ≤ Target Date (or not comparable as late) → no date L1
+ */
+export function needsLateCompletionL1(data = {}) {
+  return isCompletedDateAfterTargetDate(data?.completed_on, data?.target_date);
+}
+
+/** True when a Completed Date is present and is not after Target Date. */
+export function isOnTimeOrEarlyCompletion(data = {}) {
+  if (!toLocalDate(data?.completed_on)) return false;
+  return !isCompletedDateAfterTargetDate(data?.completed_on, data?.target_date);
+}
+
+/**
  * How a non-manager save should be treated:
  *   none | progress | completed | regret | l1
+ *
+ * Date L1 ONLY when final Completed Date > final Target Date.
+ * Completed Date ≤ Target Date never returns `l1` for that reason.
  */
 export function enquiryEditSaveMode(changes = [], data = {}) {
   if (!changes?.length) return 'none';
-  // Completed Date < Target Date while marking Completed: apply now (no L1).
-  if (isEarlyCompletedDirectChange(changes, data)) return 'completed';
-  if (isDateApprovalChange(changes)) return 'l1';
   if (isRegretStatusChange(changes) || statusFromData(data) === 'regret') return 'regret';
+
+  // 1) Late completion is the only date-based L1 trigger.
+  if (needsLateCompletionL1(data)) return 'l1';
+
+  // 2) Completed status with Completed Date ≤ Target Date → submit directly.
+  if (statusFromData(data) === 'completed') return 'completed';
+
+  // 3) Completed Date is set and on/before Target (status may still be WIP) → submit as Completed.
+  //    Previously this fell through to `l1` because progress blocked completed_on changes.
+  if (isOnTimeOrEarlyCompletion(data)) return 'completed';
+
+  // 4) Open statuses without a late/on-time completed_on conflict.
   if (isProgressDirectChange(changes, data)) return 'progress';
-  if (
-    isCompletedOnlyChange(changes) &&
-    statusFromData(data) === 'completed' &&
-    !isPastCompletedOnValue(data?.completed_on)
-  ) {
-    return 'completed';
+
+  const status = statusFromData(data);
+  if (status === 'not started' || status === 'work in progress') {
+    const keys = new Set((changes || []).map((c) => c.field_key));
+    if (keys.size && [...keys].every((key) => POST_SAVE_EDITABLE.has(key))) {
+      return 'progress';
+    }
   }
+
+  // Unrelated closed statuses (e.g. Order Lost) still use L1.
   return 'l1';
+}
+
+/**
+ * Primary action label for Add/Edit Enquiry.
+ * Completed Date > Target Date → Send for L1 Approval; Completed Date ≤ Target Date → Submit.
+ * Regret keeps its own L1 label. Label stays aligned with enquiryEditSaveMode.
+ */
+export function enquiryPrimaryActionLabel(saveMode, { saving = false, canApprove = false } = {}) {
+  const sendsForL1 = enquiryPrimaryActionSendsForL1(saveMode, canApprove);
+  if (saving) return sendsForL1 ? 'Sending…' : 'Submitting…';
+  if (canApprove) return 'Submit';
+  if (saveMode === 'regret') return 'Send Regret for L1 Approval';
+  if (saveMode === 'l1') return 'Send for L1 Approval';
+  return 'Submit';
+}
+
+/** True when the primary action should run the L1 request path (non-approvers). */
+export function enquiryPrimaryActionSendsForL1(saveMode, canApprove = false) {
+  return !canApprove && (saveMode === 'l1' || saveMode === 'regret');
+}
+
+/** Ensure Completed status when applying an on-time/early completion payload. */
+export function withCompletedStatusForDirectApply(data = {}) {
+  if (statusFromData(data) === 'completed') return data;
+  return { ...data, current_status: 'Completed' };
 }
 
 export async function decideEnquiryEdit(requestId, approve, note) {
