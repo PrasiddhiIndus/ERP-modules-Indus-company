@@ -3718,7 +3718,10 @@ export async function syncRegisterAutoWeekoffMarks(
 
 /**
  * Whether configured NH/PH may be written on a holiday date.
- * Replaces punch-only Present and auto weekoff; never overwrites leave or manual marks.
+ * Replaces blank cells, punch-only Present/HD, and auto weekoff only.
+ * Never overwrites manual Admin edits, leave, tour, or any other saved mark —
+ * a prior bug used `return true` as a fallback, which re-applied NH/PH over
+ * valid manual overrides after save/refresh (Daily Attendance Register).
  */
 export function canAutoHolidayApplyToExisting(existing) {
   if (!existing?.mark) return true;
@@ -3732,10 +3735,13 @@ export function canAutoHolidayApplyToExisting(existing) {
   if (isRegisterNhphMark(mark) && src === REGISTER_MARK_SOURCE_AUTO_HOLIDAY) return false;
   // Legacy NH/PH with empty source: one write to stamp mark_source=auto_holiday.
   if (isRegisterNhphMark(mark) && !src) return true;
+  // Holiday replaces auto weekoff on the same calendar date.
   if (mark === "WO" && (src === REGISTER_MARK_SOURCE_AUTO_WO || !src)) return true;
+  // Holiday mark replaces raw punch Present/HD on the holiday date.
   if (isPunchMarkSource(mark, existing.mark_source)) return true;
-  if (mark === "P" || mark === "P(OD)" || mark === "T") return false;
-  return true;
+  // Anything else (PL/CL/L/CO/T/P(OD)/Admin edits without a recognised source, …)
+  // must not be overwritten — otherwise NH/PH “snaps back” after a manual change.
+  return false;
 }
 
 /**
@@ -3755,11 +3761,14 @@ export async function syncRegisterAutoHolidayMarks(
 
   const fromDate = dates[0];
   const toDate = dates[dates.length - 1];
-  const existingRows = await resolveExistingRegisterRowsForDateSpan(
-    supabase,
-    { fromDate, toDate },
-    options.existingRegisterRows
-  );
+  // Always read fresh rows (ignore in-memory cache). A stale cache that still
+  // shows NH/PH — or misses a concurrent manual save — would treat the cell as
+  // blank/auto and write NH/PH back over the Admin override.
+  const existingRows = await fetchRegisterMarkRowsInRange(supabase, {
+    fromDate,
+    toDate,
+    monthKey: resolveRegisterFetchMonthKey({ fromDate, toDate }),
+  });
 
   const existingByKey = new Map();
   for (const row of existingRows || []) indexRegisterRowByEmpDate(existingByKey, row);
@@ -3782,7 +3791,9 @@ export async function syncRegisterAutoHolidayMarks(
     for (const register_date of dates) {
       const existing = lookupRegisterRow(existingByKey, normCode, dbCode, register_date);
       // Before DOJ: never write auto NH/PH; clear leftover holiday offs.
+      // Never delete Admin manual overrides (same priority as apply path).
       if (dateOfJoining && isRegisterDayBeforeJoining(register_date, dateOfJoining)) {
+        if (isManualMarkSource(existing?.mark_source)) continue;
         const preMark = String(existing?.mark ?? "").trim();
         if (canClearStaleAutoHoliday(existing) || isRegisterNhphMark(preMark) || preMark === "WO") {
           if (existing?.mark) deletes.push({ employee_code: dbCode, register_date });
@@ -4482,6 +4493,12 @@ export function computeRegisterSummaryFooter(rows) {
   return footer;
 }
 
+/** Off-day marks that Admin may replace in the Daily Register without Override. */
+function isRegisterBulkFreelyReplaceableMark(mark) {
+  const m = normalizeRegisterMarkForDb(mark) || String(mark ?? "").trim();
+  return m === "WO" || isRegisterNhphMark(m);
+}
+
 export function applyBulkRegisterMarks(manualMarks, gridRows, { empCodes, dayFrom, dayTo, mark, overwrite = false }) {
   const next = { ...manualMarks };
   const rowByCode = new Map(
@@ -4493,10 +4510,16 @@ export function applyBulkRegisterMarks(manualMarks, gridRows, { empCodes, dayFro
     const code = normalizeAttendanceEmpCode(rawCode);
     if (!code || !rowByCode.has(code)) continue;
     const empMarks = { ...(next[code] || {}) };
+    const rowMarks = rowByCode.get(code)?.dayMarks || {};
 
     for (let day = dayFrom; day <= dayTo; day += 1) {
       const manualCurrent = empMarks[day] || "";
-      if (!overwrite && manualCurrent !== "") continue;
+      const displayed = rowMarks[day] || "";
+      const current = manualCurrent || displayed;
+      // Blank and WO / NH·PH may always be replaced; other marks need Override.
+      if (!overwrite && current !== "" && !isRegisterBulkFreelyReplaceableMark(current)) {
+        continue;
+      }
       if (clearMark) {
         delete empMarks[day];
       } else {

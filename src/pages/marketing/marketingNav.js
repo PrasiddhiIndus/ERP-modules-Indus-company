@@ -11,6 +11,7 @@ import {
   Receipt,
   Mail,
   BarChart3,
+  FileCheck,
 } from 'lucide-react';
 
 /** Shared marketing sidebar / module nav — keep order in sync with roles.js. */
@@ -65,6 +66,13 @@ export const MARKETING_NAV_ITEMS = [
     subModule: 'marketing.purchase-orders',
     icon: ShoppingCart,
     iconClass: 'text-pink-600',
+  },
+  {
+    path: '/app/marketing/po-at-glance',
+    label: 'PO At Glance',
+    subModule: 'marketing.po-at-glance',
+    icon: FileCheck,
+    iconClass: 'text-red-600',
   },
   {
     path: '/app/marketing/follow-up-planner',
