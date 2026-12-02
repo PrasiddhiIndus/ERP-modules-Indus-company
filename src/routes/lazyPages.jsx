@@ -355,6 +355,21 @@ export const OverheadExpenseMasterPage = lazy(
 export const DailyExpenseEntryPage = lazy(
   () => import("../pages/adminOperations/pettyCash/DailyExpenseEntryPage.jsx")
 );
+export const ConferenceRoomsLayoutPage = lazy(
+  () => import("../pages/adminOperations/conferenceRooms/ConferenceRoomsLayout.jsx")
+);
+export const ConferenceRoomsDashboardPage = lazy(
+  () => import("../pages/adminOperations/conferenceRooms/DashboardPage.jsx")
+);
+export const ConferenceRoomsBookPage = lazy(
+  () => import("../pages/adminOperations/conferenceRooms/BookRoomPage.jsx")
+);
+export const ConferenceRoomsMyBookingsPage = lazy(
+  () => import("../pages/adminOperations/conferenceRooms/MyBookingsPage.jsx")
+);
+export const ConferenceRoomsAdminPage = lazy(
+  () => import("../pages/adminOperations/conferenceRooms/AdminPage.jsx")
+);
 export const ProbationReviewsPage = lazy(
   () => import("../pages/adminOperations/probationReviews/ProbationReviewsPage.jsx")
 );
@@ -449,6 +464,8 @@ export const FollowUpPlanner = lazy(() => import("../pages/marketing/FollowUpPla
 export const ClientMaster = lazy(() => import("../pages/marketing/ClientMaster"));
 export const ProductCatalog = lazy(() => import("../pages/marketing/ProductCatalog"));
 export const PurchaseOrders = lazy(() => import("../pages/marketing/PurchaseOrders"));
+export const MarketingPoAtGlance = lazy(() => import("../pages/marketing/poAtGlance/MarketingPoAtGlance"));
+export const MarketingSignatureConfig = lazy(() => import("../pages/marketing/poAtGlance/MarketingSignatureConfig"));
 export const ExpoSeminar = lazy(() => import("../pages/marketing/ExpoSeminar"));
 export const GSTUpload = lazy(() => import("../pages/marketing/GSTUpload"));
 export const MarketingReports = lazy(() => import("../pages/marketing/MarketingReports"));

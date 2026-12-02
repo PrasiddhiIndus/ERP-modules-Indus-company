@@ -390,6 +390,7 @@ export function canSeeSubModule(profile, accessibleModules, subModuleKey, userMe
     && !String(subModuleKey || "").startsWith(`${PETTY_CASH_SUBMODULE_KEY}.`)
     && subModuleKey !== ADMIN_RECRUITMENT_SUBMODULE_KEY
     && !String(subModuleKey || "").startsWith(`${ADMIN_RECRUITMENT_SUBMODULE_KEY}.`)
+    && subModuleKey !== CONFERENCE_ROOMS_ADMIN_KEY
     && hasFullModuleAccess(accessibleModules, moduleKey)
   ) {
     return true;
@@ -454,6 +455,19 @@ export const PETTY_CASH_APP_PATH = "/app/admin/petty-cash";
 export function isPettyCashKey(key) {
   const k = String(key || "");
   return k === PETTY_CASH_SUBMODULE_KEY || k.startsWith(`${PETTY_CASH_SUBMODULE_KEY}.`);
+}
+
+/** Internal Utilities → Conference Rooms. */
+export const CONFERENCE_ROOMS_MODULE_KEY = "conferenceRooms";
+export const CONFERENCE_ROOMS_SUBMODULE_KEY = "conferenceRooms.booking";
+/** Opt-in: manage rooms and all bookings (mirrors SQL current_user_can_manage_conference_rooms). */
+export const CONFERENCE_ROOMS_ADMIN_KEY = "conferenceRooms.admin";
+export const CONFERENCE_ROOMS_APP_PATH = "/app/conference-rooms";
+export const CONFERENCE_ROOMS_LEGACY_APP_PATH = "/app/admin/conference-rooms";
+
+export function isConferenceRoomsKey(key) {
+  const k = String(key || "");
+  return k === CONFERENCE_ROOMS_SUBMODULE_KEY || k.startsWith("conferenceRooms.");
 }
 
 /** Finance → Master PO At Glance: opt-in page (Super Admins always; otherwise User Management tick only). */
@@ -1202,6 +1216,7 @@ export const NAV_MODULE_TREE = [
       { value: "marketing.enquiry-master",  label: "Enquiry Master",            pathPrefix: "/app/marketing/enquiry-master" },
       { value: "marketing.quotation",       label: "Quotation Tracker",         pathPrefix: "/app/marketing/quotation-tracker" },
       { value: "marketing.purchase-orders", label: "Purchase Orders",           pathPrefix: "/app/marketing/purchase-orders" },
+      { value: "marketing.po-at-glance",    label: "PO At Glance",              pathPrefix: "/app/marketing/po-at-glance" },
       { value: "marketing.follow-up",       label: "Follow-up Planner",         pathPrefix: "/app/marketing/follow-up-planner" },
       { value: "marketing.product-catalog", label: "Product Catalogs",          pathPrefix: "/app/marketing/product-catalog" },
       { value: "marketing.expo-seminar",    label: "Expo & Seminar",            pathPrefix: "/app/marketing/expo-seminar" },
@@ -1412,6 +1427,23 @@ export const NAV_MODULE_TREE = [
       { value: "qa.manual", label: "User manual", pathPrefix: "/app/qa/manual" },
     ],
   },
+  {
+    value: CONFERENCE_ROOMS_MODULE_KEY,
+    label: "Conference Rooms",
+    subModules: [
+      {
+        value: CONFERENCE_ROOMS_SUBMODULE_KEY,
+        label: "Conference Rooms",
+        pathPrefix: CONFERENCE_ROOMS_APP_PATH,
+      },
+      {
+        value: CONFERENCE_ROOMS_ADMIN_KEY,
+        label: "Manage rooms & all bookings",
+        pathPrefix: CONFERENCE_ROOMS_APP_PATH,
+        optIn: true,
+      },
+    ],
+  },
 ];
 
 /** Module keys that appear in the sidebar (for extra module checklist and access checks). Derived from NAV_MODULE_TREE. */
@@ -1454,6 +1486,7 @@ export const MODULE_PATH_PREFIXES = {
   indusLms: ["/app/indus-lms-trainings"],
   crmOutreach: ["/app/crm-outreach"],
   qa: ["/app/qa"],
+  [CONFERENCE_ROOMS_MODULE_KEY]: [CONFERENCE_ROOMS_APP_PATH],
   settings: ["/app/settings"],
   userManagement: ["/app/user-management", "/app/all-employees"],
   softwareSubscriptions: ["/app/software-subscriptions-reminders"],
@@ -1487,6 +1520,7 @@ export const MODULE_LANDING_PATHS = {
   indusLms: "/app/indus-lms-trainings",
   crmOutreach: "/app/crm-outreach",
   qa: "/app/qa",
+  [CONFERENCE_ROOMS_MODULE_KEY]: `${CONFERENCE_ROOMS_APP_PATH}/dashboard`,
   itIs: "/app/software-subscriptions-reminders",
   userManagement: "/app/user-management",
   softwareSubscriptions: "/app/software-subscriptions-reminders",
