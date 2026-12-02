@@ -50,6 +50,8 @@ import { registerAdminEmployeeDocumentsRoutes } from './adminEmployeeDocumentsAp
 import { registerItSupportNotifyRoutes } from './itSupportNotifyApi.js';
 import { registerAdminSurveyRoutes } from './adminSurveysApi.js';
 import { registerItSupportR2Routes } from './itSupportR2Api.js';
+import { registerIndusLmsRoutes } from './indusLmsApi.js';
+import { registerIndusLmsR2Routes } from './indusLmsR2Api.js';
 import { startPayrollMisAlerts } from './payrollMisAlerts.js';
 import { isAllowedCorsOrigin, isLocalDevOrigin } from './corsAllowOrigin.js';
 import { startProbationReviewReminders } from './probationReviewReminders.js';
@@ -413,6 +415,8 @@ const {
   requireMarketingExpoR2,
   requireFireTenderR2,
   requirePettyCashR2,
+  requireIndusLmsAdmin,
+  requireIndusLmsLearner,
 } = createAuthMiddleware({
   getSupabaseUrl: getSupabaseUrlForServer,
   getServiceRoleKey: getSupabaseServiceRoleKeyForServer,
@@ -593,6 +597,29 @@ registerAdminSurveyRoutes(app, {
   requireHrOrAdmin,
   getSupabaseUrl: getSupabaseUrlForServer,
   getServiceKey: getSupabaseServiceRoleKeyForServer,
+});
+
+registerIndusLmsR2Routes(app, {
+  requireAuth,
+  requireIndusLmsAdmin,
+  requireIndusLmsLearner,
+  getR2Client: getR2S3Client,
+  getR2Bucket: getR2BucketName,
+  createServiceClient: () =>
+    createClient(getSupabaseUrlForServer(), getSupabaseServiceRoleKeyForServer(), {
+      auth: { persistSession: false, autoRefreshToken: false },
+    }),
+});
+
+registerIndusLmsRoutes(app, {
+  requireAuth,
+  requireIndusLmsAdmin,
+  requireIndusLmsLearner,
+  getSupabaseUrl: getSupabaseUrlForServer,
+  getServiceKey: getSupabaseServiceRoleKeyForServer,
+  publicAppOrigin: () =>
+    String(process.env.PUBLIC_APP_ORIGIN || process.env.APP_ORIGIN || process.env.VITE_APP_ORIGIN || '').trim() ||
+    null,
 });
 
 /** In-memory short share codes for commercial PO docs (24h). */
