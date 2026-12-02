@@ -45,6 +45,12 @@ export {
 } from "./persistence/draftSession.js";
 
 export {
+  LEDGER_SYNC_CHANNEL,
+  broadcastLedgerEvent,
+  subscribeLedgerEvents,
+} from "./persistence/ledgerSync.js";
+
+export {
   createWorkingCopy,
   applyWorkingEdit,
   markSaveSucceeded,

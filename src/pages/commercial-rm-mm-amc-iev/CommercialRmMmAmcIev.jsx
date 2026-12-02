@@ -79,7 +79,9 @@ const CommercialInnerRm = () => {
       <div className="bg-white shadow-sm border-b border-gray-200">
         <div className="px-6 py-4">
           <h1 className="text-2xl font-bold text-gray-900">R&amp;M</h1>
-          <p className="text-gray-600 mt-1">PO/WO management for R&amp;M contracts</p>
+          {!isDashboardRoute ? (
+            <p className="text-gray-600 mt-1">PO/WO management for R&amp;M contracts</p>
+          ) : null}
         </div>
         {!isDashboardRoute && (
           <div className="px-6 flex gap-2 border-t border-gray-100">

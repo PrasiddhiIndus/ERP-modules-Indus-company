@@ -2,7 +2,6 @@ import { ROLES } from "../../config/roles";
 import {
   ACCESS_KEYS,
   HARDWARE_ACCESS_KEYS,
-  HARDWARE_SUPPORT_PAGES,
   normalizeSupportType,
   supportTypePath,
 } from "./itSupportConstants";
@@ -11,6 +10,10 @@ function asList(value) {
   if (Array.isArray(value)) return value.map(String);
   if (value == null || value === "") return [];
   return [String(value)];
+}
+
+function isActiveProfile(userProfile) {
+  return Boolean(userProfile) && userProfile.is_active !== false;
 }
 
 function isSuperAdmin(userProfile) {
@@ -43,56 +46,52 @@ function hasPrivilegedItAccess(userProfile) {
 
 /** Explicit Hardware Support page grant (or parent / privileged). */
 export function canHardwarePage(userProfile, pageKey) {
-  if (!userProfile || userProfile.is_active === false) return false;
+  if (!isActiveProfile(userProfile)) return false;
   if (hasPrivilegedItAccess(userProfile) || hasHardwareParent(userProfile)) return true;
   return hasSub(userProfile, pageKey);
 }
 
+/**
+ * Module visible to every active user (Raise + My Tickets).
+ * Agent/admin/masters remain grant-gated via their own helpers.
+ */
 export function hasAnyHardwareSupportAccess(userProfile) {
-  if (!userProfile || userProfile.is_active === false) return false;
-  if (hasPrivilegedItAccess(userProfile) || hasHardwareParent(userProfile)) return true;
-  return hasAnySub(
-    userProfile,
-    HARDWARE_SUPPORT_PAGES.map((p) => p.value)
-  );
+  return isActiveProfile(userProfile);
 }
 
 export function hasAnySoftwareSupportAccess(userProfile) {
-  if (!userProfile || userProfile.is_active === false) return false;
-  if (hasPrivilegedItAccess(userProfile)) return true;
-  return hasAnySub(userProfile, [ACCESS_KEYS.raise, ACCESS_KEYS.agent, ACCESS_KEYS.admin]);
+  return isActiveProfile(userProfile);
 }
 
 /**
- * Software raise — Super Admin, full itIs, or explicit Software Support grant.
- * Agent/admin grants also allow raise (same convention as other modules).
+ * Software Raise — every active signed-in user.
+ * Agent/admin grants still unlock queue / masters / reports separately.
  */
 export function canRaise(userProfile) {
-  if (!userProfile || userProfile.is_active === false) return false;
-  if (hasPrivilegedItAccess(userProfile)) return true;
-  return hasAnySub(userProfile, [ACCESS_KEYS.raise, ACCESS_KEYS.agent, ACCESS_KEYS.admin]);
+  return isActiveProfile(userProfile);
 }
 
 /** Software IT agents — queue, assign, priority, internal notes. */
 export function canAgent(userProfile) {
-  if (!userProfile || userProfile.is_active === false) return false;
+  if (!isActiveProfile(userProfile)) return false;
   if (hasPrivilegedItAccess(userProfile)) return true;
   return hasSub(userProfile, ACCESS_KEYS.agent) || hasSub(userProfile, ACCESS_KEYS.admin);
 }
 
 /** Software admins — masters + reports. */
 export function canAdmin(userProfile) {
-  if (!userProfile || userProfile.is_active === false) return false;
+  if (!isActiveProfile(userProfile)) return false;
   if (hasPrivilegedItAccess(userProfile)) return true;
   return hasSub(userProfile, ACCESS_KEYS.admin);
 }
 
+/** Hardware Raise — every active signed-in user. */
 export function canHardwareRaise(userProfile) {
-  return canHardwarePage(userProfile, HARDWARE_ACCESS_KEYS.raise);
+  return isActiveProfile(userProfile);
 }
 
 export function canHardwareAgent(userProfile) {
-  if (!userProfile || userProfile.is_active === false) return false;
+  if (!isActiveProfile(userProfile)) return false;
   if (hasPrivilegedItAccess(userProfile) || hasHardwareParent(userProfile)) return true;
   return hasAnySub(userProfile, [
     HARDWARE_ACCESS_KEYS.dashboard,
@@ -104,7 +103,7 @@ export function canHardwareAgent(userProfile) {
 }
 
 export function canHardwareAdmin(userProfile) {
-  if (!userProfile || userProfile.is_active === false) return false;
+  if (!isActiveProfile(userProfile)) return false;
   if (hasPrivilegedItAccess(userProfile) || hasHardwareParent(userProfile)) return true;
   return hasAnySub(userProfile, [
     HARDWARE_ACCESS_KEYS.masters,
@@ -112,7 +111,7 @@ export function canHardwareAdmin(userProfile) {
   ]);
 }
 
-/** Software Support — grant-based (Super Admin / itIs / helpdesk keys). */
+/** Software Support — Raise/My Tickets open; agent/admin features grant-gated. */
 export function resolveSoftwareSupportAccess(userProfile) {
   const raise = canRaise(userProfile);
   const agent = canAgent(userProfile);
@@ -125,7 +124,8 @@ export function resolveSoftwareSupportAccess(userProfile) {
     canAdmin: admin,
     canDashboard: agent || admin,
     canQueue: agent || admin,
-    canTicketDetails: raise || agent || admin,
+    // Others' ticket details: agents/admins only (own/CC via canOpenTicketDetail).
+    canTicketDetails: agent || admin,
     canMasters: admin,
     canReports: admin,
     canMyTickets: raise,
@@ -133,7 +133,7 @@ export function resolveSoftwareSupportAccess(userProfile) {
   };
 }
 
-/** Hardware Support — Super Admin / itIs / explicit Hardware Support grants. */
+/** Hardware Support — Raise/My Tickets open; other pages grant-gated. */
 export function resolveHardwareSupportAccess(userProfile) {
   const raise = canHardwareRaise(userProfile);
   const agent = canHardwareAgent(userProfile);
@@ -150,10 +150,11 @@ export function resolveHardwareSupportAccess(userProfile) {
     canAdmin: admin,
     canDashboard: dashboard,
     canQueue: queue,
-    canTicketDetails: tickets || raise || agent,
+    // Others' ticket details: tickets grant / agents / admins (own/CC via canOpenTicketDetail).
+    canTicketDetails: tickets || agent || admin,
     canMasters: masters,
     canReports: reports,
-    canMyTickets: raise || tickets,
+    canMyTickets: raise,
     hasAny: hasAnyHardwareSupportAccess(userProfile),
   };
 }
@@ -164,7 +165,7 @@ export function resolveSupportTypeAccess(userProfile, supportType) {
     : resolveSoftwareSupportAccess(userProfile);
 }
 
-/** Module-level access: software and/or hardware when granted (or Super Admin). */
+/** Module-level access: IT Support hub is open to every active user. */
 export function resolveItSupportAccess(userProfile) {
   const software = resolveSoftwareSupportAccess(userProfile);
   const hardware = resolveHardwareSupportAccess(userProfile);
@@ -182,7 +183,7 @@ function firstHardwareLanding(hardware) {
   if (hardware.canDashboard) return supportTypePath("hardware");
   if (hardware.canRaise) return supportTypePath("hardware", "raise");
   if (hardware.canQueue) return supportTypePath("hardware", "queue");
-  if (hardware.canMasters) return "/app/it-support/masters";
+  if (hardware.canMasters) return supportTypePath("hardware", "masters");
   if (hardware.canReports) return "/app/it-support/reports";
   if (hardware.canMyTickets) return "/app/it-support/my";
   return "/app/it-support/my";
@@ -195,8 +196,8 @@ export function itSupportLandingPath(userProfile) {
   if (access.software.canAgent || access.software.canAdmin) {
     return supportTypePath("software");
   }
-  if (access.hardware.hasAny && !access.software.hasAny) {
-    return firstHardwareLanding(access.hardware);
+  if (access.hardware.canAgent || access.hardware.canAdmin || access.hardware.canDashboard) {
+    if (!access.software.hasAny) return firstHardwareLanding(access.hardware);
   }
   if (access.software.canRaise) return supportTypePath("software", "raise");
   if (access.hardware.hasAny) return firstHardwareLanding(access.hardware);
@@ -210,9 +211,12 @@ export function roleLabel(userProfile) {
   return "Viewer";
 }
 
-/** Whether the user may open a ticket detail for the given support type. */
+/**
+ * Ticket detail: owner/CC always; otherwise Software/Hardware agents/admins
+ * (or Hardware tickets page grant). Raise-only users cannot open others' tickets.
+ */
 export function canOpenTicketDetail(userProfile, ticket, { isOwner = false, isOnCc = false } = {}) {
-  if (!userProfile) return false;
+  if (!isActiveProfile(userProfile)) return false;
   const access = resolveItSupportAccess(userProfile);
   if (!access.hasAny) return false;
   if (isOwner || isOnCc) return true;
@@ -221,5 +225,5 @@ export function canOpenTicketDetail(userProfile, ticket, { isOwner = false, isOn
     const hw = resolveHardwareSupportAccess(userProfile);
     return hw.canTicketDetails || hw.canAgent || hw.canAdmin;
   }
-  return canAgent(userProfile) || canAdmin(userProfile) || canRaise(userProfile);
+  return canAgent(userProfile) || canAdmin(userProfile);
 }

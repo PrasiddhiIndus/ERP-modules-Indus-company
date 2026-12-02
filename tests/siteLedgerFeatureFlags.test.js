@@ -1,6 +1,10 @@
 /**
  * Feature-flag matrix for Site Ledger: explicit figure save + atomic concurrency.
- * Both flags default OFF and are fully independent. Does not enable anything in the app.
+ *
+ * Policy (2026-11-30 audit):
+ *   - both default OFF;
+ *   - explicit save is ON exactly when atomic concurrency is ON (it never runs without OCC);
+ *   - an env value of true is locked — localStorage can opt in, never switch a deployed flag off.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -32,91 +36,57 @@ function setEnv(explicit, atomic) {
 beforeEach(() => {
   installStorage();
   setEnv(null, null);
+  vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
-const flags = (o) => ({ explicit: isExplicitFigureSaveEnabled(o), atomic: isAtomicConcurrencyEnabled(o) });
+const flags = () => ({ explicit: isExplicitFigureSaveEnabled(), atomic: isAtomicConcurrencyEnabled() });
 
-describe("matrix — Explicit × Atomic (via storage)", () => {
-  it("both OFF (nothing configured) → defaults false", () => {
-    expect(flags()).toEqual({ explicit: false, atomic: false });
-  });
-
-  it("both OFF (explicitly set off) → false / false", () => {
-    installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: "0", [ATOMIC_CONCURRENCY_STORAGE_KEY]: "0" });
-    expect(flags()).toEqual({ explicit: false, atomic: false });
-  });
-
-  it("Explicit ON / Atomic OFF", () => {
-    installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: "1" });
-    expect(flags()).toEqual({ explicit: true, atomic: false });
-  });
-
-  it("Explicit OFF / Atomic ON", () => {
-    installStorage({ [ATOMIC_CONCURRENCY_STORAGE_KEY]: "1" });
-    expect(flags()).toEqual({ explicit: false, atomic: true });
-  });
-
-  it("both ON", () => {
-    installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: "1", [ATOMIC_CONCURRENCY_STORAGE_KEY]: "1" });
-    expect(flags()).toEqual({ explicit: true, atomic: true });
-  });
-});
-
-describe("matrix — Explicit × Atomic (via env)", () => {
+describe("explicit save follows atomic concurrency", () => {
   it.each([
-    [false, false],
-    [true, false],
-    [false, true],
-    [true, true],
-  ])("env explicit=%s atomic=%s", (explicit, atomic) => {
+    [false, false, false],
+    [true, false, false], // explicit alone is ignored — it would save without OCC
+    [false, true, true],
+    [true, true, true],
+  ])("storage explicit=%s atomic=%s → both %s", (explicit, atomic, expected) => {
+    installStorage({
+      [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: explicit ? "1" : "0",
+      [ATOMIC_CONCURRENCY_STORAGE_KEY]: atomic ? "1" : "0",
+    });
+    expect(flags()).toEqual({ explicit: expected, atomic: expected });
+  });
+
+  it.each([
+    [false, false, false],
+    [true, false, false],
+    [false, true, true],
+    [true, true, true],
+  ])("env explicit=%s atomic=%s → both %s", (explicit, atomic, expected) => {
     setEnv(explicit, atomic);
-    expect(flags()).toEqual({ explicit, atomic });
-  });
-});
-
-describe("matrix — Explicit × Atomic (via overrides)", () => {
-  it.each([
-    [false, false],
-    [true, false],
-    [false, true],
-    [true, true],
-  ])("override explicit=%s atomic=%s", (explicit, atomic) => {
-    expect(isExplicitFigureSaveEnabled({ storageValue: explicit })).toBe(explicit);
-    expect(isAtomicConcurrencyEnabled({ storageValue: atomic })).toBe(atomic);
-    expect(isExplicitFigureSaveEnabled({ envValue: explicit })).toBe(explicit);
-    expect(isAtomicConcurrencyEnabled({ envValue: atomic })).toBe(atomic);
-  });
-});
-
-describe("independence", () => {
-  it("setting Explicit does not flip Atomic (storage)", () => {
-    installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: "true" });
-    expect(isAtomicConcurrencyEnabled()).toBe(false);
+    expect(flags()).toEqual({ explicit: expected, atomic: expected });
   });
 
-  it("setting Atomic does not flip Explicit (storage)", () => {
-    installStorage({ [ATOMIC_CONCURRENCY_STORAGE_KEY]: "true" });
-    expect(isExplicitFigureSaveEnabled()).toBe(false);
+  it("an explicit override cannot turn explicit save on without atomic", () => {
+    expect(isExplicitFigureSaveEnabled({ storageValue: true })).toBe(false);
+    expect(isExplicitFigureSaveEnabled({ envValue: true })).toBe(false);
   });
 
-  it("setting Explicit via env does not flip Atomic, and vice versa", () => {
-    setEnv(true, null);
-    expect(flags()).toEqual({ explicit: true, atomic: false });
-    setEnv(null, true);
-    expect(flags()).toEqual({ explicit: false, atomic: true });
-  });
-
-  it("overriding one flag leaves the other on its configured value", () => {
+  it("an explicit OFF override cannot switch explicit save off while atomic is ON", () => {
     installStorage({ [ATOMIC_CONCURRENCY_STORAGE_KEY]: "1" });
-    expect(isExplicitFigureSaveEnabled({ storageValue: true })).toBe(true);
-    expect(isAtomicConcurrencyEnabled()).toBe(true);
-    expect(isExplicitFigureSaveEnabled({ storageValue: false })).toBe(false);
-    expect(isAtomicConcurrencyEnabled()).toBe(true);
+    expect(isExplicitFigureSaveEnabled({ storageValue: false })).toBe(true);
+    expect(isExplicitFigureSaveEnabled({ envValue: false })).toBe(true);
+  });
+
+  it("warns once when the explicit flag is set without atomic", () => {
+    installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: "1" });
+    isExplicitFigureSaveEnabled();
+    isExplicitFigureSaveEnabled();
+    expect(console.warn.mock.calls.length).toBeLessThanOrEqual(1);
   });
 
   it("uses distinct storage keys and env names", () => {
@@ -126,41 +96,23 @@ describe("independence", () => {
   });
 });
 
-describe("storage override wins over env", () => {
-  it("storage ON beats env OFF (both flags)", () => {
-    setEnv(false, false);
-    installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: "1", [ATOMIC_CONCURRENCY_STORAGE_KEY]: "1" });
-    expect(flags()).toEqual({ explicit: true, atomic: true });
+describe("atomic: env ON is locked; storage can only opt in", () => {
+  it("storage ON beats env OFF", () => {
+    setEnv(null, false);
+    installStorage({ [ATOMIC_CONCURRENCY_STORAGE_KEY]: "1" });
+    expect(isAtomicConcurrencyEnabled()).toBe(true);
   });
 
-  it("storage OFF beats env ON (both flags)", () => {
-    setEnv(true, true);
-    installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: "0", [ATOMIC_CONCURRENCY_STORAGE_KEY]: "0" });
-    expect(flags()).toEqual({ explicit: false, atomic: false });
-  });
-
-  it("storage decides per flag; the other flag falls back to env", () => {
-    setEnv(true, true);
+  it("storage OFF cannot switch off env ON", () => {
+    setEnv(null, true);
     installStorage({ [ATOMIC_CONCURRENCY_STORAGE_KEY]: "0" });
-    expect(flags()).toEqual({ explicit: true, atomic: false });
-  });
-
-  it("env applies when storage has no value", () => {
-    setEnv(true, false);
-    expect(flags()).toEqual({ explicit: true, atomic: false });
-  });
-
-  it("unparseable storage value is ignored and env is used", () => {
-    setEnv(true, true);
-    installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: "maybe", [ATOMIC_CONCURRENCY_STORAGE_KEY]: "" });
     expect(flags()).toEqual({ explicit: true, atomic: true });
   });
 
-  it("explicit overrides: storageValue beats envValue; envValue beats real storage", () => {
-    installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: "0" });
-    expect(isExplicitFigureSaveEnabled({ envValue: true, storageValue: false })).toBe(false);
-    expect(isExplicitFigureSaveEnabled({ envValue: false, storageValue: true })).toBe(true);
-    expect(isExplicitFigureSaveEnabled({ envValue: true })).toBe(true);
+  it("override precedence: envValue ON is locked; storageValue only opts in", () => {
+    expect(isAtomicConcurrencyEnabled({ envValue: true, storageValue: false })).toBe(true);
+    expect(isAtomicConcurrencyEnabled({ envValue: false, storageValue: true })).toBe(true);
+    expect(isAtomicConcurrencyEnabled({ envValue: false, storageValue: false })).toBe(false);
   });
 
   it("null overrides fall through to storage, then env, then false", () => {
@@ -176,23 +128,27 @@ describe("storage override wins over env", () => {
 
 describe("value parsing", () => {
   it.each(["1", "true", "TRUE", "yes", "on", " On "])("%j → ON", (raw) => {
-    installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: raw, [ATOMIC_CONCURRENCY_STORAGE_KEY]: raw });
+    installStorage({ [ATOMIC_CONCURRENCY_STORAGE_KEY]: raw });
     expect(flags()).toEqual({ explicit: true, atomic: true });
   });
 
-  it.each(["0", "false", "FALSE", "no", "off"])("%j → OFF", (raw) => {
-    setEnv(true, true);
+  it.each(["0", "false", "FALSE", "no", "off"])("%j → OFF (env not ON)", (raw) => {
+    setEnv(false, false);
     installStorage({ [EXPLICIT_FIGURE_SAVE_STORAGE_KEY]: raw, [ATOMIC_CONCURRENCY_STORAGE_KEY]: raw });
     expect(flags()).toEqual({ explicit: false, atomic: false });
+  });
+
+  it("unparseable storage value is ignored and env is used", () => {
+    setEnv(null, true);
+    installStorage({ [ATOMIC_CONCURRENCY_STORAGE_KEY]: "maybe" });
+    expect(flags()).toEqual({ explicit: true, atomic: true });
   });
 
   it("is safe when localStorage is unavailable or throws", () => {
     vi.stubGlobal("localStorage", undefined);
     expect(flags()).toEqual({ explicit: false, atomic: false });
-    vi.stubGlobal("localStorage", {
-      getItem: () => { throw new Error("denied"); },
-    });
-    setEnv(true, false);
-    expect(flags()).toEqual({ explicit: true, atomic: false });
+    vi.stubGlobal("localStorage", { getItem: () => { throw new Error("denied"); } });
+    setEnv(null, true);
+    expect(flags()).toEqual({ explicit: true, atomic: true });
   });
 });

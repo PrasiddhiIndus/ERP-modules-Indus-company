@@ -91,6 +91,7 @@ import { departmentInSelection } from "../../../lib/employeeMasterDepartments";
 import {
   REGISTER_LEAVE_ANNUAL_LIMITS,
   aggregateLeaveUsageByEmployee,
+  applyLeaveBalanceMarkDelta,
   buildInsufficientLeaveBalanceMessage,
   buildInsufficientCompOffBalanceMessage,
   collectRegisterHolidayDates,
@@ -100,7 +101,9 @@ import {
   hasLeaveAnnualLimit,
   indexLeaveBalancesByEmployeeCode,
   projectLeaveUsageAfterMark,
+  resolveLeaveBalanceRow,
   validateCoMark,
+  validatePaidLeaveBalancesForMarkChanges,
   validatePlClSlConsecutiveMark,
   validatePlClSlMarksForUpserts,
 } from "../../../lib/attendanceLeaveLimits";
@@ -988,14 +991,11 @@ export function EmployeeAttendanceDailyPage() {
             employeeName: employeeNameByCode.get(code) || employeeNameByCode.get(empCodeKey),
             empCode: code || empCodeKey,
             mark: value,
-            balanceRow:
-              leaveBalancesByCode[code] ||
-              leaveBalancesByCode[empCodeKey] ||
-              leaveBalancesByCode[String(code || "").toUpperCase()] ||
-              null,
+            previousMark: oldMark,
+            balanceRow: resolveLeaveBalanceRow(leaveBalancesByCode, empCodeKey),
           });
           if (balanceMsg) {
-            toast.warning([balanceMsg, ...warnings].filter(Boolean).join(" "));
+            toast.error([balanceMsg, ...warnings].filter(Boolean).join(" "));
             dispatchLeaveLimitAlertsChanged();
             return;
           }
@@ -1092,6 +1092,16 @@ export function EmployeeAttendanceDailyPage() {
             });
           }
           return filtered;
+        });
+        setLeaveBalancesByCode((prev) => {
+          const code = normalizeAttendanceEmpCode(empCodeKey);
+          const existing = resolveLeaveBalanceRow(prev, empCodeKey);
+          if (!existing) return prev;
+          const adjusted = applyLeaveBalanceMarkDelta(existing, oldMark, value);
+          const next = { ...prev, [code]: adjusted };
+          const upper = String(code || "").toUpperCase();
+          if (upper && upper !== code) next[upper] = adjusted;
+          return next;
         });
         dispatchLeaveLimitAlertsChanged();
       } catch (err) {
@@ -1254,8 +1264,17 @@ export function EmployeeAttendanceDailyPage() {
         year: monthMeta?.year,
         month: monthMeta?.month,
         holidayDates: holidayDatesInYear,
+        markSources: manualMarkSources,
       }),
-    [dayFilteredRows, manualMarks, daysInMonth, monthMeta?.year, monthMeta?.month, holidayDatesInYear]
+    [
+      dayFilteredRows,
+      manualMarks,
+      manualMarkSources,
+      daysInMonth,
+      monthMeta?.year,
+      monthMeta?.month,
+      holidayDatesInYear,
+    ]
   );
 
   const summaryFooter = useMemo(() => computeRegisterSummaryFooter(rowsWithSummary), [rowsWithSummary]);
@@ -1478,6 +1497,7 @@ export function EmployeeAttendanceDailyPage() {
 
       const upserts = [];
       const deletes = [];
+      const balanceChanges = [];
       const nextRemarks = { ...manualRemarks };
       for (const code of empCodes) {
         const dateOfLeaving = dateOfLeavingByEmp.get(code);
@@ -1511,6 +1531,26 @@ export function EmployeeAttendanceDailyPage() {
           } else {
             deletes.push({ employee_code: code, register_date });
           }
+          if (prev !== updated) {
+            balanceChanges.push({
+              empCode: code,
+              mark: updated || "",
+              previousMark: prev || "",
+              employeeName: employeeNameByCode.get(code),
+            });
+          }
+        }
+      }
+
+      if (hasLeaveAnnualLimit(mark) || balanceChanges.some((c) => hasLeaveAnnualLimit(c.mark))) {
+        const balanceCheck = validatePaidLeaveBalancesForMarkChanges(
+          balanceChanges,
+          leaveBalancesByCode
+        );
+        if (!balanceCheck.ok) {
+          toast.error(balanceCheck.message);
+          dispatchLeaveLimitAlertsChanged();
+          return;
         }
       }
 
@@ -1553,6 +1593,26 @@ export function EmployeeAttendanceDailyPage() {
             syncLeaveBalances: true,
           });
         }
+        if (balanceChanges.length) {
+          setLeaveBalancesByCode((prev) => {
+            let nextBalances = prev;
+            for (const change of balanceChanges) {
+              const code = normalizeAttendanceEmpCode(change.empCode);
+              const existing = resolveLeaveBalanceRow(nextBalances, code);
+              if (!existing) continue;
+              if (nextBalances === prev) nextBalances = { ...prev };
+              const adjusted = applyLeaveBalanceMarkDelta(
+                existing,
+                change.previousMark,
+                change.mark
+              );
+              nextBalances[code] = adjusted;
+              const upper = String(code || "").toUpperCase();
+              if (upper && upper !== code) nextBalances[upper] = adjusted;
+            }
+            return nextBalances;
+          });
+        }
         if (monthMeta?.monthKey) writeStoredRegisterMarks(monthMeta.monthKey, next);
       } catch (err) {
         toast.error(formatAttendanceSupabaseError(err));
@@ -1575,7 +1635,9 @@ export function EmployeeAttendanceDailyPage() {
       bulkOverwrite,
       dateOfJoiningByEmp,
       dateOfLeavingByEmp,
+      employeeNameByCode,
       gridRows,
+      leaveBalancesByCode,
       manualMarks,
       manualRemarks,
       masterRegisterCodeMap,

@@ -30,7 +30,10 @@ import {
   REGISTER_CO_PUNCH_SECOND,
 } from '../src/lib/attendanceDaily.js';
 import {
+  applyLeaveBalanceMarkDelta,
+  buildInsufficientLeaveBalanceMessage,
   leaveDayFraction,
+  validatePaidLeaveBalancesForMarkChanges,
   validatePlClSlConsecutiveMark,
   validatePlClSlMarksForUpserts,
 } from '../src/lib/attendanceLeaveLimits.js';
@@ -647,6 +650,77 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
   });
 });
 
+describe('manual paid leave balance validation', () => {
+  const balanceRow = {
+    employee_code: '101',
+    unused_pl: 1,
+    used_pl: 17,
+    opening_pl: 18,
+    unused_cl: 0,
+    used_cl: 8,
+    opening_cl: 8,
+  };
+
+  it('blocks paid leave beyond available balance with available and shortfall', () => {
+    const msg = buildInsufficientLeaveBalanceMessage({
+      employeeName: 'Alex',
+      empCode: '101',
+      mark: 'PL',
+      balanceRow: { ...balanceRow, unused_pl: 0.5 },
+    });
+    expect(msg).toMatch(/insufficient PL balance/i);
+    expect(msg).toMatch(/0\.5 available/);
+    expect(msg).toMatch(/1 requested/);
+    expect(msg).toMatch(/shortfall 0\.5/);
+    expect(msg).toMatch(/select LWP explicitly/i);
+    expect(msg).not.toMatch(/kindly use/i);
+  });
+
+  it('allows paid leave within available balance and credits same-type replacement', () => {
+    expect(
+      buildInsufficientLeaveBalanceMessage({
+        empCode: '101',
+        mark: 'PL',
+        balanceRow,
+      })
+    ).toBeNull();
+    expect(
+      buildInsufficientLeaveBalanceMessage({
+        empCode: '101',
+        mark: 'PL',
+        previousMark: 'PL',
+        balanceRow: { ...balanceRow, unused_pl: 0 },
+      })
+    ).toBeNull();
+    expect(
+      buildInsufficientLeaveBalanceMessage({
+        empCode: '101',
+        mark: 'LWP',
+        balanceRow: { ...balanceRow, unused_pl: 0, unused_cl: 0 },
+      })
+    ).toBeNull();
+  });
+
+  it('blocks bulk multi-day marks that exceed running balance and does not auto-LWP', () => {
+    const result = validatePaidLeaveBalancesForMarkChanges(
+      [
+        { empCode: '101', mark: 'CL', previousMark: '' },
+        { empCode: '101', mark: 'CL', previousMark: '' },
+      ],
+      { '101': { ...balanceRow, unused_cl: 1, used_cl: 7, opening_cl: 8 } }
+    );
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/insufficient CL balance/i);
+    expect(result.message).toMatch(/shortfall/);
+  });
+
+  it('updates local balance row after a mark for same-session checks', () => {
+    const next = applyLeaveBalanceMarkDelta(balanceRow, '', 'PL');
+    expect(next.unused_pl).toBe(0);
+    expect(next.used_pl).toBe(18);
+  });
+});
+
 describe('manual register mark priority', () => {
   it('keeps a manual WO in the grid even when a punch exists that day', () => {
     const { rows } = buildMonthlyRegisterGrid(
@@ -688,25 +762,23 @@ describe('validatePlClSlConsecutiveMark', () => {
     { employee_code: emp, register_date: '2026-08-07', mark: 'WO' },
   ];
 
-  it('blocks PL or CL after SL bridged through WO', () => {
+  it('allows PL or CL after SL bridged through WO', () => {
     for (const mark of ['PL', 'CL', 'P/PL', 'LWP/CL']) {
       const check = validatePlClSlConsecutiveMark(rows, '2026-08-08', mark, { employeeCode: emp });
-      expect(check.ok).toBe(false);
-      expect(check.message).toMatch(/SL/);
+      expect(check.ok).toBe(true);
     }
   });
 
-  it('allows SL continuation; legacy dates still allow CO after SL', () => {
+  it('allows SL continuation and CO after SL', () => {
     expect(
       validatePlClSlConsecutiveMark(rows, '2026-08-08', 'SL', { employeeCode: emp }).ok
     ).toBe(true);
-    // Before CO_PL_MERGE_ONLY_FROM — existing CO mixes with CL/SL stay valid
     expect(
       validatePlClSlConsecutiveMark(rows, '2026-08-08', 'CO', { employeeCode: emp }).ok
     ).toBe(true);
   });
 
-  it('from 2026-10-29 allows PL after CO / CO after PL; blocks CL/SL after CO', () => {
+  it('allows any leave type next to CO (PL, CL, SL)', () => {
     const coRows = [
       { employee_code: emp, register_date: '2026-10-28', mark: 'CO' },
     ];
@@ -718,10 +790,10 @@ describe('validatePlClSlConsecutiveMark', () => {
     ).toBe(true);
     expect(
       validatePlClSlConsecutiveMark(coRows, '2026-10-29', 'CL', { employeeCode: emp }).ok
-    ).toBe(false);
+    ).toBe(true);
     expect(
       validatePlClSlConsecutiveMark(coRows, '2026-10-29', 'SL', { employeeCode: emp }).ok
-    ).toBe(false);
+    ).toBe(true);
     expect(
       validatePlClSlConsecutiveMark(
         [{ employee_code: emp, register_date: '2026-10-28', mark: 'PL' }],
@@ -732,7 +804,7 @@ describe('validatePlClSlConsecutiveMark', () => {
     ).toBe(true);
   });
 
-  it('bridges NH/PH and NHPH between leave types', () => {
+  it('bridges NH/PH and NHPH between any leave types', () => {
     const nhRows = [
       { employee_code: emp, register_date: '2026-08-04', mark: 'PL' },
       { employee_code: emp, register_date: '2026-08-05', mark: 'NH/PH' },
@@ -747,7 +819,7 @@ describe('validatePlClSlConsecutiveMark', () => {
         'SL',
         { employeeCode: emp }
       ).ok
-    ).toBe(false);
+    ).toBe(true);
     expect(
       validatePlClSlConsecutiveMark(
         [
@@ -761,11 +833,11 @@ describe('validatePlClSlConsecutiveMark', () => {
     ).toBe(true);
   });
 
-  it('validates bulk upserts in staged date order', () => {
+  it('allows mixed leave types in bulk upserts', () => {
     const failures = validatePlClSlMarksForUpserts(rows, [
       { employee_code: emp, register_date: '2026-08-08', mark: 'PL' },
     ]);
-    expect(failures).toHaveLength(1);
+    expect(failures).toHaveLength(0);
   });
 });
 

@@ -673,6 +673,23 @@ export function isProductionSaturdayWeekoffPresentCredit(mark, { year, month, da
 }
 
 /**
+ * Total present only: Admin-entered WO on a day that is a working day for the employee
+ * (weekly-off config does not treat it as week off) credits 1.
+ * Auto-generated WO, blank cells, and WO on actual weekly offs are excluded here
+ * (paid 3rd-Saturday weekoff WO still uses isPaidThirdSaturdayWeekoffCell).
+ */
+export function isManualWoOnWorkingDayPresentCredit(mark, ctx = {}) {
+  if (String(mark ?? "").trim() !== "WO") return false;
+  const { year, month, day, department, employeeCode = null, markSource = null } = ctx;
+  if (!year || !month || !day) return false;
+  if (!isManualMarkSource(markSource)) return false;
+  const iso = registerDateFromDay(monthKeyFromParts(year, month), day);
+  if (!iso) return false;
+  if (isWeeklyOffDate(iso, department, employeeCode)) return false;
+  return true;
+}
+
+/**
  * CO, P/CO, or CO/P taken on a weekly off or NH/PH date.
  * Total present credits 0. The same marks on any other date stay at 1.
  */
@@ -696,6 +713,7 @@ function isCoOnWoNhPhDate(mark, ctx = {}) {
  * P/PL, P/CL, P/SL count as 1 (display); 3rd-Saturday WO counts as 1 only when that day
  * is a weekly off for the employee. Worked 3rd Saturday credits only actual Present marks.
  * PL/CL/SL on that paid 3rd-Saturday weekoff also counts as 1 (Total present only).
+ * Manual WO on any working day for that employee also counts as 1 (Total present only).
  * CO / P/CO / CO/P on a weekly off or NH/PH date count as 0; on any other date they count as 1.
  * Days strictly before DOJ never credit.
  * Does not change day-level present/absent logic or compensatory-off balance deduction.
@@ -710,6 +728,7 @@ export function registerPresentDaySummaryCreditForCell(mark, ctx = {}) {
   if (isPaidThirdSaturdayWeekoffCell(mark, ctx)) return 1;
   if (isPaidThirdSaturdayWorkingDeptCell(mark, ctx)) return 1;
   if (isProductionSaturdayWeekoffPresentCredit(mark, ctx)) return 1;
+  if (isManualWoOnWorkingDayPresentCredit(mark, ctx)) return 1;
   if (isPlClSlOnPaidThirdSaturdayWeekoff(mark, ctx)) return 1;
   const compositeCredit = registerCompositePaidLeaveSummaryCredit(mark);
   if (compositeCredit > 0) return compositeCredit;
@@ -2117,9 +2136,16 @@ export async function fetchApprovedLeaveMarksForMonth(
       if (row.employee_code && !codesMatch(empCode, row.employee_code)) continue;
       const iso = normalizeDbDate(row.register_date);
       const prevOff = String(row.previous_mark ?? "").trim().toUpperCase();
+      const reqFrom = normalizeDbDate(req.from_date);
+      const reqTo = normalizeDbDate(req.to_date);
+      // Only defer true sandwiched offs (between working-day anchors). Leave on a
+      // request endpoint that is a weekoff / 3rd Saturday must still show (e.g. PL
+      // Fri + 3rd Sat — Sat is approved leave, not a sandwich fill).
       const wasWoSandwich =
         Boolean(iso) &&
-        isDefaultWeekoffDate(iso) &&
+        reqFrom &&
+        reqTo &&
+        isStrictLeaveSandwichOffDate(iso, reqFrom, reqTo, holidaySet) &&
         (prevOff === "WO" || prevOff === "NH/PH" || prevOff === "NHPH");
       if (wasWoSandwich) deferredWoSandwich.push({ row, req, empCode, iso });
       else appliedWorking.push({ row, req, empCode, iso });
@@ -2163,7 +2189,8 @@ export async function fetchApprovedLeaveMarksForMonth(
   // when the request was approved as unpaid.
   // Half-day requests store the base leave type (CL/PL/SL); merge promotes to P/CL when
   // the Admin cell is HD or a machine punch exists that day.
-  const presentKeysForSandwich = buildPresentKeysFromPunches(punches || []);
+  // Full-day display uses every calendar day in from→to (incl. weekly off / 3rd Saturday).
+  // Sandwich enumeration is leave-balance / WO-fill only — not register display.
   for (const req of approvedById.values()) {
     if (skipCompOffRequest(req)) continue;
     const empCode = normalizeAttendanceEmpCode(req.employee_code);
@@ -2172,20 +2199,13 @@ export async function fetchApprovedLeaveMarksForMonth(
     if (!empCode || !reqFrom || !reqTo) continue;
     const windowFrom = reqFrom < fromDate ? fromDate : reqFrom;
     const windowTo = reqTo > toDate ? toDate : reqTo;
-    const blocksWoSandwichAnchor = (iso) => {
-      const day = dayOfMonthFromIsoDate(iso);
-      const cellMark = day ? marks[empCode]?.[day] : null;
-      if (registerMarkBlocksWoSandwich(cellMark)) return true;
-      const punchKey = `${normalizeAttendanceEmpCode(empCode)}|${iso}`;
-      return Boolean(punchKey && presentKeysForSandwich.has(punchKey));
-    };
-    for (const iso of enumerateLeaveDatesWithSandwich(reqFrom, reqTo, {
+    for (const iso of enumerateApprovedLeaveRegisterDates(reqFrom, reqTo, {
+      monthFrom: windowFrom,
+      monthTo: windowTo,
       halfDay: isHalfDayLeaveRequest(req),
       days: req.days,
       holidayDates: holidaySet,
-      blocksWoSandwichAnchor,
     })) {
-      if (iso < windowFrom || iso > windowTo) continue;
       const day = dayOfMonthFromIsoDate(iso);
       if (day && marks[empCode]?.[day]) continue;
       const mark = overlayMarkForLeaveRequestDay(req, iso, null);
@@ -3010,7 +3030,11 @@ export function finalizeRegisterMarksAndRemarks({
   };
 }
 
-function canTourSyncApplyToExisting(existing) {
+/**
+ * Whether approved-tour sync may write/link a tour onto an existing register cell.
+ * Auto NH/PH is linkable (keep mark, set tour_request_id) so C/O can earn on holidays.
+ */
+export function canTourSyncApplyToExisting(existing) {
   if (!existing?.mark) return true;
   if (isManualMarkSource(existing.mark_source)) return false;
   if (isPunchMarkSource(existing.mark, existing.mark_source)) return false;
@@ -3026,6 +3050,12 @@ function canTourSyncApplyToExisting(existing) {
     const src = String(existing.mark_source ?? "").trim().toLowerCase();
     return src === REGISTER_MARK_SOURCE_AUTO_WO || !src;
   }
+  // Tour on auto holiday: keep NH/PH, link tour_request_id so weekoff-cell C/O earn runs.
+  if (isRegisterNhphMark(mark)) {
+    if (String(existing.mark_remark ?? "").trim()) return false;
+    const src = String(existing.mark_source ?? "").trim().toLowerCase();
+    return src === REGISTER_MARK_SOURCE_AUTO_HOLIDAY || src === "auto" || !src;
+  }
   if (isTourMarkSource(existing.mark_source, existing.tour_request_id)) {
     return !String(existing.mark_remark ?? "").trim();
   }
@@ -3034,7 +3064,9 @@ function canTourSyncApplyToExisting(existing) {
 }
 
 /**
- * Upsert approved tour days as T with location/reason comments on the register.
+ * Upsert approved tour days onto the register.
+ * Blank / convertible cells become T; auto NH/PH keeps the holiday mark and links
+ * tour_request_id so indus_one.comp_off_earn_for_tour_weekoff_cell can credit C/O.
  * Runs after punch sync so machine Present wins when both exist.
  */
 export async function syncApprovedToursToRegister(supabase, fromDate, toDate, options = {}) {
@@ -3066,13 +3098,17 @@ export async function syncApprovedToursToRegister(supabase, fromDate, toDate, op
       skipped += 1;
       continue;
     }
+    const existingMark = String(existing?.mark ?? "").trim();
+    const keepNhph = Boolean(existing && isRegisterNhphMark(existingMark));
     toUpsert.push({
       ...row,
       employee_code: dbCode,
       register_date: date,
       month_key: date.slice(0, 7),
-      mark: "T",
-      mark_source: REGISTER_MARK_SOURCE_TOUR,
+      mark: keepNhph ? REGISTER_MARK_NHPH : "T",
+      mark_source: keepNhph
+        ? existing.mark_source || REGISTER_MARK_SOURCE_AUTO_HOLIDAY
+        : REGISTER_MARK_SOURCE_TOUR,
       updated_at: new Date().toISOString(),
     });
   }
@@ -4322,6 +4358,7 @@ export async function fetchMonthlyRegisterPayrollTotals(supabase, monthValue, { 
     year: monthMeta.year,
     month: monthMeta.month,
     holidayDates: holidaySet,
+    markSources: manualMarks.markSources || {},
   });
 
   return {
@@ -4377,7 +4414,7 @@ export function computeEmployeeRegisterSummary(
   row,
   manualMarksForEmp = {},
   daysInMonth,
-  { year, month, holidayDates = null } = {}
+  { year, month, holidayDates = null, markSourcesForEmp = null } = {}
 ) {
   const summary = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, totalPresent: 0 };
   const excludeOffDayWork = isOffDayWorkExcludedFromPresentMonth(year, month);
@@ -4397,6 +4434,7 @@ export function computeEmployeeRegisterSummary(
       employeeCode: row.empCode || null,
       holidayDates,
       dateOfJoining,
+      markSource: markSourcesForEmp?.[day] ?? markSourcesForEmp?.[String(day)] ?? null,
     };
     const presentMark = excludeOffDayWork
       ? totalPresentCreditMark(mark, { ...cellCtx, holidayDates })
@@ -4412,13 +4450,19 @@ export function computeEmployeeRegisterSummary(
   return summary;
 }
 
-export function attachRegisterRowSummaries(rows, manualMarks, daysInMonth, { year, month, holidayDates = null } = {}) {
+export function attachRegisterRowSummaries(
+  rows,
+  manualMarks,
+  daysInMonth,
+  { year, month, holidayDates = null, markSources = null } = {}
+) {
   return rows.map((row) => ({
     ...row,
     summary: computeEmployeeRegisterSummary(row, manualMarks[row.empCode] || {}, daysInMonth, {
       year,
       month,
       holidayDates,
+      markSourcesForEmp: markSources?.[row.empCode] || null,
     }),
   }));
 }
@@ -5086,6 +5130,59 @@ export function registerMarkBlocksWoSandwich(mark, markSource = null) {
   // Machine punch (punch-sourced Present) — not bare manual P
   if (isPunchMarkSource(m, markSource)) return true;
   return false;
+}
+
+/**
+ * True when `iso` is a weekoff/NH·PH strictly between the first and last working
+ * day of a leave request (a sandwich fill day — not an approved leave endpoint).
+ */
+export function isStrictLeaveSandwichOffDate(iso, fromDate, toDate, holidayDates = null) {
+  const day = normalizeDbDate(iso);
+  const reqFrom = normalizeDbDate(fromDate);
+  const reqTo = normalizeDbDate(toDate);
+  if (!day || !reqFrom || !reqTo) return false;
+  if (!isLeaveSandwichableOffDate(day, holidayDates)) return false;
+  const anchors = enumerateDates(reqFrom, reqTo).filter(
+    (d) => !isLeaveSandwichableOffDate(d, holidayDates)
+  );
+  if (anchors.length < 2) return false;
+  return day > anchors[0] && day < anchors[anchors.length - 1];
+}
+
+/**
+ * Calendar days of an approved leave request to show on the Daily Attendance Register.
+ * Full-day leave: every date from→to (including weekly off / 3rd Saturday / NH·PH in range).
+ * Half-day leave: working-day anchors only (same as sandwich policy — no off-day fill).
+ * Does not change leave-balance sandwich counting (`enumerateLeaveDatesWithSandwich`).
+ *
+ * @param {string} fromDate
+ * @param {string} toDate
+ * @param {{
+ *   monthFrom?: string,
+ *   monthTo?: string,
+ *   halfDay?: boolean,
+ *   days?: number,
+ *   holidayDates?: Set<string>|string[],
+ * }} [options]
+ */
+export function enumerateApprovedLeaveRegisterDates(fromDate, toDate, options = {}) {
+  const reqFrom = normalizeDbDate(fromDate);
+  const reqTo = normalizeDbDate(toDate);
+  if (!reqFrom || !reqTo) return [];
+  const monthFrom = normalizeDbDate(options?.monthFrom) || reqFrom;
+  const monthTo = normalizeDbDate(options?.monthTo) || reqTo;
+  const windowFrom = reqFrom < monthFrom ? monthFrom : reqFrom;
+  const windowTo = reqTo > monthTo ? monthTo : reqTo;
+  if (windowFrom > windowTo) return [];
+  const halfDay = Boolean(options?.halfDay) || Number(options?.days) === 0.5;
+  if (halfDay) {
+    return enumerateLeaveDatesWithSandwich(reqFrom, reqTo, {
+      halfDay: true,
+      days: options?.days,
+      holidayDates: options?.holidayDates ?? null,
+    }).filter((iso) => iso >= windowFrom && iso <= windowTo);
+  }
+  return enumerateDates(windowFrom, windowTo);
 }
 
 /**

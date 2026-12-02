@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Search, Plus, FileText, X, CheckCircle2, XCircle, Pencil, Trash2 } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
 import { COMMERCIAL_RM_APPROVER_MODULE_KEYS, userCanApproveInModules } from "../../../config/roles";
@@ -8,6 +8,7 @@ import ManpowerEnquiryFormPanelRm from "./components/ManpowerEnquiryFormPanelRm"
 import { formatDateDdMmYyyy } from "../../../utils/dateDisplay";
 import { deleteRmEnquiry, listRmEnquiries, rmEnquiriesTable } from "../rmEnquiryApi";
 import { confirmDialog } from "../../../lib/dialog";
+import { readCommercialDashboardView } from "../../commercial/commercialDashboardNav";
 
 const RM_MANPOWER_BASE = "/app/commercial/rm-mm-amc-iev/manpower-management";
 
@@ -49,6 +50,7 @@ function formatIfslDisplay(row) {
 const ManpowerManagementRm = () => {
   const { id: routeId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { userProfile, accessibleModules } = useAuth();
   const canApproveEnquiries = userCanApproveInModules(
@@ -61,6 +63,7 @@ const ManpowerManagementRm = () => {
   const [listError, setListError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
+  const [dashboardView, setDashboardView] = useState(() => readCommercialDashboardView(location.state));
   const [currentPage, setCurrentPage] = useState(1);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -101,10 +104,28 @@ const ManpowerManagementRm = () => {
     }
   }, [routeId]);
 
+  useEffect(() => {
+    const next = readCommercialDashboardView(location.state);
+    if (next) {
+      setDashboardView(next);
+      setShowForm(false);
+      setEditingId(null);
+    }
+  }, [location.state]);
+
+  const clearDashboardView = () => {
+    setDashboardView(null);
+    navigate(location.pathname, { replace: true, state: null });
+  };
+
   const filtered = useMemo(() => {
-    if (!searchQuery.trim()) return enquiries;
+    let rows = enquiries;
+    if (dashboardView?.idSet?.size) {
+      rows = rows.filter((row) => dashboardView.idSet.has(String(row.id)));
+    }
+    if (!searchQuery.trim()) return rows;
     const q = searchQuery.toLowerCase();
-    return enquiries.filter((e) => {
+    return rows.filter((e) => {
       return (
         (e.enquiry_number || "").toLowerCase().includes(q) ||
         (e.client || "").toLowerCase().includes(q) ||
@@ -113,14 +134,14 @@ const ManpowerManagementRm = () => {
         (e.source || "").toLowerCase().includes(q)
       );
     });
-  }, [enquiries, searchQuery]);
+  }, [enquiries, searchQuery, dashboardView]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / ITEMS_PER_PAGE));
   const paginated = filtered.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery]);
+  }, [searchQuery, dashboardView]);
 
   useEffect(() => {
     if (currentPage > totalPages) setCurrentPage(totalPages);
@@ -227,11 +248,24 @@ const ManpowerManagementRm = () => {
             <p className="text-sm sm:text-base text-gray-600 mt-1">R&amp;M enquiries, approval, and IFSL reference</p>
             {listError && (
               <p className="mt-2 text-sm text-red-600 bg-red-50 border border-red-100 rounded-md px-3 py-2">
-                Could not load enquiries: {listError}. Apply migration{" "}
-                <code className="text-xs">20261102180000_rm_schema_enquiries.sql</code> and expose schema{" "}
-                <code className="text-xs">rm</code> in Supabase API settings.
+                Could not load enquiries. Please refresh and try again. If the problem continues, contact your administrator.
               </p>
             )}
+            {dashboardView ? (
+              <p className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <span>
+                  Showing <strong>{dashboardView.label}</strong> from Commercial Dashboard
+                  {dashboardView.ids?.length ? ` · ${dashboardView.ids.length} record(s)` : ""}.
+                </span>
+                <button
+                  type="button"
+                  onClick={clearDashboardView}
+                  className="shrink-0 text-sky-800 font-medium underline"
+                >
+                  Clear filter
+                </button>
+              </p>
+            ) : null}
           </div>
           <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 w-full sm:w-auto">
             <div className="relative flex-1 sm:flex-initial sm:w-72">

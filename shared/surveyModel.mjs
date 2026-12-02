@@ -30,6 +30,7 @@ export function surveyKindLabel(surveyOrKind, kindOther) {
 export const SURVEY_QUESTION_TYPES = [
   { value: 'short_text', label: 'Short text' },
   { value: 'long_text', label: 'Long text' },
+  { value: 'multi_answer', label: 'Multiple answers (point-wise)' },
   { value: 'single_choice', label: 'Single choice' },
   { value: 'multi_choice', label: 'Multiple choice' },
   { value: 'rating', label: 'Rating (1–5)' },
@@ -46,6 +47,11 @@ const CHOICE_TYPES = new Set(['single_choice', 'multi_choice']);
 
 export function isChoiceQuestion(type) {
   return CHOICE_TYPES.has(type);
+}
+
+/** Free-text list: answer stored as string[] of separate points. */
+export function isMultiAnswerQuestion(type) {
+  return type === 'multi_answer';
 }
 
 export function newQuestionId() {
@@ -156,6 +162,13 @@ function isAnswered(value) {
 /** Human-readable answer for tables / CSV. */
 export function formatAnswer(question, value) {
   if (!isAnswered(value)) return '';
+  if (isMultiAnswerQuestion(question?.type) && Array.isArray(value)) {
+    return value
+      .map((v) => String(v).trim())
+      .filter(Boolean)
+      .map((v, i) => `${i + 1}. ${v}`)
+      .join(' | ');
+  }
   if (Array.isArray(value)) return value.map(String).join('; ');
   if (question?.type === 'rating') return `${value}/${RATING_MAX}`;
   return String(value);

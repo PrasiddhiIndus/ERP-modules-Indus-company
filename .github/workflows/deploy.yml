@@ -47,6 +47,17 @@ jobs:
       - name: Smoke tests
         run: npm run test:smoke
 
+      # Finance → P&L: blocks the "retire legacy writes" migration from sitting where
+      # `supabase db push` would apply it before the atomic frontend is live, and blocks
+      # explicit figure save without atomic concurrency. Flags come from repository variables
+      # (unset = OFF, the current production posture).
+      - name: P&L migration order guard
+        run: npm run check:pnl-migrations
+        env:
+          VITE_SITE_LEDGER_ATOMIC_CONCURRENCY: ${{ vars.VITE_SITE_LEDGER_ATOMIC_CONCURRENCY }}
+          VITE_SITE_LEDGER_EXPLICIT_FIGURE_SAVE: ${{ vars.VITE_SITE_LEDGER_EXPLICIT_FIGURE_SAVE }}
+          PNL_ATOMIC_FRONTEND_LIVE: ${{ vars.PNL_ATOMIC_FRONTEND_LIVE }}
+
       - name: Build Project (production)
         run: npm run build
         env:
@@ -54,6 +65,8 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_EINVOICE_PROVIDER: backend
           VITE_EINVOICE_API_URL: /api/billing/e-invoice
+          VITE_SITE_LEDGER_ATOMIC_CONCURRENCY: ${{ vars.VITE_SITE_LEDGER_ATOMIC_CONCURRENCY }}
+          VITE_SITE_LEDGER_EXPLICIT_FIGURE_SAVE: ${{ vars.VITE_SITE_LEDGER_EXPLICIT_FIGURE_SAVE }}
 
   deploy-production:
     name: Deploy Production
@@ -93,6 +106,8 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_EINVOICE_PROVIDER: backend
           VITE_EINVOICE_API_URL: /api/billing/e-invoice
+          VITE_SITE_LEDGER_ATOMIC_CONCURRENCY: ${{ vars.VITE_SITE_LEDGER_ATOMIC_CONCURRENCY }}
+          VITE_SITE_LEDGER_EXPLICIT_FIGURE_SAVE: ${{ vars.VITE_SITE_LEDGER_EXPLICIT_FIGURE_SAVE }}
 
       # A single tarball avoids scp glob surprises with nested asset folders.
       - name: Package production build

@@ -62,17 +62,51 @@ function liveTickets(query) {
   return query.is("deleted_at", null);
 }
 
-export async function listMyTickets({ userId, search = "", status = "" } = {}) {
-  // Prefer RPC: raised by me OR I am on CC, with viewer_role.
-  const rpc = await supabase.rpc("it_list_my_tickets", {
+function ticketMatchesSupportType(row, typeFilter) {
+  if (!typeFilter) return true;
+  const rowType = row?.support_type === "hardware" ? "hardware" : "software";
+  return rowType === typeFilter;
+}
+
+export async function listMyTickets({ userId, search = "", status = "", supportType = "" } = {}) {
+  const typeFilter = normalizeTypeFilter(supportType);
+
+  // Prefer RPC: raised by me OR I am on CC, with viewer_role — scoped to support type.
+  const rpcArgs = {
     p_search: search?.trim() || null,
     p_status: status || null,
-  });
+  };
+  if (typeFilter) rpcArgs.p_support_type = typeFilter;
+
+  let rpc = await supabase.rpc("it_list_my_tickets", rpcArgs);
+
+  // Older DB without p_support_type: retry and filter in the client.
+  if (
+    rpc.error &&
+    typeFilter &&
+    /p_support_type|could not find the function|PGRST202/i.test(String(rpc.error.message || ""))
+  ) {
+    rpc = await supabase.rpc("it_list_my_tickets", {
+      p_search: search?.trim() || null,
+      p_status: status || null,
+    });
+    if (!rpc.error && Array.isArray(rpc.data)) {
+      return rpc.data
+        .filter((row) => ticketMatchesSupportType(row, typeFilter))
+        .map((row) => ({
+          ...row,
+          viewer_role: row.viewer_role || (row.requester_id === userId ? "requester" : "cc"),
+        }));
+    }
+  }
+
   if (!rpc.error && Array.isArray(rpc.data)) {
-    return rpc.data.map((row) => ({
-      ...row,
-      viewer_role: row.viewer_role || (row.requester_id === userId ? "requester" : "cc"),
-    }));
+    return rpc.data
+      .filter((row) => ticketMatchesSupportType(row, typeFilter))
+      .map((row) => ({
+        ...row,
+        viewer_role: row.viewer_role || (row.requester_id === userId ? "requester" : "cc"),
+      }));
   }
 
   // Fallback if migration not applied yet — own tickets only.
@@ -83,6 +117,7 @@ export async function listMyTickets({ userId, search = "", status = "" } = {}) {
       .eq("requester_id", userId)
       .order("created_at", { ascending: false })
   );
+  if (typeFilter) q = q.eq("support_type", typeFilter);
   if (status) q = q.eq("status", status);
   if (search.trim()) {
     const s = `%${search.trim()}%`;
@@ -92,7 +127,9 @@ export async function listMyTickets({ userId, search = "", status = "" } = {}) {
   }
   const { data, error } = await q;
   throwIf(error || rpc.error, "Could not load your tickets.");
-  return (data || []).map((row) => ({ ...row, viewer_role: "requester" }));
+  return (data || [])
+    .filter((row) => ticketMatchesSupportType(row, typeFilter))
+    .map((row) => ({ ...row, viewer_role: "requester" }));
 }
 
 /** Employee Master typeahead for Raise Ticket CC. */
@@ -513,18 +550,23 @@ export async function listCategories({ forRaise = false, supportType } = {}) {
   let catsQ = supabase
     .from("it_ticket_categories")
     .select("id, name, description, is_active, sort_order, support_type, created_at")
+    .is("deleted_at", null)
     .order("sort_order", { ascending: true })
     .order("name", { ascending: true });
   if (typeFilter) catsQ = catsQ.eq("support_type", typeFilter);
-  if (forRaise) catsQ = catsQ.eq("is_active", true).is("deleted_at", null);
+  if (forRaise) catsQ = catsQ.eq("is_active", true);
+
+  let subsQ = supabase
+    .from("it_ticket_subcategories")
+    .select("id, category_id, name, description, is_active, sort_order, created_at")
+    .is("deleted_at", null)
+    .order("sort_order", { ascending: true })
+    .order("name", { ascending: true });
+  if (forRaise) subsQ = subsQ.eq("is_active", true);
 
   const [{ data: cats, error: cErr }, { data: subs, error: sErr }] = await Promise.all([
     catsQ,
-    supabase
-      .from("it_ticket_subcategories")
-      .select("id, category_id, name, description, is_active, sort_order, created_at")
-      .order("sort_order", { ascending: true })
-      .order("name", { ascending: true }),
+    subsQ,
   ]);
   throwIf(cErr, "Could not load categories.");
   throwIf(sErr, "Could not load subcategories.");
@@ -537,14 +579,17 @@ export async function listCategories({ forRaise = false, supportType } = {}) {
   return { categories, subcategories };
 }
 
-export async function listSlaRules() {
-  const { data, error } = await supabase
+export async function listSlaRules({ supportType } = {}) {
+  const typeFilter = normalizeTypeFilter(supportType);
+  let q = supabase
     .from("it_sla_rules")
     .select(
-      "id, name, impact, priority, first_response_mins, resolution_mins, is_active, created_at, updated_at"
+      "id, name, impact, priority, first_response_mins, resolution_mins, is_active, support_type, created_at, updated_at"
     )
     .order("priority", { ascending: true })
     .order("name", { ascending: true });
+  if (typeFilter) q = q.eq("support_type", typeFilter);
+  const { data, error } = await q;
   throwIf(error, "Could not load SLA rules.");
   return data || [];
 }
@@ -556,6 +601,7 @@ export async function upsertCategory(row) {
     description: row.description || null,
     is_active: row.is_active !== false,
     sort_order: Number(row.sort_order) || 0,
+    // Always persist an explicit section type — never leave cross-section ambiguity.
     support_type: normalizeTypeFilter(row.support_type) || "software",
   };
   const { data, error } = await supabase
@@ -565,6 +611,73 @@ export async function upsertCategory(row) {
     .single();
   throwIf(error, "Could not save category.");
   return data;
+}
+
+/**
+ * Soft-delete a category for one support section only.
+ * Blocked when live tickets still reference it. Does not change ticket rows.
+ */
+export async function softDeleteCategory({ id, supportType }) {
+  const typeFilter = normalizeTypeFilter(supportType);
+  if (!id) throw new Error("Category is required.");
+  if (!typeFilter) throw new Error("Support section is required.");
+
+  const { data, error } = await supabase.rpc("it_soft_delete_category", {
+    p_category_id: id,
+    p_support_type: typeFilter,
+  });
+  if (!error) return data;
+
+  // Fallback before RPC migration is applied — still section-scoped; never touches tickets.
+  if (!/it_soft_delete_category|PGRST202|could not find the function/i.test(String(error.message || ""))) {
+    throw Object.assign(new Error(error.message || "Could not delete category."), {
+      code: error.code,
+      cause: error,
+    });
+  }
+
+  const { data: cat, error: catErr } = await supabase
+    .from("it_ticket_categories")
+    .select("id, name, support_type, deleted_at")
+    .eq("id", id)
+    .maybeSingle();
+  throwIf(catErr, "Could not load category.");
+  if (!cat || cat.deleted_at) throw new Error("Category was not found or is already deleted.");
+  if (normalizeTypeFilter(cat.support_type) !== typeFilter) {
+    throw new Error("This category belongs to a different support section.");
+  }
+
+  const { count, error: countErr } = await supabase
+    .from("it_tickets")
+    .select("id", { count: "exact", head: true })
+    .eq("category_id", id)
+    .is("deleted_at", null);
+  throwIf(countErr, "Could not check whether this category is in use.");
+  if ((count || 0) > 0) {
+    throw new Error(
+      `Cannot delete "${cat.name}" — ${count} ticket(s) still use this category. Keep it, or deactivate it instead.`,
+    );
+  }
+
+  const now = new Date().toISOString();
+  const { error: subErr } = await supabase
+    .from("it_ticket_subcategories")
+    .update({ deleted_at: now, is_active: false, updated_at: now })
+    .eq("category_id", id)
+    .is("deleted_at", null);
+  throwIf(subErr, "Could not remove subcategories for this category.");
+
+  const { data: updated, error: delErr } = await supabase
+    .from("it_ticket_categories")
+    .update({ deleted_at: now, is_active: false, updated_at: now })
+    .eq("id", id)
+    .eq("support_type", typeFilter)
+    .is("deleted_at", null)
+    .select("id, name, support_type")
+    .maybeSingle();
+  throwIf(delErr, "Could not delete category.");
+  if (!updated) throw new Error("Category could not be deleted.");
+  return { ok: true, category_id: updated.id, support_type: typeFilter, name: updated.name };
 }
 
 export async function upsertSubcategory(row) {
@@ -594,6 +707,7 @@ export async function upsertSlaRule(row) {
     first_response_mins: Number(row.first_response_mins) || 0,
     resolution_mins: Number(row.resolution_mins) || 0,
     is_active: row.is_active !== false,
+    support_type: normalizeTypeFilter(row.support_type) || "software",
     updated_at: new Date().toISOString(),
   };
   const { data, error } = await supabase
@@ -619,14 +733,17 @@ export async function removeTicketAttachment(attachmentId) {
   return data;
 }
 
-/** Assignees master (Assigned to dropdown) — same pattern as categories. */
-export async function listAssigneeMaster() {
-  const { data, error } = await supabase
+/** Assignees master (Assigned to dropdown) — scoped per Software / Hardware section. */
+export async function listAssigneeMaster({ supportType } = {}) {
+  const typeFilter = normalizeTypeFilter(supportType);
+  let q = supabase
     .from("it_support_assignees")
-    .select("id, profile_id, display_name, employee_code, is_active, sort_order, created_at, updated_at")
+    .select("id, profile_id, display_name, employee_code, is_active, sort_order, support_type, created_at, updated_at")
     .is("deleted_at", null)
     .order("sort_order", { ascending: true })
     .order("display_name", { ascending: true });
+  if (typeFilter) q = q.eq("support_type", typeFilter);
+  const { data, error } = await q;
   throwIf(error, "Could not load assignees master.");
   return data || [];
 }
@@ -638,6 +755,7 @@ export async function upsertAssigneeMaster(row) {
     employee_code: row.employee_code ? String(row.employee_code).trim() : null,
     is_active: row.is_active !== false,
     sort_order: Number(row.sort_order) || 0,
+    support_type: normalizeTypeFilter(row.support_type) || "software",
     updated_at: new Date().toISOString(),
   };
   if (row.id) payload.id = row.id;
@@ -660,14 +778,23 @@ export async function softDeleteAssigneeMaster(id) {
   throwIf(error, "Could not remove assignee.");
 }
 
-/** IT agents for assign dropdown — from assignees master via RPC. */
-export async function listAgents() {
-  const { data, error } = await supabase.rpc("it_list_support_agents");
+/** IT agents for assign dropdown — from assignees master via RPC (section-scoped). */
+export async function listAgents({ supportType } = {}) {
+  const typeFilter = normalizeTypeFilter(supportType);
+  const rpcArgs = typeFilter ? { p_support_type: typeFilter } : {};
+  const { data, error } = await supabase.rpc("it_list_support_agents", rpcArgs);
   if (!error && Array.isArray(data)) return data;
 
-  // Fallback: assignees master table
+  // Fallback: assignees master table (and older zero-arg RPC)
+  if (error && typeFilter) {
+    const legacy = await supabase.rpc("it_list_support_agents");
+    if (!legacy.error && Array.isArray(legacy.data)) {
+      // Without DB support_type filter, fall through to table filter below.
+    }
+  }
+
   try {
-    const rows = await listAssigneeMaster();
+    const rows = await listAssigneeMaster({ supportType: typeFilter || undefined });
     const active = (rows || []).filter((r) => r.is_active !== false);
     if (active.length) {
       return active.map((r) => ({
@@ -705,7 +832,8 @@ export async function listAgents() {
       subs.includes(HARDWARE_ACCESS_KEYS.masters) ||
       subs.includes(HARDWARE_ACCESS_KEYS.reports) ||
       subs.some((s) => String(s).startsWith("itIs.hardware-support."));
-    // Assignee master is shared; include either software or hardware agents.
+    if (typeFilter === "hardware") return hardwareAgent;
+    if (typeFilter === "software") return softwareAgent;
     return softwareAgent || hardwareAgent;
   });
 }
@@ -885,12 +1013,58 @@ export async function reportAggregates({ fromDate, toDate, supportType } = {}) {
 export async function listNotifications({ userId, limit = 30 } = {}) {
   const { data, error } = await supabase
     .from("it_notifications")
-    .select("id, user_id, ticket_id, title, body, is_read, created_at")
+    .select("id, user_id, ticket_id, type, title, body, is_read, created_at")
     .eq("user_id", userId)
+    .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .limit(limit);
   throwIf(error, "Could not load notifications.");
   return data || [];
+}
+
+export async function countUnreadNotifications() {
+  const { data, error } = await supabase.rpc("it_count_unread_notifications");
+  if (!error && typeof data === "number") return data;
+  // Fallback before migration is applied — count from a wider list page.
+  if (error && !/it_count_unread_notifications|PGRST202|could not find the function/i.test(String(error.message || ""))) {
+    throwIf(error, "Could not load unread count.");
+  }
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user?.id) return 0;
+  const { count, error: cErr } = await supabase
+    .from("it_notifications")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", user.id)
+    .eq("is_read", false)
+    .is("deleted_at", null);
+  if (cErr) return 0;
+  return count || 0;
+}
+
+export async function listUnreadTicketIds() {
+  const { data, error } = await supabase.rpc("it_list_unread_ticket_ids");
+  if (!error && Array.isArray(data)) {
+    return data.map((r) => r?.ticket_id || r).filter(Boolean);
+  }
+  if (error && !/it_list_unread_ticket_ids|PGRST202|could not find the function/i.test(String(error.message || ""))) {
+    // eslint-disable-next-line no-console
+    console.warn("[itSupportApi] unread ticket ids", error);
+  }
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user?.id) return [];
+  const { data: rows, error: qErr } = await supabase
+    .from("it_notifications")
+    .select("ticket_id")
+    .eq("user_id", user.id)
+    .eq("is_read", false)
+    .is("deleted_at", null)
+    .not("ticket_id", "is", null);
+  if (qErr) return [];
+  return [...new Set((rows || []).map((r) => r.ticket_id).filter(Boolean))];
 }
 
 export async function markNotificationRead(notificationId) {
@@ -900,4 +1074,58 @@ export async function markNotificationRead(notificationId) {
     .eq("id", notificationId);
   throwIf(error, "Could not mark notification as read.");
   return true;
+}
+
+/** Record that the user opened a ticket and mark its notifications as read. */
+export async function markTicketViewed(ticketId) {
+  if (!ticketId) return null;
+  const { data, error } = await supabase.rpc("it_mark_ticket_viewed", {
+    p_ticket_id: ticketId,
+  });
+  if (!error) return data;
+
+  // Fallback before migration: mark matching notifications read only.
+  if (!/it_mark_ticket_viewed|PGRST202|could not find the function/i.test(String(error.message || ""))) {
+    // eslint-disable-next-line no-console
+    console.warn("[itSupportApi] mark ticket viewed", error);
+    return null;
+  }
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user?.id) return null;
+  const { error: updErr } = await supabase
+    .from("it_notifications")
+    .update({ is_read: true })
+    .eq("user_id", user.id)
+    .eq("ticket_id", ticketId)
+    .eq("is_read", false)
+    .is("deleted_at", null);
+  if (updErr) {
+    // eslint-disable-next-line no-console
+    console.warn("[itSupportApi] mark ticket notifications read", updErr);
+  }
+  return { ok: true, ticket_id: ticketId, fallback: true };
+}
+
+export async function markAllNotificationsRead() {
+  const { data, error } = await supabase.rpc("it_mark_all_notifications_read");
+  if (!error) return typeof data === "number" ? data : 0;
+
+  if (!/it_mark_all_notifications_read|PGRST202|could not find the function/i.test(String(error.message || ""))) {
+    throwIf(error, "Could not mark notifications as read.");
+  }
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user?.id) return 0;
+  const { data: rows, error: updErr } = await supabase
+    .from("it_notifications")
+    .update({ is_read: true })
+    .eq("user_id", user.id)
+    .eq("is_read", false)
+    .is("deleted_at", null)
+    .select("id");
+  throwIf(updErr, "Could not mark notifications as read.");
+  return (rows || []).length;
 }

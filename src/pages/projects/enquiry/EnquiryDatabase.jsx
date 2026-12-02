@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { CheckCircle2, Download, LayoutDashboard, Loader2, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Download, LayoutDashboard, Loader2, Pencil, Plus, RefreshCw, Search, Send, Trash2, X } from 'lucide-react';
 import {
   flattenEnquiryRow,
   getEnquiryFieldValue,
@@ -37,8 +37,11 @@ import {
   diffEnquiryFields,
   editErrorMessage,
   enquiryEditSaveMode,
+  enquiryPrimaryActionLabel,
+  enquiryPrimaryActionSendsForL1,
   listPendingEditRequests,
   requestEnquiryEdit,
+  withCompletedStatusForDirectApply,
 } from './enquiryEditApi';
 import { isEnquiryApprover } from './enquiryRoles';
 import { loadLocalDraft, readFormOpenFlag, setFormOpenFlag } from './enquiryDraftStore';
@@ -336,8 +339,8 @@ export default function EnquiryDatabase() {
         return;
       }
 
-      // Non-managers: WIP / Not Started (without date changes) and Completed status-only apply now.
-      // Target Date, Completed Date, Regret, and other edits go to that employee's L1.
+      // Non-managers: WIP / Not Started and Completed Date ≤ Target Date apply now.
+      // Completed Date > Target Date, Regret, and other edits go to that employee's L1.
       const mode = enquiryEditSaveMode(changes, data);
       if (mode === 'progress') {
         await applyEnquiryProgress(editDraft.id, data);
@@ -347,7 +350,7 @@ export default function EnquiryDatabase() {
         return;
       }
       if (mode === 'completed') {
-        await applyEnquiryCompleted(editDraft.id, data);
+        await applyEnquiryCompleted(editDraft.id, withCompletedStatusForDirectApply(data));
         setSavedNotice(
           `Enquiry #${editDraft.serial_number} marked Completed. Projects team will see a notification.`
         );
@@ -357,14 +360,11 @@ export default function EnquiryDatabase() {
       }
 
       await requestEnquiryEdit(editDraft.id, data, null);
-      const dateChange = changes.some(
-        (c) => c.field_key === 'target_date' || c.field_key === 'completed_on'
-      );
       setSavedNotice(
         mode === 'regret' || isRegretStatus(data.current_status)
           ? `Regret for enquiry #${editDraft.serial_number} sent for L1 approval.`
-          : dateChange
-            ? `Target Date / Completed Date for enquiry #${editDraft.serial_number} sent for L1 approval. Existing dates stay until approved.`
+          : mode === 'l1'
+            ? `Completed Date after Target Date for enquiry #${editDraft.serial_number} sent for L1 approval. Existing values stay until approved.`
             : `Changes to enquiry #${editDraft.serial_number} sent for L1 approval.`
       );
       await fetchEditRequests();
@@ -445,6 +445,12 @@ export default function EnquiryDatabase() {
     const changes = diffEnquiryFields(editingRow.data || {}, data, databaseFields);
     return enquiryEditSaveMode(changes, data);
   }, [editDraft, editingRow, databaseFields, canApproveEdits]);
+
+  const editSendsForL1 = enquiryPrimaryActionSendsForL1(draftSaveMode, canApproveEdits);
+  const editPrimaryLabel = enquiryPrimaryActionLabel(draftSaveMode, {
+    saving,
+    canApprove: canApproveEdits,
+  });
 
   const showEditRequests = canApproveEdits || editRequests.length > 0;
 
@@ -684,12 +690,12 @@ export default function EnquiryDatabase() {
               {!canApproveEdits && draftSaveMode !== 'none' && (
                 <p className="mt-0.5 text-[11px] text-amber-800">
                   {draftSaveMode === 'progress'
-                    ? 'Not Started and Work in Progress (status/remarks only) save immediately (no L1 approval).'
+                    ? 'Not Started and Work in Progress (status, remarks, Target Date) save immediately (no L1 approval).'
                     : draftSaveMode === 'completed'
-                      ? 'Marking Completed without changing dates applies immediately and notifies the Projects module.'
+                      ? 'Completed Date on or before Target Date submits now (no L1). Projects team will be notified.'
                       : draftSaveMode === 'regret'
                         ? 'Regret is sent to your L1 manager for approval before it applies.'
-                        : 'Changing the calculated Target Date or Completed Date is sent to your L1 manager for approval before it applies'}
+                        : 'Completed Date after Target Date is sent to your L1 manager for approval before it applies'}
                   {draftSaveMode !== 'progress' &&
                   draftSaveMode !== 'completed' &&
                   pendingEditByEnquiryId.has(editingId)
@@ -743,14 +749,9 @@ export default function EnquiryDatabase() {
                       {postSaveEditable.has(field.field_key) ? 'Locked after it was saved' : 'View only'}
                     </p>
                   )}
-                  {!locked && field.field_key === 'target_date' && !canApproveEdits && (
-                    <p className="mt-0.5 text-[10px] text-amber-800">
-                      Changing the calculated Target Date needs L1 approval before it updates the Enquiry Database.
-                    </p>
-                  )}
                   {!locked && field.field_key === 'completed_on' && !canApproveEdits && (
                     <p className="mt-0.5 text-[10px] text-amber-800">
-                      Completed Date changes need L1 approval before they update the Enquiry Database.
+                      Completed Date ≤ Target Date → Submit now. Completed Date &gt; Target Date → Send for L1 Approval.
                     </p>
                   )}
                 </label>
@@ -762,21 +763,21 @@ export default function EnquiryDatabase() {
               type="button"
               onClick={saveEdit}
               disabled={saving}
-              className="px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60"
+              title={
+                editSendsForL1 && draftSaveMode === 'l1'
+                  ? 'Completed Date is after Target Date — sent to your L1 manager for approval'
+                  : undefined
+              }
+              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white rounded-lg disabled:opacity-60 ${
+                editSendsForL1 ? 'bg-amber-600 hover:bg-amber-700' : 'bg-blue-600 hover:bg-blue-700'
+              }`}
             >
-              {saving
-                ? canApproveEdits || draftSaveMode === 'completed' || draftSaveMode === 'progress'
-                  ? 'Saving…'
-                  : 'Sending…'
-                : canApproveEdits
-                  ? 'Save changes'
-                  : draftSaveMode === 'progress'
-                    ? 'Save changes'
-                    : draftSaveMode === 'completed'
-                      ? 'Mark Completed'
-                      : draftSaveMode === 'regret'
-                        ? 'Send Regret for L1 approval'
-                        : 'Send for L1 approval'}
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : editSendsForL1 ? (
+                <Send className="h-4 w-4" />
+              ) : null}
+              {editPrimaryLabel}
             </button>
             <button type="button" onClick={cancelEdit} className="px-4 py-2 text-sm border border-gray-200 rounded-lg">
               Cancel

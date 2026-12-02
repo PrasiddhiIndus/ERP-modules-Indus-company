@@ -113,6 +113,30 @@ export function analyzeConflictMerge({ original = {}, server = {}, pending = {} 
   return { safe, manual, serverOnly, pendingOnly };
 }
 
+/**
+ * "Apply my changes on top of the latest": start from the database copy and re-apply only the
+ * fields this user changed since opening the record. Fields only the other user changed keep the
+ * other user's value. The result carries the server revision, so the next save passes OCC.
+ *
+ * @param {{ original?: object, server?: object, pending?: object }} input
+ */
+export function rebaseOnServer({ original = {}, server = {}, pending = {} } = {}) {
+  const out = { ...(server || {}) };
+  const keys = new Set([...Object.keys(original || {}), ...Object.keys(pending || {})]);
+  for (const key of keys) {
+    if (key.startsWith("_")) continue;
+    const o = JSON.stringify(original?.[key] ?? null);
+    const p = JSON.stringify(pending?.[key] ?? null);
+    if (o === p) continue;
+    const v = pending?.[key];
+    if (v === undefined || v === null || v === "") delete out[key];
+    else out[key] = v;
+  }
+  if (server?._revision != null) out._revision = server._revision;
+  else delete out._revision;
+  return out;
+}
+
 export function newFinanceRequestId() {
   try {
     if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();

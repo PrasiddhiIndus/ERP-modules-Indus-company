@@ -11,6 +11,7 @@ import {
 } from "../src/lib/attendanceRules.js";
 import {
   isAutoWeekoffDate,
+  isManualWoOnWorkingDayPresentCredit,
   isPaidThirdSaturdayWeekoffCell,
   isPaidThirdSaturdayWorkingDeptCell,
   isPlClSlOnPaidThirdSaturdayWeekoff,
@@ -166,6 +167,26 @@ describe("resolver honours dates and department overrides", () => {
     expect(registerSummaryLeaveCreditForCell("PL", thirdSat)).toBe(1);
     expect(registerPresentDayCreditForCell("PL", thirdSat)).toBe(0);
     expect(registerPresentDaySummaryCreditForCell("WO", thirdSat)).toBe(1);
+  });
+
+  it("manual WO on a working day credits 1 in Total present only", () => {
+    setCachedRuleRows(rows);
+    // Production works 3rd Saturday; Monday 5 Oct 2026 is always a working day.
+    const workedThirdSat = { year: 2026, month: 10, day: 17, department: "Production", markSource: "manual" };
+    const monday = { year: 2026, month: 10, day: 5, department: "HR", markSource: "manual" };
+    const autoSunday = { year: 2026, month: 10, day: 4, department: "HR", markSource: "auto_wo" };
+    const blankMonday = { year: 2026, month: 10, day: 5, department: "HR", markSource: "manual" };
+    expect(isManualWoOnWorkingDayPresentCredit("WO", workedThirdSat)).toBe(true);
+    expect(isManualWoOnWorkingDayPresentCredit("WO", monday)).toBe(true);
+    expect(isManualWoOnWorkingDayPresentCredit("WO", autoSunday)).toBe(false);
+    expect(isManualWoOnWorkingDayPresentCredit("WO", { ...monday, markSource: null })).toBe(false);
+    expect(isManualWoOnWorkingDayPresentCredit("", blankMonday)).toBe(false);
+    expect(registerPresentDaySummaryCreditForCell("WO", workedThirdSat)).toBe(1);
+    expect(registerPresentDaySummaryCreditForCell("WO", monday)).toBe(1);
+    expect(registerPresentDaySummaryCreditForCell("WO", autoSunday)).toBe(0);
+    expect(registerPresentDaySummaryCreditForCell("", blankMonday)).toBe(0);
+    // Day-level present credit stays unchanged (WO is not a present mark).
+    expect(registerPresentDayCreditForCell("WO", monday)).toBe(0);
   });
 
   it("C/O start date follows the saved value", () => {

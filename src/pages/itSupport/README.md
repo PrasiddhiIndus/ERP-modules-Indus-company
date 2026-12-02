@@ -13,15 +13,17 @@ Same as the rest of this ERP:
 
 ## Access (User Management)
 
-Grant under **IT/IS**:
+**Raise Ticket** and **My Tickets** (Software + Hardware) are open to every active signed-in user. No helpdesk grant is required for those screens.
+
+Grant under **IT/IS** for restricted work:
 
 | Key | Who | What |
 |-----|-----|------|
-| `itIs.helpdesk` | Employees | Raise ticket, My Tickets, own detail |
-| `itIs.helpdesk-agent` | IT team | Dashboard, Queue, assign / priority / status / internal notes |
-| `itIs.helpdesk-admin` | IT managers | Masters (categories, SLA), Reports, SLA breach alerts |
+| `itIs.helpdesk-agent` | IT team | Software Dashboard, Queue, assign / priority / status / internal notes |
+| `itIs.helpdesk-admin` | IT managers | Software Masters (categories, SLA), Reports, SLA breach alerts |
+| `itIs.hardware-support.*` | Hardware IT | Hardware Dashboard / Queue / Tickets / Masters / Reports |
 
-Super Admin and full `itIs` module grant act as admin/agent.
+Super Admin and full `itIs` module grant act as admin/agent for both support types.
 
 ## Routes
 

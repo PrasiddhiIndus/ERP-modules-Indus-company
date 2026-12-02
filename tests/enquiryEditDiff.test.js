@@ -2,8 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   diffEnquiryFields,
   enquiryEditSaveMode,
+  enquiryPrimaryActionLabel,
+  enquiryPrimaryActionSendsForL1,
   hasDateApprovalValues,
+  isCompletedDateAfterTargetDate,
+  isCompletedDateBeforeTargetDate,
+  isCompletedDateOnOrBeforeTargetDate,
   isDateApprovalChange,
+  isEarlyCompletedDirectChange,
   isPastCompletedDateChange,
   isProgressDirectChange,
   normalizeEnquiryCompareValue,
@@ -74,51 +80,206 @@ describe('enquiry edit save mode', () => {
     ).toBe('progress');
   });
 
-  it('requires L1 when Target Date changes, even on progress status', () => {
-    const changes = [{ field_key: 'target_date', old_value: '2026-11-20', new_value: '2026-11-25' }];
-    expect(isDateApprovalChange(changes)).toBe(true);
-    expect(isProgressDirectChange(changes, { current_status: 'Work in Progress', target_date: '2026-11-25' })).toBe(
-      false
-    );
-    expect(
-      enquiryEditSaveMode(changes, { current_status: 'Work in Progress', target_date: '2026-11-25' })
-    ).toBe('l1');
+  it('saves any Target Date change without L1 on progress status', () => {
+    const beyond = [{ field_key: 'target_date', old_value: '2026-11-24', new_value: '2026-11-25' }];
+    const beyondData = {
+      current_status: 'Work in Progress',
+      assigned_on_date: '2026-11-16',
+      target_date: '2026-11-25',
+    };
+    expect(isDateApprovalChange(beyond, beyondData)).toBe(false);
+    expect(isProgressDirectChange(beyond, beyondData)).toBe(true);
+    expect(enquiryEditSaveMode(beyond, beyondData)).toBe('progress');
+
+    const within = [{ field_key: 'target_date', old_value: '2026-11-24', new_value: '2026-11-20' }];
+    const withinData = {
+      current_status: 'Work in Progress',
+      assigned_on_date: '2026-11-16',
+      target_date: '2026-11-20',
+    };
+    expect(enquiryEditSaveMode(within, withinData)).toBe('progress');
   });
 
-  it('requires L1 whenever Completed Date is entered or changed', () => {
+  it('requires L1 only when Completed Date is after Target Date', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 10, 13));
-    const past = [{ field_key: 'completed_on', old_value: '', new_value: '2026-11-01' }];
-    expect(isPastCompletedDateChange(past)).toBe(true);
+
+    // Later than target → L1
     expect(
       enquiryEditSaveMode(
         [
           { field_key: 'current_status', new_value: 'Completed' },
           { field_key: 'completed_on', new_value: '2026-11-01' },
         ],
-        { current_status: 'Completed', completed_on: '2026-11-01' }
+        { current_status: 'Completed', completed_on: '2026-11-01', target_date: '2026-10-20' }
       )
     ).toBe('l1');
+    expect(
+      isCompletedDateAfterTargetDate('2026-11-01', '2026-10-20')
+    ).toBe(true);
+    expect(
+      enquiryPrimaryActionLabel(
+        enquiryEditSaveMode(
+          [
+            { field_key: 'current_status', new_value: 'Completed' },
+            { field_key: 'completed_on', new_value: '2026-11-01' },
+          ],
+          { current_status: 'Completed', completed_on: '2026-11-01', target_date: '2026-10-20' }
+        )
+      )
+    ).toBe('Send for L1 Approval');
+
+    // Same-day Completed Date and Target Date → Submit (no L1)
     expect(
       enquiryEditSaveMode(
         [
           { field_key: 'current_status', new_value: 'Completed' },
           { field_key: 'completed_on', new_value: '2026-11-13' },
         ],
-        { current_status: 'Completed', completed_on: '2026-11-13' }
+        { current_status: 'Completed', completed_on: '2026-11-13', target_date: '2026-11-13' }
+      )
+    ).toBe('completed');
+    expect(isCompletedDateOnOrBeforeTargetDate('2026-11-13', '2026-11-13')).toBe(true);
+    expect(
+      enquiryPrimaryActionLabel(
+        enquiryEditSaveMode(
+          [
+            { field_key: 'current_status', new_value: 'Completed' },
+            { field_key: 'completed_on', new_value: '2026-11-13' },
+          ],
+          { current_status: 'Completed', completed_on: '2026-11-13', target_date: '2026-11-13' }
+        )
+      )
+    ).toBe('Submit');
+  });
+
+  it('submits when Completed Date is set on/before Target even if status is still WIP', () => {
+    // Conflicting old path: progress blocked completed_on → fallthrough L1.
+    expect(
+      enquiryEditSaveMode(
+        [{ field_key: 'completed_on', new_value: '2026-11-10' }],
+        {
+          current_status: 'Work in Progress',
+          completed_on: '2026-11-10',
+          target_date: '2026-11-20',
+        }
+      )
+    ).toBe('completed');
+    expect(
+      enquiryPrimaryActionLabel(
+        enquiryEditSaveMode(
+          [{ field_key: 'completed_on', new_value: '2026-11-10' }],
+          {
+            current_status: 'Work in Progress',
+            completed_on: '2026-11-10',
+            target_date: '2026-11-20',
+          }
+        )
+      )
+    ).toBe('Submit');
+  });
+
+  it('applies Completed immediately when Completed Date is earlier than Target Date', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 13));
+    const changes = [
+      { field_key: 'current_status', new_value: 'Completed' },
+      { field_key: 'completed_on', new_value: '2026-11-10' },
+    ];
+    const data = {
+      current_status: 'Completed',
+      completed_on: '2026-11-10',
+      target_date: '2026-11-20',
+    };
+    expect(isCompletedDateBeforeTargetDate(data.completed_on, data.target_date)).toBe(true);
+    expect(isEarlyCompletedDirectChange(changes, data)).toBe(true);
+    expect(enquiryEditSaveMode(changes, data)).toBe('completed');
+  });
+
+  it('allows Completed with Target Date change when Completed Date is still on or before Target', () => {
+    expect(
+      enquiryEditSaveMode(
+        [
+          { field_key: 'current_status', new_value: 'Completed' },
+          { field_key: 'completed_on', new_value: '2026-11-10' },
+          { field_key: 'target_date', old_value: '2026-11-20', new_value: '2026-11-25' },
+        ],
+        {
+          current_status: 'Completed',
+          completed_on: '2026-11-10',
+          assigned_on_date: '2026-11-16',
+          target_date: '2026-11-25',
+        }
+      )
+    ).toBe('completed');
+  });
+
+  it('keeps L1 when Completed Date is after the final Target Date', () => {
+    expect(
+      enquiryEditSaveMode(
+        [
+          { field_key: 'current_status', new_value: 'Completed' },
+          { field_key: 'completed_on', new_value: '2026-11-26' },
+          { field_key: 'target_date', old_value: '2026-11-24', new_value: '2026-11-25' },
+        ],
+        {
+          current_status: 'Completed',
+          completed_on: '2026-11-26',
+          assigned_on_date: '2026-11-16',
+          target_date: '2026-11-25',
+        }
       )
     ).toBe('l1');
   });
 
-  it('applies Completed immediately only when status alone changes to Completed', () => {
+  it('applies Completed immediately when status alone changes to Completed with on-time date', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 10, 13));
     expect(
       enquiryEditSaveMode([{ field_key: 'current_status', new_value: 'Completed' }], {
         current_status: 'Completed',
         completed_on: '2026-11-13',
+        target_date: '2026-11-20',
       })
     ).toBe('completed');
+  });
+
+  it('still sends Regret for L1', () => {
+    expect(
+      enquiryEditSaveMode([{ field_key: 'current_status', new_value: 'Regret' }], {
+        current_status: 'Regret',
+      })
+    ).toBe('regret');
+  });
+
+  it('compares earlier, equal, and later Completed vs Target', () => {
+    expect(isCompletedDateBeforeTargetDate('2026-11-10', '2026-11-13')).toBe(true);
+    expect(isCompletedDateOnOrBeforeTargetDate('2026-11-13', '2026-11-13')).toBe(true);
+    expect(isCompletedDateAfterTargetDate('2026-11-14', '2026-11-13')).toBe(true);
+
+    expect(isCompletedDateBeforeTargetDate('2026-11-13', '2026-11-13')).toBe(false);
+    expect(isCompletedDateAfterTargetDate('2026-11-13', '2026-11-13')).toBe(false);
+    expect(isCompletedDateBeforeTargetDate('', '2026-11-13')).toBe(false);
+    expect(isCompletedDateAfterTargetDate('2026-11-10', '')).toBe(false);
+  });
+
+  it('legacy past-completed helper still detects past values', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 13));
+    expect(isPastCompletedDateChange([{ field_key: 'completed_on', new_value: '2026-11-01' }])).toBe(true);
+  });
+
+  it('primary button label matches Completed Date vs Target Date save mode', () => {
+    expect(enquiryPrimaryActionLabel('completed')).toBe('Submit');
+    expect(enquiryPrimaryActionLabel('progress')).toBe('Submit');
+    expect(enquiryPrimaryActionLabel('direct')).toBe('Submit');
+    expect(enquiryPrimaryActionLabel('l1')).toBe('Send for L1 Approval');
+    expect(enquiryPrimaryActionLabel('regret')).toBe('Send Regret for L1 Approval');
+    expect(enquiryPrimaryActionLabel('l1', { saving: true })).toBe('Sending…');
+    expect(enquiryPrimaryActionLabel('completed', { saving: true })).toBe('Submitting…');
+    expect(enquiryPrimaryActionSendsForL1('l1')).toBe(true);
+    expect(enquiryPrimaryActionSendsForL1('completed')).toBe(false);
+    expect(enquiryPrimaryActionSendsForL1('l1', true)).toBe(false);
   });
 });
 

@@ -25,37 +25,39 @@ export function salaryNavHref(itemOrSegment) {
 /** Main header link — Salary Management opens dashboard. */
 export const SALARY_NAV = [{ to: HR_SALARY_DASHBOARD, label: "Dashboard" }];
 
-/** Sidebar under Payroll & compliance. Same order and labels as the payroll module. */
+/** Sidebar under Payroll. Same groups and names as the HR payroll page. */
 export const SALARY_SUB_NAV = [
-  { to: "dashboard", label: "Dashboard", icon: "dashboard" },
-  { to: "process", label: "Process salary", icon: "process" },
-  { to: "employees", label: "Employee master", icon: "employees" },
-  { to: "held", label: "Held salary", icon: "held" },
-  { to: "loans", label: "Loans & recoveries", icon: "loans" },
-  { to: "revisions", label: "Increments & revisions", icon: "revisions" },
-  { to: "reports", label: "Reports", group: "Reports & compliance", icon: "reports" },
-  { to: "compliance", label: "Registers & files", icon: "compliance" },
-  { to: "masters", label: "Statutory masters", icon: "masters" },
-  { to: "setup", label: "Site setup", group: "Configuration", icon: "setup" },
-  { to: "components", label: "Salary components", icon: "components" },
+  { to: "dashboard", label: "Dashboard", group: "Overview", icon: "dashboard" },
+  { to: "process", label: "Process payroll", group: "Payroll", icon: "process" },
+  { to: "loans", label: "Loans and advances", icon: "loans" },
+  { to: "held", label: "Held salary and history", icon: "held" },
+  { to: "employees", label: "Employees", group: "People", icon: "employees" },
+  { to: "reports", label: "Reports", group: "Reports and files", icon: "reports" },
+  { to: "compliance", label: "Registers and files", icon: "compliance" },
+  { to: "setup", label: "Site set-up", group: "Setup", icon: "setup" },
   { to: "formulas", label: "Formula master", icon: "formulas" },
+  { to: "masters", label: "Statutory master", icon: "masters" },
 ];
 
 const DASHBOARD_HINTS = {
-  dashboard: "Payroll overview for the selected month",
-  components: "Names and formulas for earnings and deductions",
-  sites: "Turn components on and rename them per site",
-  process: "Disburse selected sites for the month",
-  slips: "View and print slips after disbursement",
-  revisions: "Basic-pay change history",
-  reports: "Disbursed salary and overtime",
+  dashboard: "Sites processed, wages paid, and what is still left",
+  process: "Attendance, salary sheet, allowances, then lock",
+  loans: "Principal, months, and the monthly recovery",
+  held: "Sites and people on hold, and salary already paid",
+  employees: "Personal details, CTC, and the site they work at",
+  reports: "Salary, deductions, overtime, loans, and held salary",
+  compliance: "Wage slips, PF, ESIC, and statutory registers",
+  setup: "Division, pay cycle, and forms for each site",
+  formulas: "Components and how each site calculates them",
+  masters: "PF, ESI, professional tax, and labour welfare fund",
 };
 
 const DASHBOARD_GROUPS = [
-  {
-    title: "Salary",
-    routes: ["dashboard", "components", "sites", "process", "slips", "revisions", "reports"],
-  },
+  { title: "Overview", routes: ["dashboard"] },
+  { title: "Payroll", routes: ["process", "loans", "held"] },
+  { title: "People", routes: ["employees"] },
+  { title: "Reports and files", routes: ["reports", "compliance"] },
+  { title: "Setup", routes: ["setup", "formulas", "masters"] },
 ];
 
 const navByRoute = new Map(SALARY_SUB_NAV.map((item) => [item.to, item]));

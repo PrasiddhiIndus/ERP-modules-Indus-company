@@ -14,15 +14,17 @@ import {
   TinySelect,
 } from "../../components/erpUi";
 import { useAuth } from "../../contexts/AuthContext";
+import { confirmDialog } from "../../lib/dialog";
 import { toast } from "../../lib/toast";
-import { resolveItSupportAccess, resolveSupportTypeAccess } from "./itSupportAccess";
-import { IMPACT_OPTIONS, PRIORITIES, SUPPORT_TYPES } from "./itSupportConstants";
+import { resolveSupportTypeAccess } from "./itSupportAccess";
+import { IMPACT_OPTIONS, PRIORITIES, supportTypeLabel } from "./itSupportConstants";
 import { useSupportType } from "./SupportTypeContext";
 import {
   listAssigneeMaster,
   listCategories,
   listSlaRules,
   softDeleteAssigneeMaster,
+  softDeleteCategory,
   upsertAssigneeMaster,
   upsertCategory,
   upsertSlaRule,
@@ -32,10 +34,9 @@ import CcEmployeePicker from "./components/CcEmployeePicker";
 
 export default function MastersPage() {
   const { userProfile } = useAuth();
-  const { supportType } = useSupportType();
-  const moduleAccess = resolveItSupportAccess(userProfile);
+  const { supportType, supportTypeLabel: sectionLabel } = useSupportType();
   const typeAccess = resolveSupportTypeAccess(userProfile, supportType);
-  const allowed = typeAccess.canMasters || moduleAccess.software.canMasters || moduleAccess.hardware.canMasters;
+  const allowed = typeAccess.canMasters;
   const [tab, setTab] = useState("categories");
   const [categories, setCategories] = useState([]);
   const [subcategories, setSubcategories] = useState([]);
@@ -53,9 +54,9 @@ export default function MastersPage() {
     setError("");
     try {
       const [cats, rules, agentRows] = await Promise.all([
-        listCategories(),
-        listSlaRules(),
-        listAssigneeMaster(),
+        listCategories({ supportType }),
+        listSlaRules({ supportType }),
+        listAssigneeMaster({ supportType }),
       ]);
       setCategories(cats.categories || []);
       setSubcategories(cats.subcategories || []);
@@ -66,23 +67,44 @@ export default function MastersPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [supportType]);
 
   useEffect(() => {
     load();
   }, [load]);
 
   if (!allowed) {
-    return <EmptyState title="No access" message="Masters are available to IT Support admins only." />;
+    return (
+      <EmptyState
+        title="No access"
+        message={`${sectionLabel || supportTypeLabel(supportType)} masters are available to that section’s admins only.`}
+      />
+    );
   }
+
+  const handleDeleteCategory = async (row) => {
+    const name = row?.name || "this category";
+    const ok = await confirmDialog({
+      title: "Delete category",
+      message:
+        `Delete "${name}" from ${sectionLabel || supportTypeLabel(supportType)} only?\n\n` +
+        "This removes it from raise forms and masters for this section. " +
+        "If any tickets still use it, delete will be blocked. Existing tickets are not changed.",
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!ok) return;
+    try {
+      await softDeleteCategory({ id: row.id, supportType });
+      toast.success("Category deleted");
+      load();
+    } catch (err) {
+      toast.error(err.message || "Delete failed");
+    }
+  };
 
   const catColumns = [
     { key: "name", label: "Name" },
-    {
-      key: "support_type",
-      label: "Support",
-      render: (r) => (r.support_type === "hardware" ? "Hardware" : "Software"),
-    },
     { key: "description", label: "Description", render: (r) => r.description || "—" },
     {
       key: "is_active",
@@ -94,7 +116,14 @@ export default function MastersPage() {
       key: "actions",
       label: "",
       render: (r) => (
-        <SecondaryButton onClick={() => setCatModal({ open: true, row: { ...r } })}>Edit</SecondaryButton>
+        <div className="flex flex-wrap gap-1.5">
+          <SecondaryButton
+            onClick={() => setCatModal({ open: true, row: { ...r, support_type: supportType } })}
+          >
+            Edit
+          </SecondaryButton>
+          <SecondaryButton onClick={() => handleDeleteCategory(r)}>Delete</SecondaryButton>
+        </div>
       ),
     },
   ];
@@ -135,7 +164,11 @@ export default function MastersPage() {
       key: "actions",
       label: "",
       render: (r) => (
-        <SecondaryButton onClick={() => setSlaModal({ open: true, row: { ...r } })}>Edit</SecondaryButton>
+        <SecondaryButton
+          onClick={() => setSlaModal({ open: true, row: { ...r, support_type: supportType } })}
+        >
+          Edit
+        </SecondaryButton>
       ),
     },
   ];
@@ -155,7 +188,9 @@ export default function MastersPage() {
       render: (r) => (
         <div className="flex flex-wrap gap-1.5">
           <SecondaryButton
-            onClick={() => setAssigneeModal({ open: true, row: { ...r }, pick: [] })}
+            onClick={() =>
+              setAssigneeModal({ open: true, row: { ...r, support_type: supportType }, pick: [] })
+            }
           >
             Edit
           </SecondaryButton>
@@ -180,8 +215,8 @@ export default function MastersPage() {
   return (
     <>
       <PageTaskHeader
-        title="Masters"
-        subtitle="Issue types, assignees for Assigned to, and SLA rules."
+        title={`${sectionLabel || supportTypeLabel(supportType)} · Masters`}
+        subtitle="Categories, subcategories, assignees, and SLA rules for this section only. Changes here do not affect the other support section."
       />
 
       <div className="flex gap-2 mb-2">
@@ -222,7 +257,13 @@ export default function MastersPage() {
                 onClick={() =>
                   setCatModal({
                     open: true,
-                    row: { name: "", description: "", is_active: true, sort_order: 0, support_type: "software" },
+                    row: {
+                      name: "",
+                      description: "",
+                      is_active: true,
+                      sort_order: 0,
+                      support_type: supportType,
+                    },
                   })
                 }
               >
@@ -269,6 +310,7 @@ export default function MastersPage() {
                     profile_id: "",
                     is_active: true,
                     sort_order: assignees.length,
+                    support_type: supportType,
                   },
                   pick: [],
                 })
@@ -279,8 +321,9 @@ export default function MastersPage() {
           }
         >
           <p className="mb-3 text-[11px] text-ink-muted">
-            People shown in the ticket <span className="font-medium text-ink-secondary">Assigned to</span> dropdown.
-            Pick from Employee Master (same idea as Categories).
+            People shown in this section’s ticket{" "}
+            <span className="font-medium text-ink-secondary">Assigned to</span> dropdown.
+            Pick from Employee Master. Independent from the other support section.
           </p>
           <DenseTable columns={assigneeColumns} rows={assignees} rowKey="id" />
         </SectionCard>
@@ -299,6 +342,7 @@ export default function MastersPage() {
                     first_response_mins: 60,
                     resolution_mins: 480,
                     is_active: true,
+                    support_type: supportType,
                   },
                 })
               }
@@ -321,7 +365,7 @@ export default function MastersPage() {
             <PrimaryButton
               onClick={async () => {
                 try {
-                  await upsertCategory(catModal.row);
+                  await upsertCategory({ ...catModal.row, support_type: supportType });
                   toast.success("Category saved");
                   setCatModal({ open: false, row: null });
                   load();
@@ -343,21 +387,6 @@ export default function MastersPage() {
                 value={catModal.row.name || ""}
                 onChange={(e) => setCatModal((m) => ({ ...m, row: { ...m.row, name: e.target.value } }))}
               />
-            </FormField>
-            <FormField label="Support type" required>
-              <TinySelect
-                className="w-full"
-                value={catModal.row.support_type === "hardware" ? "hardware" : "software"}
-                onChange={(e) =>
-                  setCatModal((m) => ({ ...m, row: { ...m.row, support_type: e.target.value } }))
-                }
-              >
-                {SUPPORT_TYPES.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
-                  </option>
-                ))}
-              </TinySelect>
             </FormField>
             <FormField label="Description">
               <TinyInput
@@ -464,7 +493,7 @@ export default function MastersPage() {
             <PrimaryButton
               onClick={async () => {
                 try {
-                  await upsertSlaRule(slaModal.row);
+                  await upsertSlaRule({ ...slaModal.row, support_type: supportType });
                   toast.success("SLA rule saved");
                   setSlaModal({ open: false, row: null });
                   load();
@@ -576,7 +605,7 @@ export default function MastersPage() {
               onClick={async () => {
                 try {
                   const row = assigneeModal.row || {};
-                  await upsertAssigneeMaster(row);
+                  await upsertAssigneeMaster({ ...row, support_type: supportType });
                   toast.success("Assignee saved");
                   setAssigneeModal({ open: false, row: null, pick: [] });
                   load();

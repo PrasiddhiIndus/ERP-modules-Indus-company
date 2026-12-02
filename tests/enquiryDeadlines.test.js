@@ -6,6 +6,7 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => { throw new Error(
 const {
   addWorkingDays,
   calculatedTargetDate,
+  countWorkingDaysAfter,
   daysLeftBadge,
   dashboardBucket,
   getDaysLeft,
@@ -13,6 +14,7 @@ const {
   isDueSoon,
   isManualTargetDateOverride,
   isOverdueOpen,
+  needsTargetDateL1Approval,
   orderAssignmentFields,
   withAutoTargetDate,
 } = await import('../src/pages/projects/enquiry/enquiryDeadlines.js');
@@ -46,6 +48,39 @@ describe('assignment fields', () => {
     ).toBe(true);
     expect(isManualTargetDateOverride({ assigned_on_date: '2026-10-12', target_date: '' })).toBe(false);
     expect(isManualTargetDateOverride({ assigned_on_date: '', target_date: '2026-10-25' })).toBe(false);
+  });
+
+  it('counts working days after Assigned On until Target Date', () => {
+    // Mon 12 → Tue 20 = 7 WD; Mon 12 → Mon 19 = 6; Mon 12 → Wed 21 = 8
+    expect(countWorkingDaysAfter('2026-10-12', '2026-10-20')).toBe(7);
+    expect(countWorkingDaysAfter('2026-10-12', '2026-10-19')).toBe(6);
+    expect(countWorkingDaysAfter('2026-10-12', '2026-10-21')).toBe(8);
+    expect(countWorkingDaysAfter('2026-10-12', '2026-10-12')).toBe(0);
+    expect(countWorkingDaysAfter('2026-10-12', '2026-10-11')).toBe(0);
+    expect(countWorkingDaysAfter('', '2026-10-20')).toBeNull();
+  });
+
+  it('requires L1 only when Target Date is more than 7 working days after Assigned On', () => {
+    // Exactly 7 (auto) — no L1
+    expect(
+      needsTargetDateL1Approval({ assigned_on_date: '2026-10-12', target_date: '2026-10-20' })
+    ).toBe(false);
+    // Less than 7 — no L1
+    expect(
+      needsTargetDateL1Approval({ assigned_on_date: '2026-10-12', target_date: '2026-10-19' })
+    ).toBe(false);
+    expect(
+      needsTargetDateL1Approval({ assigned_on_date: '2026-10-12', target_date: '2026-10-13' })
+    ).toBe(false);
+    // More than 7 — L1
+    expect(
+      needsTargetDateL1Approval({ assigned_on_date: '2026-10-12', target_date: '2026-10-21' })
+    ).toBe(true);
+    expect(
+      needsTargetDateL1Approval({ assigned_on_date: '2026-10-12', target_date: '2026-10-25' })
+    ).toBe(true);
+    expect(needsTargetDateL1Approval({ assigned_on_date: '2026-10-12', target_date: '' })).toBe(false);
+    expect(needsTargetDateL1Approval({ assigned_on_date: '', target_date: '2026-10-25' })).toBe(false);
   });
 });
 

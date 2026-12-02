@@ -30,7 +30,6 @@ export function calculatedTargetDate(assignedOn) {
 
 /**
  * True when Assigned On is set and Target Date differs from the auto-calculated value.
- * Changing that calculated date requires L1 approval (Add + Edit).
  */
 export function isManualTargetDateOverride(formOrData = {}) {
   const assigned = String(formOrData?.[TARGET_BASIS_KEY] ?? '').trim();
@@ -39,6 +38,37 @@ export function isManualTargetDateOverride(formOrData = {}) {
   const auto = calculatedTargetDate(assigned);
   if (!auto) return false;
   return target !== auto;
+}
+
+/**
+ * Working days after `start` until `end` (Sundays skipped), matching `addWorkingDays`.
+ * Same day or earlier → 0. Invalid dates → null.
+ */
+export function countWorkingDaysAfter(start, end) {
+  const startDate = toLocalDate(start);
+  const endDate = toLocalDate(end);
+  if (!startDate || !endDate) return null;
+  if (endDate <= startDate) return 0;
+  let count = 0;
+  const cursor = new Date(startDate);
+  while (cursor < endDate) {
+    cursor.setDate(cursor.getDate() + 1);
+    if (cursor.getDay() !== 0) count += 1;
+  }
+  return count;
+}
+
+/**
+ * True when Target Date is more than TARGET_WORKING_DAYS after Assigned On.
+ * Kept for span checks / tests; enquiry L1 is no longer based on this alone.
+ */
+export function needsTargetDateL1Approval(formOrData = {}) {
+  const assigned = String(formOrData?.[TARGET_BASIS_KEY] ?? '').trim();
+  const target = String(formOrData?.target_date ?? '').trim();
+  if (!assigned || !target) return false;
+  const days = countWorkingDaysAfter(assigned, target);
+  if (days == null) return false;
+  return days > TARGET_WORKING_DAYS;
 }
 
 /** Returns the form with target_date recalculated from the assigned-on date (if both exist). */

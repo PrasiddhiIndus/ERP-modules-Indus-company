@@ -1,9 +1,10 @@
 /**
- * Per-browser-tab identity for multi-tab draft coordination.
- * Uses sessionStorage so each tab has a stable id for the session lifetime.
+ * Per-browser-tab identity for multi-tab draft coordination and cross-tab events.
+ *
+ * One id per page load, kept in memory. It is deliberately NOT stored in sessionStorage:
+ * "Duplicate tab" copies sessionStorage, which gave two live tabs the same id — each then ignored
+ * the other's cross-tab events as if they were its own.
  */
-
-const TAB_KEY = "indus.finance.pl.draftTabId";
 
 function randomId() {
   try {
@@ -14,34 +15,16 @@ function randomId() {
   return `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+let tabId = null;
+
 /**
  * @returns {string}
  */
 export function getLedgerTabId() {
-  try {
-    if (typeof sessionStorage !== "undefined") {
-      let id = sessionStorage.getItem(TAB_KEY);
-      if (!id) {
-        id = randomId();
-        sessionStorage.setItem(TAB_KEY, id);
-      }
-      return id;
-    }
-  } catch {
-    /* private mode */
-  }
-  if (!getLedgerTabId._fallback) getLedgerTabId._fallback = randomId();
-  return getLedgerTabId._fallback;
+  if (!tabId) tabId = randomId();
+  return tabId;
 }
 
-/** @type {string|undefined} */
-getLedgerTabId._fallback = undefined;
-
 export function __resetLedgerTabIdForTests() {
-  getLedgerTabId._fallback = undefined;
-  try {
-    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(TAB_KEY);
-  } catch {
-    /* ignore */
-  }
+  tabId = null;
 }

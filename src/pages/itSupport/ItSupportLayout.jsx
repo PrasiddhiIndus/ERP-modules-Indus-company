@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
   ClipboardList,
@@ -26,9 +26,12 @@ import {
   supportTypePath,
 } from "./itSupportConstants";
 import {
+  countUnreadNotifications,
   createItSupportRefreshScheduler,
   listNotifications,
+  markAllNotificationsRead,
   markNotificationRead,
+  markTicketViewed,
   subscribeItSupportRealtime,
 } from "./itSupportApi";
 import { SupportTypeProvider, useSupportType } from "./SupportTypeContext";
@@ -49,11 +52,11 @@ const primaryTabClass = (active) =>
 
 function secondaryPath(supportType, key) {
   if (key === "my") return `${IT_SUPPORT_BASE}/my`;
-  if (key === "masters") return `${IT_SUPPORT_BASE}/masters`;
   if (key === "reports") return `${IT_SUPPORT_BASE}/reports`;
   if (key === "dashboard") return supportTypePath(supportType);
   if (key === "raise") return supportTypePath(supportType, "raise");
   if (key === "queue") return supportTypePath(supportType, "queue");
+  if (key === "masters") return supportTypePath(supportType, "masters");
   return supportTypePath(supportType);
 }
 
@@ -68,6 +71,7 @@ function ItSupportChrome() {
     [userProfile, supportType]
   );
   const [notifs, setNotifs] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(null);
   const [bellOpen, setBellOpen] = useState(false);
 
   const visibleSupportTypes = useMemo(() => {
@@ -106,8 +110,12 @@ function ItSupportChrome() {
   const loadNotifs = useCallback(async () => {
     if (!user?.id) return;
     try {
-      const rows = await listNotifications({ userId: user.id, limit: 20 });
+      const [rows, unread] = await Promise.all([
+        listNotifications({ userId: user.id, limit: 30 }),
+        countUnreadNotifications(),
+      ]);
       setNotifs(rows);
+      setUnreadCount(typeof unread === "number" ? unread : rows.filter((n) => !n.is_read).length);
     } catch {
       /* bell is best-effort */
     }
@@ -121,12 +129,15 @@ function ItSupportChrome() {
       includeNotifications: true,
     });
     const onFocus = () => scheduler.schedule();
+    const onViewed = () => scheduler.schedule();
     window.addEventListener("focus", onFocus);
+    window.addEventListener("it-support-notifications-refresh", onViewed);
     const t = setInterval(loadNotifs, 120_000);
     return () => {
       scheduler.cancel();
       unsub();
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("it-support-notifications-refresh", onViewed);
       clearInterval(t);
     };
   }, [loadNotifs]);
@@ -151,7 +162,49 @@ function ItSupportChrome() {
     userProfile,
   ]);
 
-  const unread = notifs.filter((n) => !n.is_read).length;
+  const unread =
+    typeof unreadCount === "number" ? unreadCount : notifs.filter((n) => !n.is_read).length;
+
+  const openNotification = async (n) => {
+    const ticketUnread = n?.ticket_id
+      ? notifs.filter((x) => x.ticket_id === n.ticket_id && !x.is_read).length
+      : n && !n.is_read
+        ? 1
+        : 0;
+    if (ticketUnread > 0) {
+      try {
+        if (n.ticket_id) {
+          await markTicketViewed(n.ticket_id);
+          setNotifs((prev) =>
+            prev.map((x) => (x.ticket_id === n.ticket_id ? { ...x, is_read: true } : x))
+          );
+        } else {
+          await markNotificationRead(n.id);
+          setNotifs((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
+        }
+        setUnreadCount((c) =>
+          typeof c === "number" ? Math.max(0, c - ticketUnread) : Math.max(0, unread - ticketUnread)
+        );
+      } catch {
+        /* ignore */
+      }
+    }
+    setBellOpen(false);
+    if (n?.ticket_id) {
+      navigate(`${IT_SUPPORT_BASE}/tickets/${n.ticket_id}`);
+    }
+    loadNotifs();
+  };
+
+  const clearAllNotifs = async () => {
+    try {
+      await markAllNotificationsRead();
+      setNotifs((prev) => prev.map((x) => ({ ...x, is_read: true })));
+      setUnreadCount(0);
+    } catch {
+      /* ignore */
+    }
+  };
 
   const switchSupportType = (nextType) => {
     const type = normalizeSupportType(nextType);
@@ -162,7 +215,6 @@ function ItSupportChrome() {
     const shared =
       pathname.startsWith(`${IT_SUPPORT_BASE}/my`) ||
       pathname.startsWith(`${IT_SUPPORT_BASE}/tickets/`) ||
-      pathname.startsWith(`${IT_SUPPORT_BASE}/masters`) ||
       pathname.startsWith(`${IT_SUPPORT_BASE}/reports`);
     if (shared) return;
     const rest = pathname.replace(/^\/app\/it-support\/(software|hardware)/, "") || "";
@@ -173,6 +225,10 @@ function ItSupportChrome() {
     if ((rest === "/queue" || rest.startsWith("/queue?")) && nextAccess.canQueue) {
       const qs = rest.includes("?") ? rest.slice(rest.indexOf("?")) : window.location.search || "";
       navigate(`${supportTypePath(type, "queue")}${qs}`);
+      return;
+    }
+    if ((rest === "/masters" || rest.startsWith("/masters?")) && nextAccess.canMasters) {
+      navigate(supportTypePath(type, "masters"));
       return;
     }
     if (nextAccess.canDashboard) {
@@ -205,6 +261,15 @@ function ItSupportChrome() {
   if (pathname === `${IT_SUPPORT_BASE}/queue` || pathname.startsWith(`${IT_SUPPORT_BASE}/queue?`)) {
     const qs = pathname.includes("?") ? pathname.slice(pathname.indexOf("?")) : window.location.search;
     return <Navigate to={`${supportTypePath(supportType, "queue")}${qs}`} replace />;
+  }
+  // Legacy shared masters → section-scoped masters
+  if (pathname === `${IT_SUPPORT_BASE}/masters` || pathname.startsWith(`${IT_SUPPORT_BASE}/masters?`)) {
+    const preferred =
+      (resolveSupportTypeAccess(userProfile, supportType).canMasters && supportType)
+      || (moduleAccess.software.canMasters && "software")
+      || (moduleAccess.hardware.canMasters && "hardware")
+      || supportType;
+    return <Navigate to={supportTypePath(preferred, "masters")} replace />;
   }
 
   // Block hardware routes when the user has no hardware grant.
@@ -246,8 +311,17 @@ function ItSupportChrome() {
             </button>
             {bellOpen ? (
               <div className="absolute right-0 mt-1 w-80 max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg z-20">
-                <div className="px-3 py-2 border-b border-slate-100 text-xs font-semibold text-slate-600">
-                  Notifications
+                <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-600">Notifications</span>
+                  {unread > 0 ? (
+                    <button
+                      type="button"
+                      className="text-[11px] font-medium text-accent hover:underline"
+                      onClick={clearAllNotifs}
+                    >
+                      Mark all read
+                    </button>
+                  ) : null}
                 </div>
                 {notifs.length === 0 ? (
                   <p className="px-3 py-4 text-sm text-slate-500">No notifications yet.</p>
@@ -260,31 +334,26 @@ function ItSupportChrome() {
                           className={`w-full text-left px-3 py-2.5 hover:bg-slate-50 ${
                             n.is_read ? "opacity-70" : ""
                           }`}
-                          onClick={async () => {
-                            if (!n.is_read) {
-                              try {
-                                await markNotificationRead(n.id);
-                                setNotifs((prev) =>
-                                  prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x))
-                                );
-                              } catch {
-                                /* ignore */
-                              }
-                            }
-                            setBellOpen(false);
-                          }}
+                          onClick={() => openNotification(n)}
                         >
-                          <p className="text-sm font-medium text-ink">{n.title}</p>
-                          {n.body ? <p className="text-xs text-ink-muted mt-0.5 line-clamp-2">{n.body}</p> : null}
-                          {n.ticket_id ? (
-                            <Link
-                              to={`${IT_SUPPORT_BASE}/tickets/${n.ticket_id}`}
-                              className="text-[11px] text-accent mt-1 inline-block"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              Open ticket
-                            </Link>
-                          ) : null}
+                          <div className="flex items-start gap-2">
+                            {!n.is_read ? (
+                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
+                            ) : (
+                              <span className="mt-1.5 h-1.5 w-1.5 shrink-0" aria-hidden />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className={`text-sm ${n.is_read ? "font-medium text-ink" : "font-semibold text-ink"}`}>
+                                {n.title}
+                              </p>
+                              {n.body ? (
+                                <p className="text-xs text-ink-muted mt-0.5 line-clamp-2">{n.body}</p>
+                              ) : null}
+                              {n.ticket_id ? (
+                                <span className="text-[11px] text-accent mt-1 inline-block">Open ticket</span>
+                              ) : null}
+                            </div>
+                          </div>
                         </button>
                       </li>
                     ))}

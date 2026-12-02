@@ -14,6 +14,12 @@ import {
 } from "../../../components/erpUi";
 import { SITE_TYPES, isValidSiteType } from "../../../lib/siteAttendance/siteTypes";
 import { formatDateDisplay } from "../../../lib/siteAttendance/dateFormat";
+import { resolveNhPhFactor } from "../../../lib/siteAttendance/attendanceRules";
+
+/** Blank → 1; 0 stays 0 (Site Master NH/PH day factors). */
+function parseNhPhFactorForSave(raw) {
+  return resolveNhPhFactor(raw, 1);
+}
 import {
   DEFAULT_SITE_DESIGNATIONS,
   createSite,
@@ -296,9 +302,9 @@ export default function SiteMasterPage() {
       duty_hours: Number(form.duty_hours) === 12 ? 12 : 8,
       shift_type: shiftType,
       required_duty_per_day: firstDuty ? parseInt(firstDuty.requiredDuty, 10) || null : null,
-      nh_ph_present: parseFloat(form.nh_ph_present) || 1,
-      nh_ph_leave: parseFloat(form.nh_ph_leave) || 1,
-      nh_ph_weekoff: parseFloat(form.nh_ph_weekoff) || 1,
+      nh_ph_present: parseNhPhFactorForSave(form.nh_ph_present),
+      nh_ph_leave: parseNhPhFactorForSave(form.nh_ph_leave),
+      nh_ph_weekoff: parseNhPhFactorForSave(form.nh_ph_weekoff),
       nh_ph_dates: nhPh.filter((x) => x.date),
       site_designations: selected.map((d) => d.designation),
     };
