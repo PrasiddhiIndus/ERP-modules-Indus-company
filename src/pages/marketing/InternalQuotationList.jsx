@@ -11,11 +11,13 @@ import {
 
 import { toast } from "../../lib/toast";
 import { confirmDialog } from "../../lib/dialog";
+import { SortableTh, sortRows } from "./components/tableSort";
 const InternalQuotationList = () => {
   const navigate = useNavigate();
   const [quotations, setQuotations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [tableSort, setTableSort] = useState({ key: "", dir: "asc" });
 
   useEffect(() => {
     fetchQuotationsWithCosting();
@@ -176,20 +178,30 @@ const InternalQuotationList = () => {
             <div className="overflow-x-auto bg-white rounded-lg border border-gray-200 shadow-sm">
               <table className="w-full min-w-[1100px] border-collapse">
                 <thead>
-                  <tr className="bg-gray-50 border-b">
-                    <th className="px-4 py-3 text-center text-sm font-medium text-gray-700 w-11">S.No</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700">Quotation Id</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700">Client Name</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700 min-w-[140px]">Subject</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700 min-w-[180px]">Line Description</th>
-                    <th className="px-4 py-3 text-right text-sm font-medium text-gray-700">Final Amount</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700">Internal Quotation Date</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700">Status</th>
-                    <th className="px-4 py-3 text-center text-sm font-medium text-gray-700">Actions</th>
+                  <tr className="bg-gray-100 border-b border-gray-200">
+                    <th className="px-4 py-3 text-center text-[11px] font-bold uppercase tracking-wider text-gray-800 w-11">S.No</th>
+                    <SortableTh label="Quotation Id" column="number" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left" />
+                    <SortableTh label="Client Name" column="client" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left" />
+                    <SortableTh label="Subject" column="subject" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left min-w-[140px]" />
+                    <SortableTh label="Line Description" column="line" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left min-w-[180px]" />
+                    <SortableTh label="Final Amount" column="amount" sort={tableSort} onSort={setTableSort} align="right" className="px-4 py-3 text-right" />
+                    <SortableTh label="Internal Quotation Date" column="date" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left" />
+                    <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left" />
+                    <th className="px-4 py-3 text-center text-[11px] font-bold uppercase tracking-wider text-gray-800">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredQuotations.map((quotation, idx) => {
+                  {sortRows(filteredQuotations, tableSort, (row, key) => {
+                    const hasInternal = row.subject_title || row.subject;
+                    if (key === "number") return row.quotation_number || "";
+                    if (key === "client") return row.marketing_clients?.client_name || "";
+                    if (key === "subject") return row.subject_title || "";
+                    if (key === "line") return row.subject || "";
+                    if (key === "amount") return Number(row.finalAmount) || 0;
+                    if (key === "date") return (hasInternal && row.updated_at) ? row.updated_at : (row.created_at || "");
+                    if (key === "status") return hasInternal ? "Saved" : (row.status || "Sent");
+                    return "";
+                  }).map((quotation, idx) => {
                     const hasInternalQuotation = quotation.subject_title || quotation.subject;
                     const internalQuotationDate = hasInternalQuotation && quotation.updated_at 
                       ? quotation.updated_at 

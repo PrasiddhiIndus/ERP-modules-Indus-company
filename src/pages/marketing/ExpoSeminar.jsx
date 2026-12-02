@@ -9,10 +9,24 @@ import { fetchActiveEmployeesForDropdown } from '../../utils/employeeDirectory';
 import FormDateInput from "../../components/FormDateInput";
 import { toast } from '../../lib/toast';
 import { confirmDialog } from "../../lib/dialog";
+import { SortableTh, sortRows } from "./components/tableSort";
 
+
+function visitSortValue(row, key) {
+  if (key === "client") return row.client_name || "";
+  if (key === "company") return row.company_name || "";
+  if (key === "location") return row.site_location || "";
+  if (key === "designation") return row.designation || "";
+  if (key === "date") return row.visit_date || "";
+  if (key === "amount") return Number(row.total_expense) || 0;
+  if (key === "status") return row.status || "";
+  return "";
+}
 
 const ExpoSeminar = () => {
   const [expos, setExpos] = useState([]);
+  const [eventSort, setEventSort] = useState({ key: "", dir: "asc" });
+  const [visitSort, setVisitSort] = useState({ key: "", dir: "asc" });
   const [visitors, setVisitors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -766,19 +780,27 @@ const ExpoSeminar = () => {
             ) : (
               <div className="overflow-x-auto -mx-3 sm:mx-0">
                 <table className="w-full min-w-[800px]">
-                  <thead className="bg-gray-50 border-b">
+                  <thead className="bg-gray-100 border-b border-gray-200">
                     <tr>
-                      <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase">Event Name</th>
-                      <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase">Event Type</th>
-                      <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase hidden md:table-cell">Start Date</th>
-                      <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase hidden md:table-cell">End Date</th>
-                      <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase hidden lg:table-cell">Location</th>
-                      <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase hidden lg:table-cell">City</th>
+                      <SortableTh label="Event Name" column="name" sort={eventSort} onSort={setEventSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                      <SortableTh label="Event Type" column="type" sort={eventSort} onSort={setEventSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                      <SortableTh label="Start Date" column="start" sort={eventSort} onSort={setEventSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 hidden md:table-cell" />
+                      <SortableTh label="End Date" column="end" sort={eventSort} onSort={setEventSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 hidden md:table-cell" />
+                      <SortableTh label="Location" column="location" sort={eventSort} onSort={setEventSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 hidden lg:table-cell" />
+                      <SortableTh label="City" column="city" sort={eventSort} onSort={setEventSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 hidden lg:table-cell" />
                       <th className="px-3 sm:px-6 py-2 sm:py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-200">
-                    {expos.map((expo) => (
+                    {sortRows(expos, eventSort, (row, key) => {
+                      if (key === "name") return row.event_name || "";
+                      if (key === "type") return row.event_type || "";
+                      if (key === "start") return row.start_date || "";
+                      if (key === "end") return row.end_date || "";
+                      if (key === "location") return row.location || "";
+                      if (key === "city") return row.city || "";
+                      return "";
+                    }).map((expo) => (
                       <tr key={expo.id} className="hover:bg-gray-50">
                         <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm font-medium text-gray-900">{expo.event_name}</td>
                         <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm text-gray-500">{expo.event_type}</td>
@@ -877,7 +899,7 @@ const ExpoSeminar = () => {
                   <p>No site visits found. Click "New Site Visit" to add one.</p>
                 </div>
               ) : (
-                siteVisits.map((visit, index) => (
+                sortRows(siteVisits, visitSort, visitSortValue).map((visit, index) => (
                   <div key={visit.id} className="bg-white border-2 border-gray-200 rounded-lg p-4 shadow-sm hover:shadow-md transition-shadow">
                     <div className="flex justify-between items-start mb-3">
                       <div className="flex items-center space-x-2">
@@ -951,14 +973,14 @@ const ExpoSeminar = () => {
               <div className="inline-block min-w-full align-middle">
                 <table className="min-w-full border-collapse text-xs">
                   <thead>
-                    <tr className="bg-gradient-to-r from-gray-50 to-gray-100 border-b-2 border-gray-300">
-                      <th className="px-2 py-2 text-left text-xs font-bold text-gray-700 uppercase tracking-wider border-r border-gray-300">Client Name</th>
-                      <th className="px-2 py-2 text-left text-xs font-bold text-gray-700 uppercase tracking-wider border-r border-gray-300">Company Name</th>
-                      <th className="px-2 py-2 text-left text-xs font-bold text-gray-700 uppercase tracking-wider border-r border-gray-300">Location</th>
-                      <th className="px-2 py-2 text-left text-xs font-bold text-gray-700 uppercase tracking-wider border-r border-gray-300">Designation</th>
-                      <th className="px-2 py-2 text-left text-xs font-bold text-gray-700 uppercase tracking-wider border-r border-gray-300">Visit Date</th>
-                      <th className="px-2 py-2 text-right text-xs font-bold text-gray-700 uppercase tracking-wider border-r border-gray-300 bg-purple-50">Total Amount</th>
-                      <th className="px-2 py-2 text-center text-xs font-bold text-gray-700 uppercase tracking-wider border-r border-gray-300">Approved Status</th>
+                    <tr className="bg-gray-100 border-b border-gray-200">
+                      <SortableTh label="Client Name" column="client" sort={visitSort} onSort={setVisitSort} className="px-2 py-2 text-left text-xs font-bold text-gray-700 border-r border-gray-300" />
+                      <SortableTh label="Company Name" column="company" sort={visitSort} onSort={setVisitSort} className="px-2 py-2 text-left text-xs font-bold text-gray-700 border-r border-gray-300" />
+                      <SortableTh label="Location" column="location" sort={visitSort} onSort={setVisitSort} className="px-2 py-2 text-left text-xs font-bold text-gray-700 border-r border-gray-300" />
+                      <SortableTh label="Designation" column="designation" sort={visitSort} onSort={setVisitSort} className="px-2 py-2 text-left text-xs font-bold text-gray-700 border-r border-gray-300" />
+                      <SortableTh label="Visit Date" column="date" sort={visitSort} onSort={setVisitSort} className="px-2 py-2 text-left text-xs font-bold text-gray-700 border-r border-gray-300" />
+                      <SortableTh label="Total Amount" column="amount" sort={visitSort} onSort={setVisitSort} align="right" className="px-2 py-2 text-right text-xs font-bold text-gray-700 border-r border-gray-300 bg-purple-50" />
+                      <SortableTh label="Approved Status" column="status" sort={visitSort} onSort={setVisitSort} align="center" className="px-2 py-2 text-center text-xs font-bold text-gray-700 border-r border-gray-300" />
                       <th className="px-2 py-2 text-center text-xs font-bold text-gray-700 uppercase tracking-wider sticky right-0 bg-gradient-to-r from-gray-50 to-gray-100 z-10">Actions</th>
                     </tr>
                   </thead>
@@ -973,7 +995,7 @@ const ExpoSeminar = () => {
                         </td>
                       </tr>
                     ) : (
-                      siteVisits.map((visit) => (
+                      sortRows(siteVisits, visitSort, visitSortValue).map((visit) => (
                         <tr key={visit.id} className="hover:bg-purple-50 transition-colors">
                           <td className="px-2 py-2 whitespace-nowrap text-xs font-medium text-gray-900 border-r border-gray-200">
                             <div className="max-w-[120px] truncate" title={visit.client_name || '-'}>

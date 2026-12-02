@@ -11,6 +11,7 @@ import FormDateInput from "../../components/FormDateInput";
 
 import { toast } from "../../lib/toast";
 import { confirmDialog } from "../../lib/dialog";
+import { SortableTh, sortRows } from "./components/tableSort";
 
 function quotationsForContext(quotations, enquiryId, clientId) {
   if (enquiryId) {
@@ -266,6 +267,7 @@ function contractToForm(contract) {
 const PurchaseOrders = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [contracts, setContracts] = useState([]);
+  const [tableSort, setTableSort] = useState({ key: "", dir: "asc" });
   const [quotations, setQuotations] = useState([]);
   const [enquiries, setEnquiries] = useState([]);
   const [clients, setClients] = useState([]);
@@ -668,23 +670,34 @@ const PurchaseOrders = () => {
           ) : (
             <div className="overflow-x-auto -mx-3 sm:mx-0">
               <table className="w-full min-w-[1000px]">
-                <thead className="bg-gray-50 border-b">
+                <thead className="bg-gray-100 border-b border-gray-200">
                   <tr>
                     <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase w-11">S.No</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase">Contract #</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase">PO Number</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase hidden md:table-cell">PO Date</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase hidden lg:table-cell">Quotation #</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase">Client</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase">Business Category</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase">PO Value</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase hidden xl:table-cell">Awarded Date</th>
+                    <SortableTh label="Contract #" column="contract" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                    <SortableTh label="PO Number" column="po" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                    <SortableTh label="PO Date" column="poDate" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 hidden md:table-cell" />
+                    <SortableTh label="Quotation #" column="quote" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 hidden lg:table-cell" />
+                    <SortableTh label="Client" column="client" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                    <SortableTh label="Business Category" column="category" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                    <SortableTh label="PO Value" column="value" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                    <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                    <SortableTh label="Awarded Date" column="awarded" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 hidden xl:table-cell" />
                     <th className="px-3 sm:px-6 py-2 sm:py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
-                  {contracts.map((contract, idx) => (
+                  {sortRows(contracts, tableSort, (row, key) => {
+                    if (key === "contract") return row.contract_number || "";
+                    if (key === "po") return row.po_number || "";
+                    if (key === "poDate") return row.po_date || "";
+                    if (key === "quote") return quotationNumberForContract(row, quotations);
+                    if (key === "client") return row.marketing_clients?.client_name || "";
+                    if (key === "category") return row.business_category || "";
+                    if (key === "value") return Number(row.po_value) || 0;
+                    if (key === "status") return row.status || "";
+                    if (key === "awarded") return row.awarded_date || "";
+                    return "";
+                  }).map((contract, idx) => (
                     <tr key={contract.id} className="hover:bg-gray-50">
                       <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm text-center tabular-nums text-gray-600">{idx + 1}</td>
                       <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm font-medium text-gray-900">

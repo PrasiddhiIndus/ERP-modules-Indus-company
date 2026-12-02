@@ -16,12 +16,14 @@ import {
   clientFormAfterNameEdit,
 } from './lib/clientContacts';
 import { confirmDialog } from "../../lib/dialog";
+import { SortableTh, sortRows } from "./components/tableSort";
 
 const ClientMaster = () => {
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [tableSort, setTableSort] = useState({ key: "", dir: "asc" });
   const itemsPerPage = 20;
   const [totalCount, setTotalCount] = useState(0);
   const [showForm, setShowForm] = useState(false);
@@ -323,20 +325,28 @@ const ClientMaster = () => {
           ) : (
             <div className="overflow-x-auto -mx-3 sm:mx-0">
               <table className="w-full min-w-[800px]">
-                <thead className="bg-gray-50 border-b">
+                <thead className="bg-gray-100 border-b border-gray-200">
                   <tr>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider w-11">S.No</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Client Name</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Industry</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">City</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">State</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Contact people</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider hidden lg:table-cell">Emails</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-[11px] font-bold uppercase tracking-wider text-gray-800 w-11">S.No</th>
+                    <SortableTh label="Client Name" column="name" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left" />
+                    <SortableTh label="Industry" column="industry" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left" />
+                    <SortableTh label="City" column="city" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left" />
+                    <SortableTh label="State" column="state" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left" />
+                    <SortableTh label="Contact people" column="people" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left" />
+                    <SortableTh label="Emails" column="emails" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left hidden lg:table-cell" />
+                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-right text-[11px] font-bold uppercase tracking-wider text-gray-800">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
-                  {clients.map((client, idx) => {
+                  {sortRows(clients, tableSort, (row, key) => {
+                    if (key === "name") return row.client_name || "";
+                    if (key === "industry") return row.industry || "";
+                    if (key === "city") return row.city || "";
+                    if (key === "state") return row.state || "";
+                    if (key === "people") return formatPersonsSummary(row).map((person) => person.name).filter(Boolean).join(", ");
+                    if (key === "emails") return parseStringList(row.contact_emails).join(", ") || row.contact_email || "";
+                    return "";
+                  }).map((client, idx) => {
                     const people = formatPersonsSummary(client);
                     return (
                     <tr key={client.id} className="hover:bg-gray-50">

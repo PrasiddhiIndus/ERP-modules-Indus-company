@@ -21,11 +21,88 @@ import {
   AreaTrendChart,
   DonutChart,
   RadialScoreChart,
-  sparkFromValue,
-  bucketByDay,
   countByKey,
   CHART_SERIES,
 } from '../../components/charts/DashboardCharts';
+
+function isoDay(offset = 0, from = new Date()) {
+  const date = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+  date.setDate(date.getDate() + offset);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function dayKey(value) {
+  const match = String(value || "").match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : "";
+}
+
+function shortDayLabel(key) {
+  const [, month, day] = String(key || "").split("-");
+  return month && day ? `${day}/${month}` : key;
+}
+
+function weekStart(key) {
+  const [year, month, day] = key.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  const weekday = date.getDay();
+  date.setDate(date.getDate() - (weekday === 0 ? 6 : weekday - 1));
+  return isoDay(0, date);
+}
+
+function daysBetween(start, end) {
+  const [ys, ms, ds] = start.split("-").map(Number);
+  const [ye, me, de] = end.split("-").map(Number);
+  const cursor = new Date(ys, ms - 1, ds);
+  const last = new Date(ye, me - 1, de);
+  const keys = [];
+  while (cursor <= last && keys.length < 400) {
+    keys.push(isoDay(0, cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return keys;
+}
+
+function countTick(value) {
+  return String(Math.round(Number(value) || 0));
+}
+
+function inrCompact(value) {
+  const amount = Math.round(Number(value) || 0);
+  return `₹${amount.toLocaleString("en-IN")}`;
+}
+
+function quotationBaseNumber(quotationNumber) {
+  return String(quotationNumber || "").split("/R")[0];
+}
+
+function quotationFamilies(quotations) {
+  const families = new Map();
+  (quotations || []).forEach((quotation) => {
+    const base = quotationBaseNumber(quotation.quotation_number) || String(quotation.id);
+    if (!families.has(base)) families.set(base, []);
+    families.get(base).push(quotation);
+  });
+  return families;
+}
+
+function purchaseOrdersForQuotations(quotations, contracts, linkedQuotes) {
+  const byId = new Map();
+  (contracts || []).forEach((contract) => {
+    if (contract?.quotation_id && !byId.has(contract.quotation_id)) byId.set(contract.quotation_id, contract);
+  });
+  const known = new Map();
+  [...(quotations || []), ...(linkedQuotes || [])].forEach((quotation) => {
+    if (quotation?.id) known.set(quotation.id, quotation);
+  });
+  const families = quotationFamilies(quotations);
+  return [...families.entries()].map(([base, members]) => {
+    const related = [...known.values()].filter((quotation) => quotationBaseNumber(quotation.quotation_number) === base || members.some((item) => item.id === quotation.id));
+    const purchaseOrder = related.map((quotation) => byId.get(quotation.id)).find(Boolean) || null;
+    return purchaseOrder ? { base, quotations: members, purchaseOrder } : null;
+  }).filter(Boolean);
+}
 
 // Rupee Icon Component
 const RupeeIcon = ({ className = '' }) => {
@@ -63,10 +140,24 @@ const MarketingDashboard = () => {
   const [revisionNotifications, setRevisionNotifications] = useState([]);
   const [siteVisitNotifications, setSiteVisitNotifications] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [chartSeries, setChartSeries] = useState({
+    start: "",
+    end: "",
+    enquiries: [],
+    quotations: [],
+    quotedEnquiryIds: [],
+    contractQuoteIds: [],
+    contracts: [],
+    linkedQuotes: [],
+    clients: [],
+    products: [],
+  });
+  const [loadingCharts, setLoadingCharts] = useState(true);
 
   useEffect(() => {
     fetchStats();
     fetchEnquiriesInRange();
+    fetchChartSeries();
     fetchRevisionNotifications();
     fetchSiteVisitNotifications();
     
@@ -126,6 +217,91 @@ const MarketingDashboard = () => {
     } catch (error) {
       console.error('Error fetching stats:', error);
       setLoading(false);
+    }
+  };
+
+  const fetchChartSeries = async () => {
+    const end = dateRange.endDate || isoDay(0);
+    const start = dateRange.startDate || isoDay(-29);
+    const from = start <= end ? start : end;
+    const to = start <= end ? end : start;
+    setLoadingCharts(true);
+    try {
+      const [enquiries, quotations, clients, products] = await Promise.all([
+        supabase
+          .from("marketing_enquiries")
+          .select("id, enquiry_number, enquiry_date, status, estimated_value")
+          .gte("enquiry_date", from)
+          .lte("enquiry_date", to)
+          .order("enquiry_date", { ascending: true })
+          .limit(5000),
+        supabase
+          .from("marketing_quotations")
+          .select("id, quotation_number, quotation_date, status, enquiry_id, total_amount")
+          .gte("quotation_date", from)
+          .lte("quotation_date", to)
+          .order("quotation_date", { ascending: true })
+          .limit(5000),
+        supabase.from("marketing_clients").select("created_at").gte("created_at", `${from}T00:00:00`).lte("created_at", `${to}T23:59:59`).limit(5000),
+        supabase.from("marketing_products").select("created_at").gte("created_at", `${from}T00:00:00`).lte("created_at", `${to}T23:59:59`).limit(5000),
+      ]);
+      if (enquiries.error) console.error("Marketing enquiries chart", enquiries.error);
+      if (quotations.error) console.error("Marketing quotations chart", quotations.error);
+      const enquiryIds = enquiries.error ? [] : (enquiries.data || []).map((row) => row.id).filter(Boolean);
+      const quotedEnquiryIds = [];
+      for (let index = 0; index < enquiryIds.length; index += 100) {
+        const chunk = enquiryIds.slice(index, index + 100);
+        const linked = await supabase.from("marketing_quotations").select("enquiry_id").in("enquiry_id", chunk);
+        if (linked.error) {
+          console.error("Marketing quoted enquiries", linked.error);
+          break;
+        }
+        (linked.data || []).forEach((row) => {
+          if (row.enquiry_id) quotedEnquiryIds.push(row.enquiry_id);
+        });
+      }
+      const periodQuotes = quotations.error ? [] : quotations.data || [];
+      const bases = [...new Set(periodQuotes.map((row) => quotationBaseNumber(row.quotation_number)).filter(Boolean))];
+      const linkedQuotes = [];
+      for (let index = 0; index < bases.length; index += 40) {
+        const chunk = bases.slice(index, index + 40);
+        const filter = chunk.map((base) => `quotation_number.eq.${base},quotation_number.like.${base}/R%`).join(",");
+        const linked = await supabase.from("marketing_quotations").select("id, quotation_number").or(filter).limit(2000);
+        if (linked.error) {
+          console.error("Marketing quotation revisions", linked.error);
+          break;
+        }
+        linkedQuotes.push(...(linked.data || []));
+      }
+      const quoteIds = [...new Set([...periodQuotes, ...linkedQuotes].map((row) => row.id).filter(Boolean))];
+      const contractRows = [];
+      for (let index = 0; index < quoteIds.length; index += 100) {
+        const chunk = quoteIds.slice(index, index + 100);
+        const linked = await supabase
+          .from("marketing_contracts")
+          .select("id, quotation_id, po_number, po_date, po_value, contract_number")
+          .in("quotation_id", chunk);
+        if (linked.error) {
+          console.error("Marketing purchase orders", linked.error);
+          break;
+        }
+        contractRows.push(...(linked.data || []).filter((row) => row.quotation_id));
+      }
+      setChartSeries({
+        start: from,
+        end: to,
+        enquiries: enquiries.error ? [] : enquiries.data || [],
+        quotations: quotations.error ? [] : quotations.data || [],
+        quotedEnquiryIds,
+        contracts: contractRows,
+        linkedQuotes,
+        clients: clients.error ? [] : clients.data || [],
+        products: products.error ? [] : products.data || [],
+      });
+    } catch (error) {
+      console.error("Error fetching marketing chart data", error);
+    } finally {
+      setLoadingCharts(false);
     }
   };
 
@@ -356,41 +532,110 @@ const MarketingDashboard = () => {
     },
   ];
 
-  // Enquiry trend: bucket the currently loaded enquiry list by day when a date
-  // range is selected, otherwise derive a gentle trend from the running total.
-  const enquiryTrendData = useMemo(() => {
-    if (enquiriesInRange.length > 0) {
-      return bucketByDay(enquiriesInRange, 'enquiry_date', 14);
-    }
-    return sparkFromValue(stats.totalEnquiries, 14).map((v, i) => ({ name: `D${i + 1}`, value: v }));
-  }, [enquiriesInRange, stats.totalEnquiries]);
+  const periodLabel = chartSeries.start && chartSeries.end
+    ? `${formatDateDdMmYyyy(chartSeries.start)} to ${formatDateDdMmYyyy(chartSeries.end)}`
+    : "Last 30 days";
 
-  // Status mix: from the loaded enquiries when available, otherwise fall back
-  // to the overall KPI breakdown.
+  const bucketRows = (rows, dateField) => {
+    const start = chartSeries.start;
+    const end = chartSeries.end;
+    if (!start || !end) return [];
+    const span = daysBetween(start, end);
+    const weekly = span.length > 31;
+    const cells = new Map();
+    const ensure = (key) => {
+      if (!cells.has(key)) {
+        cells.set(key, {
+          name: shortDayLabel(key),
+          fullName: weekly ? `Week of ${formatDateDdMmYyyy(key)}` : formatDateDdMmYyyy(key),
+          value: 0,
+          amount: 0,
+        });
+      }
+      return cells.get(key);
+    };
+    if (!weekly) span.forEach(ensure);
+    (rows || []).forEach((row) => {
+      const key = dayKey(row?.[dateField] || row?.created_at);
+      if (!key || key < start || key > end) return;
+      const bucket = weekly ? weekStart(key) : key;
+      const cell = ensure(bucket);
+      cell.value += 1;
+      cell.amount += Number(row.estimated_value) || 0;
+    });
+    return [...cells.values()].map((cell) => ({
+      ...cell,
+      _hint: cell.value
+        ? `${cell.value} ${cell.value === 1 ? "enquiry was" : "enquiries were"} received ${weekly ? "in this week" : "on this date"}${cell.amount ? `. Estimated value ${inrCompact(cell.amount)}` : ""}.`
+        : "No enquiries on this date",
+    }));
+  };
+
+  const enquiryTrendData = useMemo(
+    () => bucketRows(chartSeries.enquiries, "enquiry_date"),
+    [chartSeries]
+  );
+  const quotationSpark = useMemo(
+    () => bucketRows(chartSeries.quotations, "quotation_date").map((row) => row.value),
+    [chartSeries]
+  );
+  const clientSpark = useMemo(
+    () => bucketRows(chartSeries.clients, "created_at").map((row) => row.value),
+    [chartSeries]
+  );
+  const productSpark = useMemo(
+    () => bucketRows(chartSeries.products, "created_at").map((row) => row.value),
+    [chartSeries]
+  );
+
   const statusMixData = useMemo(() => {
-    if (enquiriesInRange.length > 0) {
-      return countByKey(enquiriesInRange, (r) => r.status || 'Other');
-    }
-    return [
-      { name: 'Enquiries', value: stats.totalEnquiries },
-      { name: 'Quotations', value: stats.totalQuotations },
-      { name: 'Clients', value: stats.totalClients },
-      { name: 'Products', value: stats.totalProducts },
-    ];
-  }, [enquiriesInRange, stats]);
+    const rows = countByKey(chartSeries.enquiries, (row) => row.status || "Not set");
+    const total = rows.reduce((sum, row) => sum + row.value, 0);
+    return rows.map((row) => ({
+      ...row,
+      fullName: `${row.name} enquiries`,
+      _hint: total ? `${Math.round((row.value / total) * 100)}% of ${total} enquiries in this period` : "No enquiries in this period",
+    }));
+  }, [chartSeries.enquiries]);
 
+  const quotedEnquiryCount = useMemo(
+    () => new Set(chartSeries.quotedEnquiryIds).size,
+    [chartSeries.quotedEnquiryIds]
+  );
+
+  const quotationFamilyCount = useMemo(
+    () => quotationFamilies(chartSeries.quotations).size,
+    [chartSeries.quotations]
+  );
+  const wonQuotations = useMemo(
+    () => purchaseOrdersForQuotations(chartSeries.quotations, chartSeries.contracts, chartSeries.linkedQuotes),
+    [chartSeries.quotations, chartSeries.contracts, chartSeries.linkedQuotes]
+  );
+  const wonQuotationCount = wonQuotations.length;
+  const wonValue = wonQuotations.reduce((sum, row) => sum + (Number(row.purchaseOrder?.po_value) || 0), 0);
+
+  const enquiryCount = chartSeries.enquiries.length;
+  const quotedShare = enquiryCount ? Math.round((quotedEnquiryCount / enquiryCount) * 100) : 0;
+  const wonShare = quotationFamilyCount ? Math.round((wonQuotationCount / quotationFamilyCount) * 100) : 0;
   const conversionScore = {
-    value: stats.totalQuotations,
-    max: Math.max(stats.totalEnquiries, 1),
+    value: quotedEnquiryCount,
+    max: Math.max(enquiryCount, 1),
+    label: enquiryCount ? `${quotedEnquiryCount} of ${enquiryCount}` : "No enquiries",
+    hint: enquiryCount
+      ? `${quotedEnquiryCount} of ${enquiryCount} enquiries in this period have a quotation. That is ${quotedShare}%.`
+      : "No enquiries in this period.",
   };
-
   const businessConversion = {
-    value: stats.convertedQuotations,
-    max: Math.max(stats.totalQuotations, 1),
-    label: stats.totalQuotations
-      ? `${stats.convertedQuotations} / ${stats.totalQuotations}`
-      : 'No quotations',
+    value: wonQuotationCount,
+    max: Math.max(quotationFamilyCount, 1),
+    label: quotationFamilyCount ? `${wonQuotationCount} of ${quotationFamilyCount}` : "No quotations",
+    hint: quotationFamilyCount
+      ? `${wonQuotationCount} of ${quotationFamilyCount} quotations dated in this period became a purchase order. Revisions of the same quotation count once. That is ${wonShare}%${wonValue ? `. Purchase order value ${inrCompact(wonValue)}` : ""}.`
+      : "No quotations dated in this period.",
   };
+  const enquiryAxis = daysBetween(chartSeries.start || isoDay(-29), chartSeries.end || isoDay(0)).length > 31
+    ? "Week starting"
+    : "Enquiry date";
 
   return (
     <div className="w-full min-h-screen overflow-y-auto bg-gradient-to-b from-slate-50/70 to-white px-4 sm:px-6 py-6">
@@ -560,7 +805,12 @@ const MarketingDashboard = () => {
             label={card.title}
             value={card.value}
             sub={card.subtitle}
-            series={sparkFromValue(card.raw)}
+            series={
+              card.title === "Total enquiries" ? enquiryTrendData.map((row) => row.value)
+              : card.title === "Total quotations" ? quotationSpark
+              : card.title === "Total clients" ? clientSpark
+              : productSpark
+            }
             color={card.color}
           />
         ))}
@@ -570,42 +820,56 @@ const MarketingDashboard = () => {
       <div className="max-w-6xl mx-auto grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6 items-stretch">
         <ChartPanel
           title="Enquiry trend"
-          subtitle={enquiriesInRange.length > 0 ? 'Selected date range' : 'Indicative, based on total enquiries'}
+          subtitle={loadingCharts ? "Loading enquiries" : `${periodLabel} · enquiries received, from Enquiry master`}
           className="h-full"
-          height={200}
+          height={240}
         >
           <AreaTrendChart
             data={enquiryTrendData}
-            series={[{ key: 'value', name: 'Enquiries', color: CHART_SERIES[0] }]}
-            height={200}
-            yAxisWidth={36}
+            series={[{ key: "value", name: "Enquiries received", color: CHART_SERIES[0] }]}
+            height={210}
+            yAxisWidth={78}
+            xAxisLabel={enquiryAxis}
+            yAxisLabel="Number of enquiries"
+            yTickFormatter={countTick}
+            formatter={(value) => `${value} ${Number(value) === 1 ? "enquiry" : "enquiries"}`}
           />
         </ChartPanel>
         <ChartPanel
-          title="Enquiry mix"
-          subtitle={enquiriesInRange.length > 0 ? 'By status' : 'By record type'}
+          title="Enquiries by status"
+          subtitle={loadingCharts ? "Loading enquiries" : `${periodLabel} · share of enquiries by status`}
           className="h-full"
-          height={200}
+          height={220}
         >
-          <DonutChart data={statusMixData} centerLabel="Total" height={180} />
+          <DonutChart
+            data={statusMixData}
+            centerLabel="Enquiries"
+            centerValue={enquiryCount}
+            height={180}
+            formatter={(value) => `${value} ${Number(value) === 1 ? "enquiry" : "enquiries"}`}
+          />
         </ChartPanel>
-        <ChartPanel title="Quotation conversion" subtitle="Quotations vs enquiries" className="h-full" height={200}>
+        <ChartPanel title="Enquiries quoted" subtitle={loadingCharts ? "Loading" : `${periodLabel} · share of enquiries that have a quotation`} className="h-full" height={250}>
           <RadialScoreChart
             value={conversionScore.value}
             max={conversionScore.max}
-            label="Conversion"
+            label={conversionScore.label}
+            hint={conversionScore.hint}
             color={CHART_SERIES[1]}
-            height={180}
+            height={156}
           />
+          <p className="mt-1 px-1 text-[11px] leading-snug text-gray-500">{loadingCharts ? "Loading quotations." : conversionScore.hint}</p>
         </ChartPanel>
-        <ChartPanel title="Business conversion" subtitle="Quotations to purchase orders" className="h-full" height={200}>
+        <ChartPanel title="Business conversion" subtitle={loadingCharts ? "Loading" : `${periodLabel} · quotations that became a purchase order`} className="h-full" height={250}>
           <RadialScoreChart
             value={businessConversion.value}
             max={businessConversion.max}
             label={businessConversion.label}
+            hint={businessConversion.hint}
             color={CHART_SERIES[5]}
-            height={180}
+            height={156}
           />
+          <p className="mt-1 px-1 text-[11px] leading-snug text-gray-500">{loadingCharts ? "Loading purchase orders." : businessConversion.hint}</p>
         </ChartPanel>
       </div>
 
