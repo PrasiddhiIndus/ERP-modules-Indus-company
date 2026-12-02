@@ -8,6 +8,7 @@ import ExcelCostingSheet from './components/ExcelCostingSheet';;
 import FormDateInput from "../../components/FormDateInput";
 import { toast } from '../../lib/toast';
 import { confirmDialog } from "../../lib/dialog";
+import { SortableTh, sortRows } from "./components/tableSort";
 
 
 const FollowUpPlanner = () => {
@@ -27,6 +28,8 @@ const FollowUpPlanner = () => {
   const [filter, setFilter] = useState('upcoming'); // 'upcoming', 'all', 'past'
   const [visitFilter, setVisitFilter] = useState('upcoming'); // 'upcoming', 'all', 'past'
   const [searchQuery, setSearchQuery] = useState('');
+  const [tableSort, setTableSort] = useState({ key: "", dir: "asc" });
+  const [visitSort, setVisitSort] = useState({ key: "", dir: "asc" });
   const [visitSearchQuery, setVisitSearchQuery] = useState('');
   const [showRevisionModal, setShowRevisionModal] = useState(false);
   const [selectedFollowUpForRevision, setSelectedFollowUpForRevision] = useState(null);
@@ -816,19 +819,19 @@ const FollowUpPlanner = () => {
           ) : (
             <div className="overflow-x-auto -mx-3 sm:mx-0">
               <table className="w-full min-w-[900px]">
-                <thead className="bg-gray-50 border-b">
+                <thead className="bg-gray-100 border-b border-gray-200">
                   <tr>
                     <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider w-11">S.No</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Enquiry/Quotation</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Follow-up Date</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Current Date</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Remark</th>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                    <SortableTh label="Enquiry/Quotation" column="ref" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                    <SortableTh label="Follow-up Date" column="follow" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                    <SortableTh label="Current Date" column="current" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                    <SortableTh label="Remark" column="remark" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                    <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
                     <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
-                  {followUps.filter(followUp => {
+                  {sortRows(followUps.filter(followUp => {
                     if (!searchQuery) return true;
                     
                     const query = searchQuery.toLowerCase();
@@ -850,6 +853,13 @@ const FollowUpPlanner = () => {
                            status.includes(query) ||
                            followUpDate.includes(query) ||
                            currentDate.includes(query);
+                  }), tableSort, (row, key) => {
+                    if (key === "ref") return row.marketing_enquiries?.enquiry_number || row.marketing_quotations?.quotation_number || "";
+                    if (key === "follow") return row.follow_up_date || "";
+                    if (key === "current") return row.revision_created_date || row.created_at || "";
+                    if (key === "remark") return row.remarks || "";
+                    if (key === "status") return row.computed_status || row.status || "";
+                    return "";
                   }).map((followUp, idx) => (
                     <tr key={followUp.id} className="hover:bg-gray-50 transition-colors">
                       <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm text-center tabular-nums text-gray-600">{idx + 1}</td>
@@ -1092,21 +1102,21 @@ const FollowUpPlanner = () => {
               ) : (
                 <div className="overflow-x-auto -mx-3 sm:mx-0">
                   <table className="w-full min-w-[900px]">
-                    <thead className="bg-gray-50 border-b">
+                    <thead className="bg-gray-100 border-b border-gray-200">
                       <tr>
                         <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider w-11">S.No</th>
-                        <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Visitor Name</th>
-                        <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Company Name</th>
-                        <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Client Name</th>
-                        <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Location</th>
-                        <th className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Visit Date</th>
-                        <th className="px-3 sm:px-6 py-2 sm:py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Total Amount</th>
-                        <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                        <SortableTh label="Visitor Name" column="visitor" sort={visitSort} onSort={setVisitSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                        <SortableTh label="Company Name" column="company" sort={visitSort} onSort={setVisitSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                        <SortableTh label="Client Name" column="client" sort={visitSort} onSort={setVisitSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                        <SortableTh label="Location" column="location" sort={visitSort} onSort={setVisitSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                        <SortableTh label="Visit Date" column="date" sort={visitSort} onSort={setVisitSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
+                        <SortableTh label="Total Amount" column="amount" sort={visitSort} onSort={setVisitSort} align="right" className="px-3 sm:px-6 py-2 sm:py-3 text-right text-xs font-medium text-gray-500" />
+                        <SortableTh label="Status" column="status" sort={visitSort} onSort={setVisitSort} align="center" className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500" />
                         <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
-                      {siteVisits.filter(visit => {
+                      {sortRows(siteVisits.filter(visit => {
                         if (!visitSearchQuery) return true;
                         const query = visitSearchQuery.toLowerCase();
                         return (
@@ -1117,6 +1127,15 @@ const FollowUpPlanner = () => {
                           (visit.visit_date || '').includes(query) ||
                           (visit.status || '').toLowerCase().includes(query)
                         );
+                      }), visitSort, (row, key) => {
+                        if (key === "visitor") return row.visitor_name || "";
+                        if (key === "company") return row.company_name || "";
+                        if (key === "client") return row.client_name || "";
+                        if (key === "location") return row.site_location || "";
+                        if (key === "date") return row.visit_date || "";
+                        if (key === "amount") return Number(row.total_expense || row.total_amount) || 0;
+                        if (key === "status") return row.status || "";
+                        return "";
                       }).map((visit, idx) => {
                         const visitDate = new Date(visit.visit_date);
                         const today = new Date();

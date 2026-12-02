@@ -22,6 +22,7 @@ import {
 } from './utils/workingCostSheets';
 import WorkingCostSheetFilter from './components/WorkingCostSheetFilter';
 import { confirmDialog } from "../../lib/dialog";
+import { SortableTh, sortRows } from "./components/tableSort";
 
 const DOCUMENTS_BUCKET = 'marketing-documents';
 const ENQUIRY_DOCUMENTS_TABLE = 'marketing_enquiry_documents';
@@ -122,6 +123,7 @@ const EnquiryMaster = () => {
     endDate: searchParams.get('endDate') || '',
   });
   const [currentPage, setCurrentPage] = useState(1);
+  const [tableSort, setTableSort] = useState({ key: "", dir: "asc" });
   const [itemsPerPage, setItemsPerPage] = useState(20);
   const [searchQuery, setSearchQuery] = useState('');
   const [costSheetFilter, setCostSheetFilter] = useState('');
@@ -941,17 +943,17 @@ const EnquiryMaster = () => {
                 }
               `}</style>
               <table className="w-full min-w-[1100px] text-xs">
-                <thead className="bg-gradient-to-r from-red-50 to-amber-50 border-b border-red-100">
+                <thead className="bg-gray-100 border-b border-gray-200">
                   <tr>
                     <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider w-11">S.No</th>
-                    <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Enquiry ID</th>
-                    <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Client Name</th>
-                    <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Date</th>
-                    <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Expected Closing Date</th>
-                    <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Estimated Value</th>
-                    <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Working Cost Sheet</th>
-                    <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider">Status</th>
-                    <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider whitespace-nowrap">Enquiry Status</th>
+                    <SortableTh label="Enquiry ID" column="number" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                    <SortableTh label="Client Name" column="client" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                    <SortableTh label="Date" column="date" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                    <SortableTh label="Expected Closing Date" column="closing" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                    <SortableTh label="Estimated Value" column="value" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                    <SortableTh label="Working Cost Sheet" column="sheet" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                    <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} align="center" className="px-3 py-2 text-center text-[11px] font-bold text-gray-700" />
+                    <SortableTh label="Enquiry Status" column="po" sort={tableSort} onSort={setTableSort} align="center" className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 whitespace-nowrap" />
                     <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider">Actions</th>
                   </tr>
                 </thead>
@@ -974,11 +976,22 @@ const EnquiryMaster = () => {
                              poStatus.includes(query);
                     });
                     
+                    const sortedEnquiries = sortRows(filteredEnquiries, tableSort, (row, key) => {
+                      if (key === "number") return row.enquiry_number || "";
+                      if (key === "client") return row.marketing_clients?.client_name || "";
+                      if (key === "date") return row.enquiry_date || "";
+                      if (key === "closing") return row.expected_closing_date || "";
+                      if (key === "value") return Number(row.estimated_value) || 0;
+                      if (key === "sheet") return workingCostSheetLabel(row.cost_sheet_type) || "";
+                      if (key === "status") return row.is_converted_to_quotation ? "Converted to quotation" : "Open";
+                      if (key === "po") return row.enquiryPoStatus === "Closed" ? "Closed" : "Open";
+                      return "";
+                    });
                     const startIndex = (currentPage - 1) * itemsPerPage;
                     const endIndex = startIndex + itemsPerPage;
-                    const paginatedEnquiries = filteredEnquiries.length > 20 
-                      ? filteredEnquiries.slice(startIndex, endIndex)
-                      : filteredEnquiries;
+                    const paginatedEnquiries = sortedEnquiries.length > 20 
+                      ? sortedEnquiries.slice(startIndex, endIndex)
+                      : sortedEnquiries;
                     
                     return paginatedEnquiries.map((enquiry, index) => {
                       const isLastRow = index === paginatedEnquiries.length - 1;

@@ -22,6 +22,7 @@ import FormDateInput from "../../components/FormDateInput";
 import { toast } from '../../lib/toast';
 import { PageTaskHeader, PageShell, PrimaryButton, SecondaryButton } from '../../components/erpUi';
 import { confirmDialog } from "../../lib/dialog";
+import { SortableTh, sortRows } from "./components/tableSort";
 
 function ItemNameMenu({ names }) {
   const buttonRef = useRef(null);
@@ -344,6 +345,11 @@ const QuotationTracker = () => {
   const [isCostingSheetViewMode, setIsCostingSheetViewMode] = useState(false);
   const [showNewCostingSheetForm, setShowNewCostingSheetForm] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [tableSort, setTableSort] = useState({ key: "", dir: "asc" });
+  const [pendingSort, setPendingSort] = useState({ key: "", dir: "asc" });
+  const [convertedSort, setConvertedSort] = useState({ key: "", dir: "asc" });
+  const [costingSort, setCostingSort] = useState({ key: "", dir: "asc" });
+  const [internalSort, setInternalSort] = useState({ key: "", dir: "asc" });
   const [quotationSheetFilter, setQuotationSheetFilter] = useState('');
   const [costingSearchQuery, setCostingSearchQuery] = useState('');
   const [costingSheetFilter, setCostingSheetFilter] = useState('');
@@ -2054,21 +2060,30 @@ Marketing Team`;
                   ) : (
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[1100px] text-xs">
-                        <thead className="border-b border-amber-100 bg-gradient-to-r from-amber-50 to-orange-50">
+                        <thead className="border-b border-gray-200 bg-gray-100">
                           <tr>
                             <th className="w-11 px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-gray-700">S.No</th>
-                            <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Quotation ID</th>
-                            <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Client Name</th>
-                            <th className="min-w-[200px] px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Item Name</th>
-                            <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Enquiry ID</th>
-                            <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Total Amount</th>
-                            <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Quotation Date</th>
-                            <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Follow-up Date</th>
+                            <SortableTh label="Quotation ID" column="number" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                            <SortableTh label="Client Name" column="client" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                            <SortableTh label="Item Name" column="item" sort={pendingSort} onSort={setPendingSort} className="min-w-[200px] px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                            <SortableTh label="Enquiry ID" column="enquiry" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                            <SortableTh label="Total Amount" column="amount" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                            <SortableTh label="Quotation Date" column="date" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                            <SortableTh label="Follow-up Date" column="follow" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
                             <th className="px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-gray-700">Quotation Converted to Purchase Order</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100 bg-white">
-                          {visiblePendingQuotations.map((quotation, index) => {
+                          {sortRows(visiblePendingQuotations, pendingSort, (row, key) => {
+                            if (key === "number") return row.quotation_number || "";
+                            if (key === "client") return row.marketing_clients?.client_name || "";
+                            if (key === "item") return (row.itemNames || []).join(", ");
+                            if (key === "enquiry") return row.marketing_enquiries?.enquiry_number || "";
+                            if (key === "amount") return Number(row.final_amount) || 0;
+                            if (key === "date") return row.quotation_date || "";
+                            if (key === "follow") return row.follow_up_date || "";
+                            return "";
+                          }).map((quotation, index) => {
                             const overdue = quotation.follow_up_date && quotation.follow_up_date < todayIso;
                             return (
                               <tr key={quotation.id} className="transition-colors hover:bg-amber-50/40">
@@ -2115,20 +2130,28 @@ Marketing Team`;
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[1100px] text-xs">
-                    <thead className="border-b border-gray-200 bg-gray-50">
+                    <thead className="border-b border-gray-200 bg-gray-100">
                       <tr>
                         <th className="w-11 px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-gray-700">S.No</th>
-                        <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Quotation ID</th>
-                        <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Client Name</th>
-                        <th className="min-w-[200px] px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Item Name</th>
-                        <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Enquiry ID</th>
-                        <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Total Amount</th>
-                        <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-700">Purchase Order</th>
+                        <SortableTh label="Quotation ID" column="number" sort={convertedSort} onSort={setConvertedSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                        <SortableTh label="Client Name" column="client" sort={convertedSort} onSort={setConvertedSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                        <SortableTh label="Item Name" column="item" sort={convertedSort} onSort={setConvertedSort} className="min-w-[200px] px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                        <SortableTh label="Enquiry ID" column="enquiry" sort={convertedSort} onSort={setConvertedSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                        <SortableTh label="Total Amount" column="amount" sort={convertedSort} onSort={setConvertedSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                        <SortableTh label="Purchase Order" column="po" sort={convertedSort} onSort={setConvertedSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
                         <th className="px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-gray-700">Quotation Converted to Purchase Order</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 bg-white">
-                      {visibleConvertedQuotations.map((quotation, index) => (
+                      {sortRows(visibleConvertedQuotations, convertedSort, (row, key) => {
+                        if (key === "number") return row.quotation_number || "";
+                        if (key === "client") return row.marketing_clients?.client_name || "";
+                        if (key === "item") return (row.itemNames || []).join(", ");
+                        if (key === "enquiry") return row.marketing_enquiries?.enquiry_number || "";
+                        if (key === "amount") return Number(row.final_amount) || 0;
+                        if (key === "po") return row.purchaseOrder?.po_number || row.purchaseOrder?.contract_number || "";
+                        return "";
+                      }).map((quotation, index) => (
                         <tr key={quotation.id} className="transition-colors hover:bg-gray-50">
                           <td className="px-3 py-2 text-center tabular-nums text-gray-600">{index + 1}</td>
                           <td className="px-3 py-2 text-xs font-semibold text-gray-900">{quotation.quotation_number}</td>
@@ -2211,25 +2234,35 @@ Marketing Team`;
                   }
                 `}</style>
                 <table className="w-full min-w-[1180px] text-xs">
-                  <thead className="bg-gradient-to-r from-red-50 to-amber-50 border-b border-red-100">
+                  <thead className="bg-gray-100 border-b border-gray-200">
                     <tr>
                       <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider w-11">S.No</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Quotation ID</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Client Name</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider min-w-[200px]">Item Name</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Enquiry ID</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Total Amount</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Quotation Date</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Status</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider min-w-[11rem] whitespace-normal leading-tight">Quotation Converted to Purchase Order</th>
+                      <SortableTh label="Quotation ID" column="number" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                      <SortableTh label="Client Name" column="client" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                      <SortableTh label="Item Name" column="item" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 min-w-[200px]" />
+                      <SortableTh label="Enquiry ID" column="enquiry" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                      <SortableTh label="Total Amount" column="amount" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                      <SortableTh label="Quotation Date" column="date" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                      <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                      <SortableTh label="Quotation Converted to Purchase Order" column="po" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 min-w-[11rem]" />
                       <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-100">
-                    {quotations.filter(quotation => {
+                    {sortRows(quotations.filter(quotation => {
                       const sheetType = quotation.marketing_enquiries?.cost_sheet_type || '';
                       if (quotationSheetFilter && sheetType !== quotationSheetFilter) return false;
                       return quotationMatchesSearch(quotation, searchQuery);
+                    }), tableSort, (row, key) => {
+                      if (key === "number") return row.quotation_number || "";
+                      if (key === "client") return row.marketing_clients?.client_name || "";
+                      if (key === "item") return (row.itemNames || []).join(", ");
+                      if (key === "enquiry") return row.marketing_enquiries?.enquiry_number || "";
+                      if (key === "amount") return Number(row.final_amount) || 0;
+                      if (key === "date") return row.quotation_date || "";
+                      if (key === "status") return row.status || "";
+                      if (key === "po") return row.convertedToPurchaseOrder ? (row.purchaseOrder?.po_number || row.purchaseOrder?.contract_number || "Converted") : "Not converted";
+                      return "";
                     }).map((quotation, index) => {
                       const isLastRow = index === quotations.length - 1;
                       return (
@@ -2467,20 +2500,20 @@ Marketing Team`;
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse min-w-full">
                   <thead>
-                      <tr className="bg-gradient-to-r from-green-500 to-green-600 text-white">
+                      <tr className="bg-gray-100 border-b border-gray-200">
                         <th className="px-2 py-2 text-center text-[11px] font-semibold uppercase tracking-wider w-11">S.No</th>
-                        <th className="px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wider">Quotation ID</th>
-                        <th className="px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wider">Enquiry ID</th>
-                        <th className="px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wider">Working Cost Sheet</th>
-                        <th className="px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wider">Client Name</th>
-                        <th className="px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wider">Create Date</th>
-                        <th className="px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-wider">Updated</th>
-                        <th className="px-2 py-2 text-right text-[11px] font-semibold uppercase tracking-wider">Final Amount</th>
+                        <SortableTh label="Quotation ID" column="number" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
+                        <SortableTh label="Enquiry ID" column="enquiry" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
+                        <SortableTh label="Working Cost Sheet" column="sheet" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
+                        <SortableTh label="Client Name" column="client" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
+                        <SortableTh label="Create Date" column="created" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
+                        <SortableTh label="Updated" column="updated" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
+                        <SortableTh label="Final Amount" column="amount" sort={costingSort} onSort={setCostingSort} align="right" className="px-2 py-2 text-right text-[11px] font-semibold" />
                         <th className="px-2 py-2 text-center text-[11px] font-semibold uppercase tracking-wider">Actions</th>
                     </tr>
                   </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
-                      {costingSheets.filter((sheet) => {
+                      {sortRows(costingSheets.filter((sheet) => {
                         const quotation = sheet.marketing_quotations;
                         const sheetType = quotation?.marketing_enquiries?.cost_sheet_type || '';
                         if (costingSheetFilter && sheetType !== costingSheetFilter) return false;
@@ -2494,6 +2527,16 @@ Marketing Team`;
                                clientName.includes(query) || 
                                enquiryNumber.includes(query) ||
                                sheetLabel.includes(query);
+                      }), costingSort, (row, key) => {
+                        const quotation = row.marketing_quotations;
+                        if (key === "number") return quotation?.quotation_number || "";
+                        if (key === "enquiry") return quotation?.marketing_enquiries?.enquiry_number || "";
+                        if (key === "sheet") return workingCostSheetLabel(quotation?.marketing_enquiries?.cost_sheet_type) || "";
+                        if (key === "client") return quotation?.marketing_clients?.client_name || "";
+                        if (key === "created") return row.created_at || "";
+                        if (key === "updated") return row.updated_at || row.created_at || "";
+                        if (key === "amount") return Number(row.total_price) || 0;
+                        return "";
                       }).map((sheet, idx) => {
                         const quotation = sheet.marketing_quotations;
                         const finalAmount = parseFloat(sheet.total_price || 0);
@@ -2597,21 +2640,21 @@ Marketing Team`;
                   }
                 `}</style>
                 <table className="w-full min-w-[1200px] text-xs">
-                  <thead className="bg-gradient-to-r from-red-50 to-amber-50 border-b border-red-100">
+                  <thead className="bg-gray-100 border-b border-gray-200">
                     <tr>
                       <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider w-11">S.No</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Quotation ID</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Client Name</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider min-w-[140px]">Subject</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider min-w-[180px]">Line Description</th>
-                      <th className="px-3 py-2 text-right text-[11px] font-bold text-gray-700 uppercase tracking-wider">Final Amount</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Created Date</th>
-                      <th className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 uppercase tracking-wider">Status</th>
+                      <SortableTh label="Quotation ID" column="number" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                      <SortableTh label="Client Name" column="client" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                      <SortableTh label="Subject" column="subject" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 min-w-[140px]" />
+                      <SortableTh label="Line Description" column="line" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 min-w-[180px]" />
+                      <SortableTh label="Final Amount" column="amount" sort={internalSort} onSort={setInternalSort} align="right" className="px-3 py-2 text-right text-[11px] font-bold text-gray-700" />
+                      <SortableTh label="Created Date" column="date" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
+                      <SortableTh label="Status" column="status" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
                       <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-100">
-                    {quotationsWithCosting.filter((quotation) => {
+                    {sortRows(quotationsWithCosting.filter((quotation) => {
                       if (!internalSearchQuery) return true;
                       const query = internalSearchQuery.toLowerCase();
                       const quotationNumber = quotation.quotation_number?.toLowerCase() || '';
@@ -2622,6 +2665,15 @@ Marketing Team`;
                         clientName.includes(query) ||
                         subject.includes(query) ||
                         lineDesc.includes(query);
+                    }), internalSort, (row, key) => {
+                      if (key === "number") return row.quotation_number || "";
+                      if (key === "client") return row.marketing_clients?.client_name || "";
+                      if (key === "subject") return row.subject_title || "";
+                      if (key === "line") return row.subject || "";
+                      if (key === "amount") return Number(row.finalAmount) || 0;
+                      if (key === "date") return row.internalQuotationCreatedDate || row.created_at || "";
+                      if (key === "status") return row.status || "";
+                      return "";
                     }).map((quotation, index, filteredArray) => {
                       const hasInternalData = quotation.subject_title || quotation.subject;
                       const isLastRow = index === filteredArray.length - 1;
