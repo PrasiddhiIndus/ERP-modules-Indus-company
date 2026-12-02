@@ -110,6 +110,21 @@ export const OC_NOTIFY_PROFILES = {
     mailEvents: ['created', 'stage', 'oc_number', 'revision'],
     threadLabel: 'Commercial',
   },
+  marketing: {
+    masterTable: 'mk_oc_master',
+    assigneesTable: 'mk_oc_signoff_assignees',
+    signoffTable: 'mk_oc_signoff',
+    slotLabels: {
+      MK_USER: 'User (Product Trading Dept.)',
+      VERTICAL_HEAD: 'Vertical Head',
+      FINANCE: 'Finance Department',
+    },
+    reviewPath: 'Marketing → PO At Glance',
+    configPath: 'Marketing → PO At Glance Sign-off Assignment',
+    assigneeCount: 'two',
+    mailEvents: ['created', 'stage', 'oc_number'],
+    threadLabel: 'Marketing',
+  },
 };
 
 function httpError(status, message) {
@@ -550,7 +565,7 @@ export async function verifyOcNotifyEvent({ db, department, mailEvent, master, s
 /**
  * Email the department's assigned sign-off users about a PO event (creation, stage sign-off,
  * OC Number, revision), in that PO's own email thread.
- * `department` picks the records and assignees ('iev' by default, 'maintenance', 'projects', 'rm' or 'commercial').
+ * `department` picks the records and assignees ('iev' by default, 'maintenance', 'projects', 'rm', 'commercial' or 'marketing').
  * @returns {{ ok: true, from: string|null, sent: string[], skipped: {name:string,code:string,reason:string}[], failed: {email:string,error:string}[] }}
  * @param {object} p
  * @param {{ userId: string, profile: object, emails: string[] }} p.caller  authenticated user (from requireAuth)

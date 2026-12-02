@@ -96,6 +96,7 @@ export const ROUTE_MODULE_MAP = [
   ['/app/software-subscriptions-reminders', 'Software subscriptions/reminders'],
   ['/app/api-health', 'API health'],
   ['/app/it-support', 'IT Support'],
+  ['/app/conference-rooms', 'Internal Utilities · Conference Rooms'],
   ['/app/settings', 'Settings'],
   ['/app/ifsp-employee-compliance', 'Compliance'],
   ['/app/general-compliance', 'Compliance'],

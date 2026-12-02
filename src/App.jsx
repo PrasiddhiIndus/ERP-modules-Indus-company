@@ -159,6 +159,11 @@ import {
   PettyCashDashboardPage,
   OverheadExpenseMasterPage,
   DailyExpenseEntryPage,
+  ConferenceRoomsLayoutPage,
+  ConferenceRoomsDashboardPage,
+  ConferenceRoomsBookPage,
+  ConferenceRoomsMyBookingsPage,
+  ConferenceRoomsAdminPage,
   ProbationReviewDetailPage,
   SalaryComponentsMasterPage,
   CtcCalculatorPage,
@@ -218,6 +223,8 @@ import {
   ClientMaster,
   ProductCatalog,
   PurchaseOrders,
+  MarketingPoAtGlance,
+  MarketingSignatureConfig,
   ExpoSeminar,
   GSTUpload,
   MarketingReports,
@@ -624,6 +631,19 @@ function App() {
               <Route path="masters" element={<OverheadExpenseMasterPage />} />
               <Route path="*" element={<Navigate to="dashboard" replace />} />
             </Route>
+            <Route path="conference-rooms" element={<ConferenceRoomsLayoutPage />}>
+              <Route index element={<Navigate to="dashboard" replace />} />
+              <Route path="dashboard" element={<ConferenceRoomsDashboardPage />} />
+              <Route path="book" element={<ConferenceRoomsBookPage />} />
+              <Route path="my-bookings" element={<ConferenceRoomsMyBookingsPage />} />
+              <Route path="admin" element={<ConferenceRoomsAdminPage />} />
+              <Route path="*" element={<Navigate to="dashboard" replace />} />
+            </Route>
+            {/* Legacy Admin path → Internal Utilities */}
+            <Route
+              path="admin/conference-rooms/*"
+              element={<Navigate to="/app/conference-rooms/dashboard" replace />}
+            />
             <Route path="admin/misc/*" element={<Navigate to="/app/admin/dashboard" replace />} />
             <Route path="admin/alerts-notifications" element={<AdminOpsAlerts />} />
             <Route path="admin/reports-analytics" element={<AdminOpsReports />} />
@@ -784,6 +804,8 @@ function App() {
             <Route path="marketing/client-master" element={<ClientMaster />} />
             <Route path="marketing/product-catalog" element={<ProductCatalog />} />
             <Route path="marketing/purchase-orders" element={<PurchaseOrders />} />
+            <Route path="marketing/po-at-glance" element={<MarketingPoAtGlance />} />
+            <Route path="marketing/po-at-glance/signature-config" element={<MarketingSignatureConfig />} />
             <Route path="marketing/expo-seminar" element={<ExpoSeminar />} />
             <Route path="marketing/gst-upload" element={<GSTUpload />} />
             <Route path="marketing/reports-analytics" element={<MarketingReports />} />

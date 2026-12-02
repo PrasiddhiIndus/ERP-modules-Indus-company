@@ -2006,6 +2006,7 @@ app.post('/api/projects/oc/signature-file', requireAuth, async (req, res) => {
 app.post('/api/rm/oc/signoff-notify', einvoiceRateLimit, requireAuth, ocSignoffNotifyHandler('rm', '[rm/oc/signoff-notify]'));
 
 app.post('/api/commercial/oc/signoff-notify', einvoiceRateLimit, requireAuth, ocSignoffNotifyHandler('commercial', '[commercial/oc/signoff-notify]'));
+app.post('/api/marketing/oc/signoff-notify', einvoiceRateLimit, requireAuth, ocSignoffNotifyHandler('marketing', '[marketing/oc/signoff-notify]'));
 
 /**
  * Commercial PO At Glance: signature of the login that signed one approval stage.
@@ -2059,11 +2060,11 @@ app.post('/api/commercial/oc/signature-file', requireAuth, async (req, res) => {
 });
 
 /**
- * IEV / Maintenance / R&M PO At Glance: signature of the login that signed one saved sign-off box.
+ * IEV / Maintenance / R&M / Marketing PO At Glance: signature of the login that signed one saved sign-off box.
  * oc_dept_signature_file checks that department's PO At Glance (or Finance Master) access; only Indus One
  * signature files (signature/{employee code}/…) are served. Body: { department, ocId, slot, bytes? }.
  */
-const OC_SIGNATURE_DEPARTMENTS = new Set(['iev', 'maintenance', 'rm']);
+const OC_SIGNATURE_DEPARTMENTS = new Set(['iev', 'maintenance', 'rm', 'marketing']);
 app.post('/api/po-at-glance/signature-file', requireAuth, async (req, res) => {
   try {
     const department = String(req.body?.department || '').trim().toLowerCase();

@@ -18,6 +18,7 @@ import {
   REGISTER_BULK_BUTTON_CLASS,
   REGISTER_LEAVE_SUBMENU_OPTIONS,
   REGISTER_MARK_NHPH,
+  isRegisterNhphMark,
   applyBulkRegisterMarks,
   attachRegisterRowSummaries,
   buildPresentKeysFromPunches,
@@ -934,8 +935,12 @@ export function EmployeeAttendanceDailyPage() {
       const warnings = [];
 
       if (value) {
+        // When replacing WO / NH·PH, do not treat the previous off mark as a permanent
+        // day-type lock — Admin is intentionally changing that cell.
+        const coDayMark =
+          oldMark === "WO" || isRegisterNhphMark(oldMark) ? "" : oldMark;
         const coCheck = validateCoMark(empYearRows, registerDate, value, {
-          dayMarkOnDate: oldMark,
+          dayMarkOnDate: coDayMark,
           holidayDates: holidayDatesInYear,
         });
         if (!coCheck.ok) warnings.push(coCheck.message);
@@ -1499,6 +1504,9 @@ export function EmployeeAttendanceDailyPage() {
       const deletes = [];
       const balanceChanges = [];
       const nextRemarks = { ...manualRemarks };
+      const rowByCode = new Map(
+        gridRows.map((r) => [normalizeAttendanceEmpCode(r.empCode), r])
+      );
       for (const code of empCodes) {
         const dateOfLeaving = dateOfLeavingByEmp.get(code);
         const dateOfJoining = dateOfJoiningByEmp.get(code);
@@ -1506,8 +1514,10 @@ export function EmployeeAttendanceDailyPage() {
           const register_date = registerDateFromDay(monthMeta.monthKey, day);
           if (isRegisterDayBeforeJoining(register_date, dateOfJoining)) continue;
           if (isRegisterDayAfterLeaving(register_date, dateOfLeaving)) continue;
-          const prev = manualMarks[code]?.[day];
-          const updated = next[code]?.[day];
+          const prevStored = manualMarks[code]?.[day] || "";
+          const prevDisplayed = rowByCode.get(code)?.dayMarks?.[day] || "";
+          const prev = prevStored || prevDisplayed;
+          const updated = next[code]?.[day] || "";
           const unchanged = prev === updated;
           if (unchanged && !updated) continue;
           if (unchanged && updated && !mark) continue;
@@ -2225,7 +2235,7 @@ export function EmployeeAttendanceDailyPage() {
             </label>
             <label
               className="text-[11px] text-gray-600 flex items-center gap-1.5 h-8"
-              title="When enabled, replaces existing marks in the range. When off, only blank cells are updated."
+              title="When enabled, replaces all existing marks in the range. When off, blank cells and WO / NH·PH can still be updated."
             >
               <input
                 type="checkbox"
@@ -2315,7 +2325,7 @@ export function EmployeeAttendanceDailyPage() {
                   ? "Clears marks in the date range for selected employees. If raw punch data exists for a day, that cell becomes Present (P); otherwise it is blank."
                   : bulkOverwrite
                     ? "Override is on — existing marks in the date range will be replaced for selected employees."
-                    : "Override is off — only blank cells in the range will be updated for selected employees."}
+                    : "Override is off — blank cells and WO / NH·PH can be updated; other marks are left as-is."}
                 {bulkDayRange && bulkDayRange.dayFrom !== bulkDayRange.dayTo
                   ? ` Spanning ${bulkDayRange.dayTo - bulkDayRange.dayFrom + 1} day(s).`
                   : null}

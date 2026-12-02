@@ -3,7 +3,7 @@ import PageLoader from "../components/PageLoader";
 import { Outlet, NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { useAuditConsole } from "../contexts/AuditConsoleContext";
-import { ROLES, getLandingPathForUser, isPathAllowed, canSeeSubModule, isRecruitmentIndexPath, isAdminRecruitmentIndexPath, hasAnyRecruitmentTabAccess, getRecruitmentLandingPath, getOpenableIevCostingTabs, getOpenableProjectsEnquiryTabs, getOpenableProjectsContractTabs, FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY, getNavPageKeyForPath } from "../config/roles";
+import { ROLES, getLandingPathForUser, isPathAllowed, canSeeSubModule, isRecruitmentIndexPath, isAdminRecruitmentIndexPath, hasAnyRecruitmentTabAccess, getRecruitmentLandingPath, getOpenableIevCostingTabs, getOpenableProjectsEnquiryTabs, getOpenableProjectsContractTabs, FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY, getNavPageKeyForPath, CONFERENCE_ROOMS_MODULE_KEY, CONFERENCE_ROOMS_SUBMODULE_KEY } from "../config/roles";
 import {
   canAccessSalaryAdmin,
   EMPLOYEE_MASTER_SUBMODULE_KEY,
@@ -104,6 +104,7 @@ import {
   CalendarRange,
   Send,
   PiggyBank,
+  Presentation,
   FileBarChart,
   Landmark,
   ScrollText,
@@ -347,6 +348,7 @@ function resolveWorkspaceContext(pathname) {
     [/\/app\/crm-outreach/, "Internal Utilities", "Mail Outreach"],
     [/\/app\/it-support/, "Internal Utilities", "IT Support"],
     [/\/app\/qa/, "Internal Utilities", "QA"],
+    [/\/app\/conference-rooms/, "Internal Utilities", "Conference Rooms"],
     [/\/app\/activity-history/, "Internal Utilities", "Activity history"],
     [/\/app\/maintenance/, "Service", "Maintenance"],
     [/\/app\/projects-billing/, "Projects", "Billing"],
@@ -797,7 +799,8 @@ const Layout = () => {
       canSub("admin.recruitment") ||
       hasAnyRecruitmentTabAccess(userProfile, accessibleModules, user?.user_metadata, "admin") ||
       canSeeProbationReviews ||
-      canAccessRulesConsole(userProfile, accessibleModules),
+      canAccessRulesConsole(userProfile, accessibleModules) ||
+      canViewPettyCash(userProfile, accessibleModules, { ...(user?.user_metadata || {}), email: userProfile?.email || user?.email }),
     commercialMt: anySub([
       "commercialMt.dashboard",
       "commercialMt.enquiry",
@@ -887,11 +890,14 @@ const Layout = () => {
     (Array.isArray(userProfile?.allowed_sub_modules)
       ? userProfile.allowed_sub_modules.some((k) => String(k).startsWith("qa."))
       : false);
+  const conferenceRoomsNavVisible =
+    can(CONFERENCE_ROOMS_MODULE_KEY) || canSub(CONFERENCE_ROOMS_SUBMODULE_KEY);
 
   const showUtilitiesGroup =
     can("indusLms") ||
     can("crmOutreach") ||
     qaNavVisible ||
+    conferenceRoomsNavVisible ||
     can("marketing") ||
     can("userManagement") ||
     can("settings") ||
@@ -2340,6 +2346,21 @@ const Layout = () => {
             <NavLink to="qa" className={topNavClass} title="QA">
               <ClipboardCheck className="w-4 h-4 shrink-0" />
               <span className="type-body-medium type-truncate min-w-0 flex-1 text-left">QA</span>
+            </NavLink>
+            )}
+
+            {conferenceRoomsNavVisible && (
+            <NavLink
+              to="conference-rooms/dashboard"
+              className={() =>
+                `${topLinkBase} ${
+                  pathname.startsWith("/app/conference-rooms") ? activeClass : idleBorder
+                }`
+              }
+              title="Conference Rooms"
+            >
+              <Presentation className="w-4 h-4 shrink-0" />
+              <span className="type-body-medium type-truncate min-w-0 flex-1 text-left">Conference Rooms</span>
             </NavLink>
             )}
 
