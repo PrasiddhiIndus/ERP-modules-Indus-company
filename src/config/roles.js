@@ -1383,8 +1383,18 @@ export const NAV_MODULE_TREE = [
     subModules: [
       {
         value: "indusLms.trainings",
-        label: "Trainings",
-        pathPrefix: "/app/indus-lms-trainings",
+        label: "Trainings (admin)",
+        pathPrefix: "/app/indus-lms",
+      },
+      {
+        value: "indusLms.admin",
+        label: "LMS Admin",
+        pathPrefix: "/app/indus-lms",
+      },
+      {
+        value: "indusLms.learn",
+        label: "My Learning",
+        pathPrefix: "/app/my-learning",
       },
     ],
   },
@@ -1451,7 +1461,7 @@ export const MODULE_PATH_PREFIXES = {
     "/app/accounts-finance",
   ],
   fireTender: ["/app/fire-tender", "/app/fire-tender-manufacturing"],
-  indusLms: ["/app/indus-lms-trainings"],
+  indusLms: ["/app/indus-lms", "/app/indus-lms-trainings", "/app/my-learning"],
   crmOutreach: ["/app/crm-outreach"],
   qa: ["/app/qa"],
   settings: ["/app/settings"],
@@ -1484,7 +1494,7 @@ export const MODULE_LANDING_PATHS = {
   amc: "/app/amc",
   finance: "/app/accounts-finance/reports/site-ledger",
   fireTender: "/app/fire-tender",
-  indusLms: "/app/indus-lms-trainings",
+  indusLms: "/app/indus-lms",
   crmOutreach: "/app/crm-outreach",
   qa: "/app/qa",
   itIs: "/app/software-subscriptions-reminders",
@@ -1994,6 +2004,14 @@ export function isPathAllowed(pathname, accessibleModules, subModulePaths, acces
 
   if (accessibleModules.has("overview") && pathname === "/app/dashboard") return true;
   if (accessibleModules.has("settings") && pathname.startsWith("/app/settings")) return true;
+
+  // Indus LMS learner: My Learning is open to every signed-in user (assignment checks are server-side).
+  {
+    const normalizedLms = normalizeAppPath(pathname);
+    if (normalizedLms === "/app/my-learning" || normalizedLms.startsWith("/app/my-learning/")) {
+      return true;
+    }
+  }
 
   // IT Support: hub + Raise + My Tickets (+ ticket detail) open to every signed-in user.
   // Queue / Dashboard / Masters / Reports stay grant-gated (or full itIs / Super Admin paths).

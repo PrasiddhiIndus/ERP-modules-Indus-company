@@ -433,6 +433,14 @@ export const QaAuditTrailPage = lazy(() => import("../pages/qa/AuditTrailPage"))
 export const QaStandardsPage = lazy(() => import("../pages/qa/StandardsPage"));
 export const QaManualPage = lazy(() => import("../pages/qa/manual/ManualPage"));
 export const IndusLmsTrainings = lazy(() => import("../pages/IndusLmsTrainings"));
+export const LmsLayout = lazy(() => import("../pages/indusLms/LmsLayout"));
+export const LmsAdminCoursesPage = lazy(() => import("../pages/indusLms/AdminCoursesPage"));
+export const LmsAdminCourseDetailPage = lazy(() => import("../pages/indusLms/AdminCourseDetailPage"));
+export const LmsAdminTemplatesPage = lazy(() => import("../pages/indusLms/AdminTemplatesPage"));
+export const LmsMyLearningPage = lazy(() => import("../pages/indusLms/MyLearningPage"));
+export const LmsCoursePlayerPage = lazy(() => import("../pages/indusLms/CoursePlayerPage"));
+export const LmsExamTakePage = lazy(() => import("../pages/indusLms/ExamTakePage"));
+export const LmsCertificateVerifyPage = lazy(() => import("../pages/indusLms/CertificateVerifyPage"));
 
 // Marketing
 export const MarketingDashboard = lazy(() => import("../pages/marketing/MarketingDashboard"));

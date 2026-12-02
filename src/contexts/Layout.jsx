@@ -80,6 +80,7 @@ import {
   FileDigit,
   Bell,
   BookOpen,
+  GraduationCap,
   History,
   Wallet,
   UserX,
@@ -2306,11 +2307,15 @@ const Layout = () => {
             {showUtilitiesGroup && <NavSectionTitle>Internal Utilities</NavSectionTitle>}
 
             {can("indusLms") && (
-            <NavLink to="indus-lms-trainings" className={topNavClass}>
+            <NavLink to="indus-lms" className={topNavClass}>
               <BookOpen className="w-4 h-4 shrink-0" />
               <span className="type-body-medium type-truncate min-w-0 flex-1 text-left">Indus LMS / Training</span>
             </NavLink>
             )}
+            <NavLink to="my-learning" className={topNavClass}>
+              <GraduationCap className="w-4 h-4 shrink-0" />
+              <span className="type-body-medium type-truncate min-w-0 flex-1 text-left">My Learning</span>
+            </NavLink>
 
             {(can("crmOutreach") || can("marketing")) && (
             <NavLink to="crm-outreach" className={topNavClass} title="Mail Outreach">

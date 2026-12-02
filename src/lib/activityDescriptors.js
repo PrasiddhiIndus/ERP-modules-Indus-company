@@ -91,6 +91,8 @@ export const ROUTE_MODULE_MAP = [
   ['/app/amc', 'AMC management'],
   ['/app/procurement', 'Procurement'],
   ['/app/indus-lms-trainings', 'Indus LMS / trainings'],
+  ['/app/indus-lms', 'Indus LMS'],
+  ['/app/my-learning', 'My Learning'],
   ['/app/all-employees', 'All employees'],
   ['/app/user-management', 'User management'],
   ['/app/software-subscriptions-reminders', 'Software subscriptions/reminders'],
