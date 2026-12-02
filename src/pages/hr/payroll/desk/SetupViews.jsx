@@ -339,29 +339,63 @@ function FileRow({ name, fmt, onClick }) {
   );
 }
 
+function fromAttendance(row) {
+  const start = Number(row.salary_cycle_start_day) || 1;
+  return {
+    id: Number(row.id),
+    name: row.site_name || "Site",
+    div: row.site_type === "Safety" ? "Safety" : "Fire",
+    oc: "",
+    pe: row.contract_details || "",
+    state: "",
+    addr: row.location || "",
+    nature: row.site_type === "Safety" ? "Safety services" : "Fire services",
+    cyc: start === 1 ? "first" : "mid",
+    cday: start,
+    day: Number(row.salary_cycle_end_day) || 7,
+    forms: [],
+  };
+}
+
 export function SiteSetupView() {
-  const { state, setUi, updateSite, toggleForm, syncSite } = usePayrollDemo();
-  const site = siteOf(state, state.ui.setupSite) || state.sites[0];
-  const earnings = layout(state, site.id).filter((c) => c.type === "Earning");
-  const salary = earnings.filter((c) => state.siteMap[site.id][c.id].sh !== "alw").length;
+  const { state, setUi, updateSite, toggleForm, toggleSiteFormula, syncSite } = usePayrollDemo();
+  const division = state.ui.setupDiv || "Fire";
+  const [attendanceSites, setAttendanceSites] = useState([]);
+  const [formulaQuery, setFormulaQuery] = useState("");
+  useEffect(() => {
+    let cancel = false;
+    listAllSites()
+      .then((rows) => { if (!cancel) setAttendanceSites(Array.isArray(rows) ? rows : []); })
+      .catch((err) => console.error("Site set-up could not load attendance sites", err));
+    return () => { cancel = true; };
+  }, []);
+  const divisionSites = attendanceSites.filter((row) => row.site_type === division);
+  const picked = divisionSites.find((row) => Number(row.id) === Number(state.ui.setupSite)) || divisionSites[0] || null;
+  const saved = picked ? siteOf(state, picked.id) : null;
+  const site = picked ? { ...fromAttendance(picked), ...(saved || {}) } : null;
+  const entry = site ? state.siteMap[site.id] : null;
+  const earnings = entry ? layout(state, site.id).filter((c) => c.type === "Earning") : [];
+  const salary = entry ? earnings.filter((c) => entry[c.id]?.sh !== "alw").length : 0;
   const alw = earnings.length - salary;
-  const set = (fields) => updateSite(site.id, fields);
+  const set = (fields) => updateSite(site.id, { ...site, ...fields });
+  const formulaQ = formulaQuery.trim().toLowerCase();
+  const formulaBook = state.formulaBook || [];
+  const siteFormulas = formulaBook.filter((row) => !formulaQ || row.name.toLowerCase().includes(formulaQ) || String(row.formula || "").toLowerCase().includes(formulaQ));
+  const selectedFormulas = site ? formulaBook.filter((row) => (site.formulaIds || []).includes(row.id)) : [];
+  if (!site) {
+    return <p className="text-xs text-ink-secondary">No {DIV[division]} sites are in attendance yet.</p>;
+  }
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="text-xs text-ink-secondary">Details, pay cycle and compliance forms for each site. Payroll reads these when the site is selected. Changes apply to unlocked runs.</p>
+        <p className="text-xs text-ink-secondary">{DIV[division]} · {divisionSites.length} attendance {divisionSites.length === 1 ? "site" : "sites"}. Payroll reads these when the site is selected. Changes apply to unlocked runs.</p>
         <SecondaryButton onClick={syncSite}>Sync sites from HR attendance</SecondaryButton>
       </div>
       <SectionCard title="Site details">
         <div className="flex flex-wrap gap-3">
           <Field label="Site">
             <select className={inputClass()} value={site.id} onChange={(e) => setUi((ui) => ({ ...ui, setupSite: Number(e.target.value) }))}>
-              {state.sites.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Division">
-            <select className={inputClass()} value={site.div} onChange={(e) => set({ div: e.target.value })}>
-              <option value="Fire">HR Fire</option><option value="Safety">HR Safety</option>
+              {divisionSites.map((item) => <option key={item.id} value={item.id}>{item.site_name}</option>)}
             </select>
           </Field>
           <Field label="OC number"><input className={inputClass()} value={site.oc || ""} onChange={(e) => set({ oc: e.target.value })} placeholder="e.g. OC-2041" /></Field>
@@ -375,6 +409,75 @@ export function SiteSetupView() {
         </div>
         <div className="mt-3">
           <Field label="Site address"><input className={`${inputClass()} w-full`} value={site.addr || ""} onChange={(e) => set({ addr: e.target.value })} /></Field>
+        </div>
+      </SectionCard>
+      <SectionCard title="Site formulas">
+        <p className="mb-3 text-xs text-ink-secondary">Selected site: <b className="text-ink">{site.name}</b>. Tick a formula on the left. It appears on the right for this site. New formulas from Formula master show on the left.</p>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div>
+            <p className="mb-2 text-xs font-semibold text-ink">Formulas</p>
+            <input
+              className={`${inputClass()} mb-3 w-full`}
+              value={formulaQuery}
+              onChange={(e) => setFormulaQuery(e.target.value)}
+              placeholder="Search component or formula"
+              aria-label="Search component or formula"
+            />
+            <ScrollTable maxHeight="280px">
+              <thead>
+                <tr>
+                  <Th className="w-10">Use</Th>
+                  <Th>Component</Th>
+                  <Th>Formula</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {siteFormulas.map((row) => (
+                  <tr key={row.id}>
+                    <Td>
+                      <input
+                        type="checkbox"
+                        checked={(site.formulaIds || []).includes(row.id)}
+                        onChange={() => toggleSiteFormula(site.id, row.id, site)}
+                        aria-label={`Use ${row.name}`}
+                      />
+                    </Td>
+                    <Td>{row.name}</Td>
+                    <Td>{row.formula}</Td>
+                  </tr>
+                ))}
+                {!siteFormulas.length ? <tr><td colSpan={3} className="px-2.5 py-3 text-xs text-ink-muted">{formulaQ ? "No formulas match that search." : "No formulas yet. Add one in Formula master."}</td></tr> : null}
+              </tbody>
+            </ScrollTable>
+          </div>
+          <div>
+            <p className="mb-2 text-xs font-semibold text-ink">Selected for {site.name}</p>
+            <p className="mb-3 text-xs text-ink-secondary">{selectedFormulas.length} {selectedFormulas.length === 1 ? "formula" : "formulas"}</p>
+            <ScrollTable maxHeight="280px">
+              <thead>
+                <tr>
+                  <Th>Component</Th>
+                  <Th>Formula</Th>
+                  <Th />
+                </tr>
+              </thead>
+              <tbody>
+                {selectedFormulas.map((row) => (
+                  <tr key={row.id}>
+                    <Td>{row.name}</Td>
+                    <Td>{row.formula}</Td>
+                    <Td>
+                      <button type="button" className="text-[11px] font-semibold text-critical" onClick={() => toggleSiteFormula(site.id, row.id, site)}>Remove</button>
+                    </Td>
+                  </tr>
+                ))}
+                {!selectedFormulas.length ? <tr><td colSpan={3} className="px-2.5 py-3 text-xs text-ink-muted">No formulas selected for {site.name}.</td></tr> : null}
+              </tbody>
+            </ScrollTable>
+            <div className="mt-3">
+              <PrimaryButton onClick={() => updateSite(site.id, { ...site, formulaIds: selectedFormulas.map((row) => row.id) })}>Save</PrimaryButton>
+            </div>
+          </div>
         </div>
       </SectionCard>
       <SectionCard title="Pay calculation">

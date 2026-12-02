@@ -401,6 +401,27 @@ export async function listPeopleByIds(ids) {
   return all;
 }
 
+export async function listBankDetails(personIds) {
+  const unique = [...new Set((personIds || []).filter((id) => id != null))];
+  const map = {};
+  if (!unique.length) return map;
+  for (let i = 0; i < unique.length; i += 80) {
+    const chunk = unique.slice(i, i + 80);
+    const { data, error } = await supabase
+      .from("people_sensitive_details")
+      .select("person_id, bank_account_no, ifsc_code")
+      .in("person_id", chunk);
+    if (error) {
+      console.error("Payroll could not load bank details", error);
+      return map;
+    }
+    (data || []).forEach((row) => {
+      map[row.person_id] = row;
+    });
+  }
+  return map;
+}
+
 const PAGE_FETCH_SIZE = 1000;
 
 async function fetchAssignmentsWhereIn(column, values) {
