@@ -3,11 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import QuotationTrackerNavbar from './QuotationTrackerNavbar';
 import { formatDateDdMmYyyy } from '../../utils/dateDisplay';
+import { SortableTh, sortRows } from './components/tableSort';
 
 const CostingSheetList = () => {
   const navigate = useNavigate();
   const [quotations, setQuotations] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [tableSort, setTableSort] = useState({ key: "", dir: "asc" });
 
   useEffect(() => {
     fetchApprovedQuotations();
@@ -61,18 +63,25 @@ const CostingSheetList = () => {
             <div className="overflow-x-auto">
               <table className="w-full border-collapse">
                 <thead>
-                  <tr className="bg-gray-50 border-b">
-                    <th className="px-4 py-3 text-center text-sm font-medium text-gray-700 w-11">S.No</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700">Quotation #</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700">Date</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700">Client</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700">Enquiry #</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700">Total Amount</th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-gray-700">Actions</th>
+                  <tr className="bg-gray-100 border-b border-gray-200">
+                    <th className="px-4 py-3 text-center text-[11px] font-bold uppercase tracking-wider text-gray-800 w-11">S.No</th>
+                    <SortableTh label="Quotation #" column="number" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left" />
+                    <SortableTh label="Date" column="date" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left" />
+                    <SortableTh label="Client" column="client" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left" />
+                    <SortableTh label="Enquiry #" column="enquiry" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left" />
+                    <SortableTh label="Total Amount" column="amount" sort={tableSort} onSort={setTableSort} className="px-4 py-3 text-left" />
+                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-gray-800">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {quotations.map((quotation, idx) => (
+                  {sortRows(quotations, tableSort, (row, key) => {
+                    if (key === "number") return row.quotation_number || "";
+                    if (key === "date") return row.quotation_date || "";
+                    if (key === "client") return row.marketing_clients?.client_name || "";
+                    if (key === "enquiry") return row.marketing_enquiries?.enquiry_number || "";
+                    if (key === "amount") return Number(row.final_amount) || 0;
+                    return "";
+                  }).map((quotation, idx) => (
                     <tr key={quotation.id} className="border-b hover:bg-gray-50">
                       <td className="px-4 py-3 text-sm text-center tabular-nums text-gray-600">{idx + 1}</td>
                       <td className="px-4 py-3 text-sm font-medium text-gray-900">

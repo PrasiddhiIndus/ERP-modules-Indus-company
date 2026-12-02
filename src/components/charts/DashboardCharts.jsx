@@ -7,6 +7,7 @@ import {
   CartesianGrid,
   Cell,
   ComposedChart,
+  Label,
   LabelList,
   Legend,
   Line,
@@ -33,15 +34,15 @@ export function resolveChartSeries() {
     return CHART_SERIES;
   }
 }
-const TIP_STYLE = {
-  background: UI_TOKENS.surface,
-  border: `1px solid ${UI_TOKENS.border}`,
-  borderRadius: 8,
-  fontSize: 12,
-  color: UI_TOKENS.text,
-  boxShadow: "0 8px 24px rgba(18,21,26,0.08)",
-  maxWidth: 280,
-};
+function tooltipPalette() {
+  const root = typeof document !== "undefined" ? document.documentElement : null;
+  const dark = Boolean(root && (root.getAttribute("data-theme") === "dark" || root.classList.contains("theme-dark")));
+  return dark
+    ? { bg: "#1b2433", fg: "#f7f9fc", muted: "#d7e0ec", line: "#8ea0b8" }
+    : { bg: "#ffffff", fg: "#172033", muted: "#3e4c60", line: "#94a3b8" };
+}
+
+const TIP_WRAPPER = { zIndex: 50, outline: "none", background: "transparent" };
 
 /** Compact INR for axis ticks (avoids clipping long numbers). */
 export function compactInrTick(n) {
@@ -91,23 +92,24 @@ export function ChartTooltip({ active, payload, label, formatter, titleKey = "fu
   if (!active || !payload?.length) return null;
   const row = payload[0]?.payload || {};
   const heading = row[titleKey] || row.name || label;
+  const palette = tooltipPalette();
   return (
-    <div style={TIP_STYLE} className="px-3 py-2.5">
+    <div style={{ background: palette.bg, color: palette.fg, border: `1px solid ${palette.line}`, borderRadius: 10, boxShadow: "0 14px 36px rgba(0,0,0,0.28)", padding: "10px 12px", maxWidth: 300, opacity: 1, backdropFilter: "none" }}>
       {heading != null && heading !== "" ? (
-        <p className="type-body-medium text-ink mb-1.5 leading-snug break-words">{heading}</p>
+        <p style={{ color: palette.fg, fontWeight: 650, fontSize: 13, lineHeight: 1.35, margin: "0 0 6px" }}>{heading}</p>
       ) : null}
       {payload.map((p, i) => {
         const raw = p.value;
         const shown = formatter ? formatter(raw, p.name, p) : raw;
         return (
-          <div key={i} className="flex items-center gap-2 type-table-cell text-ink py-0.5">
-            <span className="h-2 w-2 rounded-sm shrink-0" style={{ background: p.color || resolveChartSeries()[i % resolveChartSeries().length] }} />
-            <span className="text-ink-secondary">{p.name}</span>
-            <span className="type-num ml-auto tabular-nums">{shown}</span>
+          <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, color: palette.fg, fontSize: 12, padding: "2px 0" }}>
+            <span style={{ height: 8, width: 8, borderRadius: 2, background: p.color || resolveChartSeries()[i % resolveChartSeries().length], flexShrink: 0 }} />
+            <span style={{ color: palette.fg }}>{p.name}</span>
+            <span style={{ marginLeft: "auto", fontVariantNumeric: "tabular-nums", fontWeight: 650, color: palette.fg }}>{shown}</span>
           </div>
         );
       })}
-      {row._hint ? <p className="type-meta text-ink-muted mt-1.5">{row._hint}</p> : null}
+      {row._hint ? <p style={{ color: palette.muted, fontSize: 12, lineHeight: 1.4, margin: "8px 0 0" }}>{row._hint}</p> : null}
     </div>
   );
 }
@@ -204,12 +206,15 @@ export function AreaTrendChart({
   formatter,
   yTickFormatter = compactInrTick,
   yAxisWidth = 58,
+  xAxisLabel = "",
+  yAxisLabel = "",
   onPointClick,
 }) {
   const gid = useId().replace(/:/g, "");
+  const axisStyle = { fill: UI_TOKENS.textSecondary, fontSize: 11, fontFamily: AXIS.fontFamily };
   return (
     <ResponsiveContainer width="100%" height={height} minWidth={0}>
-      <AreaChart data={data} margin={{ top: 8, right: yAxisWidth < 48 ? 8 : 12, left: yAxisWidth < 48 ? 0 : 4, bottom: 4 }}>
+      <AreaChart data={data} margin={{ top: 8, right: 12, left: yAxisLabel ? 8 : 4, bottom: xAxisLabel ? 18 : 4 }}>
         <defs>
           {series.map((s, i) => (
             <linearGradient key={s.key} id={`area-${gid}-${i}`} x1="0" y1="0" x2="0" y2="1">
@@ -219,16 +224,20 @@ export function AreaTrendChart({
           ))}
         </defs>
         <CartesianGrid strokeDasharray="3 6" stroke={GRID} vertical={false} />
-        <XAxis dataKey={xKey} tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" />
+        <XAxis dataKey={xKey} tick={AXIS} axisLine={false} tickLine={false} interval="preserveStartEnd" height={xAxisLabel ? 36 : 30}>
+          {xAxisLabel ? <Label value={xAxisLabel} position="insideBottom" offset={-2} style={axisStyle} /> : null}
+        </XAxis>
         <YAxis
           tick={AXIS}
           axisLine={false}
           tickLine={false}
-          width={yAxisWidth}
+          width={yAxisLabel ? Math.max(yAxisWidth, 56) : yAxisWidth}
           tickFormatter={yTickFormatter}
-          tickMargin={yAxisWidth < 48 ? 4 : 6}
-        />
-        <Tooltip content={<ChartTooltip formatter={formatter} />} />
+          tickMargin={6}
+        >
+          {yAxisLabel ? <Label value={yAxisLabel} angle={-90} position="insideLeft" offset={0} style={axisStyle} /> : null}
+        </YAxis>
+        <Tooltip wrapperStyle={TIP_WRAPPER} cursor={{ stroke: "#64748b", strokeWidth: 1 }} content={<ChartTooltip formatter={formatter} />} />
         {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 11, paddingTop: 8 }} /> : null}
         {series.map((s, i) => (
           <Area
@@ -342,7 +351,8 @@ export function BarCompareChart({
           </>
         )}
         <Tooltip
-          cursor={{ fill: UI_TOKENS.rowHover, opacity: 0.55 }}
+          wrapperStyle={TIP_WRAPPER}
+          cursor={{ fill: "rgba(100,116,139,0.12)" }}
           content={<ChartTooltip formatter={formatter} />}
         />
         {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 11, paddingTop: 8 }} /> : null}
@@ -437,7 +447,7 @@ export function DonutChart({
               />
             ))}
           </Pie>
-          <Tooltip content={<ChartTooltip formatter={formatter} />} />
+          <Tooltip wrapperStyle={TIP_WRAPPER} content={<ChartTooltip formatter={formatter} />} />
         </PieChart>
       </ResponsiveContainer>
       {(centerLabel != null || centerValue != null) && (
@@ -474,12 +484,13 @@ export function RadialScoreChart({
   value = 0,
   max = 100,
   label = "Score",
+  hint = "",
   color = resolveChartSeries()[0],
   height = 180,
   onClick,
 }) {
   const pct = max > 0 ? Math.min(100, Math.round((Number(value) / max) * 100)) : 0;
-  const data = [{ name: label, value: pct, fill: color }];
+  const data = [{ name: "Share", value: pct, fill: color, fullName: label, _hint: hint }];
   const cornerRadius = pct > 0 && pct < 12 ? 3 : 8;
   return (
     <button
@@ -493,7 +504,7 @@ export function RadialScoreChart({
         <RadialBarChart cx="50%" cy="50%" innerRadius="68%" outerRadius="100%" data={data} startAngle={90} endAngle={-270}>
           <PolarAngleAxis type="number" domain={[0, 100]} tick={false} />
           <RadialBar background={{ fill: UI_TOKENS.surfaceSunken }} dataKey="value" cornerRadius={cornerRadius} isAnimationActive animationDuration={900} />
-          <Tooltip content={<ChartTooltip formatter={(v) => `${v}%`} />} />
+          <Tooltip wrapperStyle={TIP_WRAPPER} content={<ChartTooltip formatter={(v) => `${v}%`} />} />
         </RadialBarChart>
       </ResponsiveContainer>
       <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
@@ -552,7 +563,7 @@ export function ComposedTrendChart({
           domain={[0, "auto"]}
           allowDecimals={false}
         />
-        <Tooltip content={<ChartTooltip formatter={tipFormatter} />} />
+        <Tooltip wrapperStyle={TIP_WRAPPER} cursor={{ stroke: "#64748b", strokeWidth: 1 }} content={<ChartTooltip formatter={tipFormatter} />} />
         {showLegend ? (
           <Legend
             wrapperStyle={{ fontSize: 11, paddingTop: 4 }}
