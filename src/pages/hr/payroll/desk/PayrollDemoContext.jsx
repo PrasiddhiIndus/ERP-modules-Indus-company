@@ -105,8 +105,8 @@ function adoptLiveSite(prev, site, people) {
       code,
       desig: person.designation || person.desig || "Staff",
       mob: "",
-      bank: "",
-      ifsc: "",
+      bank: person.bank_account_no || person.bank || "",
+      ifsc: person.ifsc_code || person.ifsc || "",
       uanNo: "",
       ip: "",
       rev: [],
@@ -460,17 +460,52 @@ export function PayrollDemoProvider({ children }) {
         }, "Transferred. CTC, loans and bonuses stay with the employee."),
       updateSite: (siteId, fields) =>
         patch((prev) => {
-          const sites = prev.sites.map((s) => (s.id === siteId ? { ...s, ...fields } : s));
-          return withLog({ ...prev, sites }, `${siteOf(prev, siteId)?.name}: site details updated`);
+          const id = Number(siteId);
+          const current = prev.sites.find((s) => s.id === id);
+          const sites = current
+            ? prev.sites.map((s) => (s.id === id ? { ...s, ...fields } : s))
+            : [...prev.sites, { id, name: "Site", div: "Fire", forms: [], oc: "", pe: "", state: "", addr: "", nature: "", cyc: "first", cday: 1, day: 7, ...fields }];
+          const name = fields.name || current?.name || "Site";
+          return withLog({ ...prev, sites }, `${name}: site details updated`);
         }, "Site set-up saved."),
       toggleForm: (siteId, key) =>
         patch((prev) => {
-          const sites = prev.sites.map((s) => {
-            if (s.id !== siteId) return s;
-            const forms = s.forms.includes(key) ? s.forms.filter((f) => f !== key) : [...s.forms, key];
-            return { ...s, forms };
-          });
-          return withLog({ ...prev, sites }, `${siteOf(prev, siteId)?.name}: forms updated`);
+          const id = Number(siteId);
+          const current = prev.sites.find((s) => s.id === id);
+          const sites = current
+            ? prev.sites.map((s) => {
+              if (s.id !== id) return s;
+              const forms = (s.forms || []).includes(key) ? s.forms.filter((f) => f !== key) : [...(s.forms || []), key];
+              return { ...s, forms };
+            })
+            : [...prev.sites, { id, name: "Site", div: "Fire", forms: [key], oc: "", pe: "", state: "", addr: "", nature: "", cyc: "first", cday: 1, day: 7 }];
+          return withLog({ ...prev, sites }, `${current?.name || "Site"}: forms updated`);
+        }),
+      toggleSiteFormula: (siteId, formulaId, snapshot) =>
+        patch((prev) => {
+          const id = Number(siteId);
+          const fid = Number(formulaId);
+          const current = prev.sites.find((s) => s.id === id);
+          const nextIds = (list) => ((list || []).includes(fid) ? list.filter((item) => item !== fid) : [...(list || []), fid]);
+          const sites = current
+            ? prev.sites.map((s) => (s.id === id ? { ...s, formulaIds: nextIds(s.formulaIds) } : s))
+            : [...prev.sites, {
+              id,
+              name: snapshot?.name || "Site",
+              div: snapshot?.div || "Fire",
+              forms: [],
+              oc: "",
+              pe: "",
+              state: "",
+              addr: "",
+              nature: "",
+              cyc: "first",
+              cday: 1,
+              day: 7,
+              ...(snapshot || {}),
+              formulaIds: [fid],
+            }];
+          return withLog({ ...prev, sites }, `${current?.name || snapshot?.name || "Site"}: site formulas updated`);
         }),
       syncSite: () =>
         patch((prev) => {

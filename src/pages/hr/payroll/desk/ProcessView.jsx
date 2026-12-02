@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 import { toast } from "../../../../lib/toast";
 import { Modal, PrimaryButton, SecondaryButton, SectionCard } from "../../../../components/erpUi";
 import { rupeesInWords } from "../../../../lib/amountInWords";
-import { listAllSites, listPeopleForSites } from "../../../../lib/siteAttendance/siteAttendanceApi";
+import { listAllSites, listBankDetails, listPeopleForSites } from "../../../../lib/siteAttendance/siteAttendanceApi";
 import { formatRangeLabel, getRange } from "../../../../lib/siteAttendance/salaryCycle";
 import { Field, HoldDialog, Money, ScrollTable, StatusPill, Td, Th, inputClass } from "./bits";
 import {
@@ -20,7 +20,9 @@ import {
   payableRows,
   rowsFor,
   siteEmployees,
+  siteOf,
 } from "./model";
+import { analyzeFormula, evaluateFormula } from "./formulaCalc";
 import { usePayrollDemo } from "./PayrollDemoContext";
 
 const MONTH_INDEX = {
@@ -104,28 +106,218 @@ function groupPeople(result, siteIds) {
   return grouped;
 }
 
-const REVIEW_COLS = [
-  ["EBASIC", "Earned Basic"],
-  ["CONV", "Transportation / Conveyance (TPT)"],
-  ["OT", "Overtime (OT) / Public Holiday (PH)"],
-  ["GROSS", "Gross Salary / Earning"],
-  ["PF", "PF Amount (Employee Share)"],
-  ["PT", "Professional Tax (P. Tax)"],
-  ["ADV", "Salary Advance / Recovery"],
-  ["HELD", "Held Amount"],
-  ["TDED", "Total Deductions"],
-  ["NET", "Net Payable"],
-];
+function formulaColumnType(name) {
+  const label = String(name || "").toLowerCase();
+  if (/deduction|pf amount|esic|esi|p tax|professional tax|\bheld\b/.test(label)) return "Deduction";
+  if (/net payable|^payable|total deduction/.test(label)) return "Total";
+  return "Earning";
+}
+
+function savedFormulaColumns(state, siteId) {
+  const ids = siteOf(state, siteId)?.formulaIds || [];
+  if (!ids.length) return [];
+  const book = state.formulaBook || [];
+  return ids
+    .map((id) => book.find((row) => Number(row.id) === Number(id)))
+    .filter(Boolean)
+    .map((row) => ({ id: row.id, name: row.name, formula: row.formula, type: formulaColumnType(row.name), formulaCol: true }));
+}
+
+function rememberAmount(values, name, amount) {
+  values[name] = amount;
+  const label = String(name || "").toLowerCase();
+  if (label === "hra") values["House Rent Allowance"] = amount;
+  if (label === "house rent allowance") values.HRA = amount;
+  if (label.includes("leave")) {
+    values["Leave Salary"] = values["Leave Salary"] ?? amount;
+    values["Leave Wages"] = values["Leave Wages"] ?? amount;
+    values["Leave salary"] = values["Leave salary"] ?? amount;
+  }
+  if (label.includes("conv")) {
+    values["Conv. Allowance"] = values["Conv. Allowance"] ?? amount;
+    values["Conv Allowance"] = values["Conv Allowance"] ?? amount;
+  }
+  if (label === "total earning" || label === "gross earning" || label === "gross salary") {
+    values["Total Earning"] = amount;
+    values["Total earning"] = amount;
+    values["Gross Earning"] = amount;
+    values["Gross Salary"] = amount;
+    values["Gross salary"] = amount;
+  }
+  if (label === "earned basic") {
+    values["PF Wages"] = values["PF Wages"] ?? amount;
+    values["PF Wages Basic"] = values["PF Wages Basic"] ?? amount;
+    values["PF Wages Limit"] = values["PF Wages Limit"] ?? amount;
+    values["PF Basic Wages Limit"] = values["PF Basic Wages Limit"] ?? amount;
+  }
+}
+
+function formulaReady(formula, values) {
+  const analyzed = analyzeFormula(formula);
+  if (!analyzed.ready) return true;
+  const known = Object.keys(values).map((item) => item.toLowerCase());
+  return analyzed.names.every((item) => known.includes(item.toLowerCase()));
+}
+
+function formulaAmounts(state, emp, columns) {
+  const site = siteOf(state, emp.site);
+  const att = attendance(emp, site);
+  const days = att.days || cycleDays(site) || 1;
+  const basic = Number(emp.basic) || 0;
+  const perDay = basic / days;
+  const values = {
+    "Present days": att.pres,
+    "Present Days": att.pres,
+    "P Days": att.pres,
+    "Paid days": att.paid,
+    "Paid Days": att.paid,
+    "Working days": days,
+    "Working Days": days,
+    "Basic Rate per day": perDay,
+    "Basic rate per day": perDay,
+    "Basic Rate": perDay,
+    "Basic rate": perDay,
+    "Salary Rate per day": perDay,
+    "Salary Rate": basic,
+    "Basic Fixed": basic,
+    "OT Hours": Number(emp.ot) || 0,
+    "OT Duty": Number(emp.ot) || 0,
+    "OT Days": Number(emp.ot) || 0,
+    "Offs OT": Number(emp.ot) || 0,
+    "W.OFF O.T": Number(emp.ot) || 0,
+    "W OFF O.T": Number(emp.ot) || 0,
+    WO: Number(emp.wo) || 0,
+    "W.OFF": Number(emp.wo) || 0,
+    "W OFF": Number(emp.wo) || 0,
+    "NH PH": 0,
+    "NH/PH": 0,
+    "Amount of NH": 0,
+    "D.A": 0,
+    DA: 0,
+    Held: 0,
+    "PF arrears": 0,
+  };
+  const selected = new Set(columns.map((col) => String(col.name || "").toLowerCase()));
+  if (!selected.has("earned basic")) rememberAmount(values, "Earned Basic", Math.round(perDay * att.pres));
+  if (!selected.has("total earning") && !selected.has("gross earning") && !selected.has("gross salary")) {
+    rememberAmount(values, "Total Earning", Math.round(basic * (att.paid / days)));
+  }
+  const pending = [...columns];
+  const amounts = {};
+  for (let pass = 0; pass < columns.length + 1 && pending.length; pass += 1) {
+    let moved = false;
+    for (let i = 0; i < pending.length; i += 1) {
+      const col = pending[i];
+      if (!formulaReady(col.formula, values)) continue;
+      const result = evaluateFormula(col.formula, values);
+      const amount = Math.max(0, Math.round(Number(result.result) || 0));
+      amounts[col.id] = amount;
+      rememberAmount(values, col.name, amount);
+      pending.splice(i, 1);
+      i -= 1;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  pending.forEach((col) => {
+    const result = evaluateFormula(col.formula, values);
+    const amount = Math.max(0, Math.round(Number(result.result) || 0));
+    amounts[col.id] = amount;
+    rememberAmount(values, col.name, amount);
+  });
+  return amounts;
+}
 
 function sheetColumns(state, site, mode) {
+  if (mode === "sal") {
+    const saved = savedFormulaColumns(state, site.id);
+    if (saved.length) return saved;
+  }
+  const entry = state.siteMap[site.id];
+  if (!entry) return [];
   const run = state.runs[site.id] || {};
   const selected = run.alwSel || [];
   return layout(state, site.id).filter((c) => {
     if (c.type === "Employer") return false;
-    const sheet = state.siteMap[site.id][c.id].sh;
+    const sheet = entry[c.id]?.sh;
     if (c.type === "Earning" && sheet === "alw") return mode === "all" && selected.includes(c.id);
     return true;
   });
+}
+
+const FIXED_SHEET = [
+  ["code", "Employee code", "text"],
+  ["name", "Employee name", "text"],
+  ["account", "Account Number", "text"],
+  ["ifsc", "IFSC Code", "text"],
+  ["desig", "Designation", "text"],
+  ["days", "Working days", "num"],
+  ["salary", "Salary Rate", "money"],
+  ["perDay", "Basic Rate per day", "money"],
+  ["fixed", "Basic Fixed", "money"],
+  ["pdays", "P days", "num"],
+];
+
+const FIXED_NAMES = new Set(FIXED_SHEET.map(([, label]) => label.toLowerCase()).concat(["name of employee", "bank account", "working days", "salary rate", "paid days", "present days", "p days"]));
+
+function moneyExact(n) {
+  const value = Number(n);
+  if (!Number.isFinite(value)) return "–";
+  const digits = Number.isInteger(value) ? 0 : 2;
+  return `₹${value.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: 2 })}`;
+}
+
+function bankFor(emp, people, bankByPerson) {
+  if (emp?.bank || emp?.ifsc) return { bank_account_no: emp.bank || "", ifsc_code: emp.ifsc || "" };
+  const person = (people || []).find((item) => String(item.unique_code || item.code || "") === String(emp?.code || ""));
+  return bankByPerson?.[person?.id] || {};
+}
+
+function fixedFacts(state, emp, bank) {
+  const site = siteOf(state, emp.site);
+  const att = attendance(emp, site);
+  const days = att.days || cycleDays(site) || 0;
+  const basic = Number(emp.basic) || 0;
+  const perDay = days ? basic / days : 0;
+  return {
+    code: emp.code || "–",
+    name: emp.name || "–",
+    account: bank?.bank_account_no || "–",
+    ifsc: bank?.ifsc_code || "–",
+    desig: emp.desig || "–",
+    days,
+    salary: basic,
+    perDay,
+    fixed: basic,
+    pdays: att.paid,
+  };
+}
+
+function orderedFormulaColumns(state, siteId) {
+  const cols = extraFormulaColumns(state, siteId);
+  const saved = (state.ui?.sheetColOrder?.[siteId] || state.ui?.sheetColOrder?.[String(siteId)] || []).map(Number);
+  const rank = new Map(saved.map((id, index) => [id, index]));
+  return [...cols].sort((a, b) => {
+    const left = rank.has(Number(a.id)) ? rank.get(Number(a.id)) : 1000;
+    const right = rank.has(Number(b.id)) ? rank.get(Number(b.id)) : 1000;
+    if (left !== right) return left - right;
+    return String(a.name).localeCompare(String(b.name));
+  });
+}
+
+function reorderFormulaColumns(setUi, state, siteId, fromId, toId) {
+  const ids = orderedFormulaColumns(state, siteId).map((col) => col.id);
+  const from = ids.findIndex((id) => Number(id) === Number(fromId));
+  const to = ids.findIndex((id) => Number(id) === Number(toId));
+  if (from < 0 || to < 0 || from === to) return;
+  const next = [...ids];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  setUi((ui) => ({ ...ui, sheetColOrder: { ...(ui.sheetColOrder || {}), [siteId]: next } }));
+}
+
+function extraFormulaColumns(state, siteId) {
+  return savedFormulaColumns(state, siteId).filter((col) => !FIXED_NAMES.has(String(col.name || "").trim().toLowerCase()));
 }
 
 function headTone(type) {
@@ -134,23 +326,45 @@ function headTone(type) {
   return "shadow-[inset_0_-3px_0_var(--accent)]";
 }
 
-function SheetTable({ state, site, rows, mode, edit, setAllowance }) {
-  const cols = sheetColumns(state, site, mode);
+function SheetTable({ state, site, rows, edit, setAllowance, people, bankByPerson, onReorder }) {
+  const cols = orderedFormulaColumns(state, site.id);
+  const amounts = cols.length ? Object.fromEntries(rows.map((row) => [row.e.id, formulaAmounts(state, row.e, cols)])) : null;
+  const cell = (row, col) => amounts?.[row.e.id]?.[col.id];
+  const facts = (row) => fixedFacts(state, row.e, bankFor(row.e, people, bankByPerson));
   const ok = payableRows(state, rows);
   const show = (value) => (value ? inr(value) : "–");
+  const showFixed = (kind, value) => {
+    if (kind === "money") return value ? moneyExact(value) : "–";
+    if (kind === "num") return value || value === 0 ? value : "–";
+    return value || "–";
+  };
   return (
     <div className="overflow-auto max-h-[540px] rounded-control border border-border">
       <table className="w-full border-separate border-spacing-0 text-[12px]">
         <thead>
           <tr>
-            {["Code", "Employee", "Designation"].map((label, index) => (
-              <th key={label} className={`sticky top-0 z-[3] bg-surface-sunken px-2.5 py-2 text-left border-b border-border ${index === 0 ? "left-0 z-[4] min-w-[84px]" : ""} ${index === 1 ? "left-[84px] z-[4] min-w-[160px]" : ""}`}>{label}</th>
+            {FIXED_SHEET.map(([key, heading], index) => (
+              <th key={key} className={`sticky top-0 z-[3] bg-surface-sunken px-2.5 py-2 border-b border-border whitespace-nowrap ${index < 2 ? "text-left" : "text-right"} ${index === 0 ? "left-0 z-[4] min-w-[110px]" : ""} ${index === 1 ? "left-[110px] z-[4] min-w-[160px]" : ""}`}>{heading}</th>
             ))}
-            <th className="sticky top-0 z-[3] bg-surface-sunken px-2.5 py-2 text-right border-b border-border">P days</th>
-            <th className="sticky top-0 z-[3] bg-surface-sunken px-2.5 py-2 text-right border-b border-border">OT hrs</th>
             {cols.map((col) => (
-              <th key={col.id} className={`sticky top-0 z-[3] bg-surface-sunken px-2.5 py-2 text-right border-b border-border whitespace-nowrap ${headTone(col.type)}`}>
-                {componentName(state, site.id, col.id)}
+              <th
+                key={col.id}
+                draggable
+                title="Drag to move this column"
+                onDragStart={(event) => {
+                  event.dataTransfer.setData("text/plain", String(col.id));
+                  event.dataTransfer.effectAllowed = "move";
+                }}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const fromId = event.dataTransfer.getData("text/plain");
+                  if (!fromId || Number(fromId) === Number(col.id)) return;
+                  onReorder?.(site.id, Number(fromId), Number(col.id));
+                }}
+                className={`sticky top-0 z-[3] cursor-grab bg-surface-sunken px-2.5 py-2 text-right border-b border-border whitespace-nowrap ${headTone(col.type)}`}
+              >
+                {col.name}
               </th>
             ))}
           </tr>
@@ -158,17 +372,16 @@ function SheetTable({ state, site, rows, mode, edit, setAllowance }) {
         <tbody>
           {rows.map((row) => {
             const held = isHeld(state, row.e.id);
+            const fact = facts(row);
             return (
               <tr key={row.e.id} className={held ? "opacity-50" : ""}>
-                <td className="sticky left-0 z-[2] bg-surface px-2.5 py-2 border-b border-divider">{row.e.code}</td>
-                <td className="sticky left-[84px] z-[2] bg-surface px-2.5 py-2 border-b border-divider whitespace-nowrap">
-                  {row.e.name} {held ? <StatusPill label="On hold" /> : null}
-                </td>
-                <td className="px-2.5 py-2 border-b border-divider whitespace-nowrap">{row.e.desig}</td>
-                <td className="px-2.5 py-2 border-b border-divider text-right tabular-nums">{row.paid}</td>
-                <td className="px-2.5 py-2 border-b border-divider text-right tabular-nums">{otInfo(state, row.e).hrs}</td>
+                {FIXED_SHEET.map(([key, , kind], index) => (
+                  <td key={key} className={`px-2.5 py-2 border-b border-divider whitespace-nowrap ${kind === "text" ? "" : "text-right tabular-nums"} ${index === 0 ? "sticky left-0 z-[2] bg-surface" : ""} ${index === 1 ? "sticky left-[110px] z-[2] bg-surface" : ""}`}>
+                    {key === "name" ? <>{fact.name} {held ? <StatusPill label="On hold" /> : null}</> : showFixed(kind, fact[key])}
+                  </td>
+                ))}
                 {cols.map((col) => {
-                  const allowance = edit && col.type === "Earning" && state.siteMap[site.id][col.id].sh === "alw";
+                  const allowance = edit && col.type === "Earning" && state.siteMap[site.id]?.[col.id]?.sh === "alw";
                   return (
                     <td key={col.id} className="px-2.5 py-2 border-b border-divider text-right tabular-nums whitespace-nowrap">
                       {allowance ? (
@@ -176,13 +389,11 @@ function SheetTable({ state, site, rows, mode, edit, setAllowance }) {
                           type="number"
                           min="0"
                           className="w-[92px] rounded-control border border-border px-2 py-1 text-right text-xs"
-                          defaultValue={row.v[col.id] || 0}
+                          defaultValue={cell(row, col) || 0}
                           onBlur={(e) => setAllowance(row.e.id, col.id, e.target.value)}
                         />
-                      ) : col.id === "NET" ? (
-                        <b>{show(row.v[col.id])}</b>
                       ) : (
-                        show(row.v[col.id])
+                        show(cell(row, col))
                       )}
                     </td>
                   );
@@ -193,13 +404,13 @@ function SheetTable({ state, site, rows, mode, edit, setAllowance }) {
         </tbody>
         <tfoot>
           <tr>
-            <td className="sticky bottom-0 bg-surface-sunken px-2.5 py-2" />
-            <td className="sticky bottom-0 left-[84px] bg-surface-sunken px-2.5 py-2 font-semibold">Total ({ok.length} to pay)</td>
-            <td className="sticky bottom-0 bg-surface-sunken" />
-            <td className="sticky bottom-0 bg-surface-sunken px-2.5 py-2 text-right tabular-nums font-semibold">{ok.reduce((t, row) => t + row.paid, 0)}</td>
-            <td className="sticky bottom-0 bg-surface-sunken" />
+            {FIXED_SHEET.map(([key, , kind], index) => (
+              <td key={key} className={`sticky bottom-0 bg-surface-sunken px-2.5 py-2 ${kind === "text" ? "" : "text-right tabular-nums font-semibold"} ${index === 1 ? "left-[110px] font-semibold" : ""}`}>
+                {index === 1 ? `Total (${ok.length} to pay)` : kind === "text" ? "" : kind === "money" ? moneyExact(ok.reduce((total, row) => total + (Number(facts(row)[key]) || 0), 0)) : ok.reduce((total, row) => total + (Number(facts(row)[key]) || 0), 0)}
+              </td>
+            ))}
             {cols.map((col) => (
-              <td key={col.id} className="sticky bottom-0 bg-surface-sunken px-2.5 py-2 text-right tabular-nums font-semibold">{inr(ok.reduce((t, row) => t + (row.v[col.id] || 0), 0))}</td>
+              <td key={col.id} className="sticky bottom-0 bg-surface-sunken px-2.5 py-2 text-right tabular-nums font-semibold">{inr(ok.reduce((t, row) => t + (cell(row, col) || 0), 0))}</td>
             ))}
           </tr>
         </tfoot>
@@ -208,37 +419,34 @@ function SheetTable({ state, site, rows, mode, edit, setAllowance }) {
   );
 }
 
-function downloadSheet(state, site, salaryOnly) {
+function downloadSheet(state, site, salaryOnly, people, bankByPerson) {
   const run = state.runs[site.id];
   if (!run) {
     toast.warning("Confirm attendance before downloading the sheet.");
     return;
   }
-  const cols = sheetColumns(state, site, salaryOnly ? "sal" : "all");
   const rows = rowsFor(state, site, salaryOnly ? { salaryOnly: true } : undefined);
-  const header = ["Sr", "Code", "Employee", "Designation", "P days", "OT hrs", ...cols.map((c) => componentName(state, site.id, c.id)), "Status"];
-  const body = rows.map((row, index) => [
-    index + 1,
-    row.e.code,
-    row.e.name,
-    row.e.desig,
-    row.paid,
-    otInfo(state, row.e).hrs,
-    ...cols.map((c) => row.v[c.id] || 0),
-    isHeld(state, row.e.id) ? "Hold" : "Pay",
-  ]);
+  const cols = orderedFormulaColumns(state, site.id);
+  const amounts = cols.length ? Object.fromEntries(rows.map((row) => [row.e.id, formulaAmounts(state, row.e, cols)])) : null;
+  const amount = (row, col) => amounts?.[row.e.id]?.[col.id] || 0;
+  const header = [...FIXED_SHEET.map(([, label]) => label), ...cols.map((col) => col.name), "Status"];
+  const body = rows.map((row) => {
+    const fact = fixedFacts(state, row.e, bankFor(row.e, people, bankByPerson));
+    return [...FIXED_SHEET.map(([key]) => fact[key]), ...cols.map((col) => amount(row, col)), isHeld(state, row.e.id) ? "Hold" : "Pay"];
+  });
   const last = header.length - 1;
-  const total = ["", "", "Total payable (held excluded)", "", "", ""];
-  for (let c = 4; c < last; c += 1) total.push(body.filter((row) => row[last] === "Pay").reduce((sum, row) => sum + (Number(row[c]) || 0), 0));
+  const firstNumber = 5;
+  const total = FIXED_SHEET.map(([, , kind], index) => (index === 1 ? "Total payable (held excluded)" : kind === "text" ? "" : 0));
+  cols.forEach(() => total.push(0));
   total.push("");
   const ws = XLSX.utils.aoa_to_sheet([header, ...body, total]);
   const colLetter = (n) => XLSX.utils.encode_col(n);
   const n = body.length;
-  for (let c = 4; c < last; c += 1) {
+  for (let c = firstNumber; c < last; c += 1) {
     const cell = XLSX.utils.encode_cell({ r: n + 1, c });
     ws[cell].f = `SUMIF(${colLetter(last)}2:${colLetter(last)}${n + 1},"Pay",${colLetter(c)}2:${colLetter(c)}${n + 1})`;
   }
-  ws["!cols"] = header.map((_, i) => ({ wch: i === 2 ? 26 : 14 }));
+  ws["!cols"] = header.map((_, i) => ({ wch: i === 1 || i === 2 ? 22 : 16 }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, site.name.replace(/[^\w ]/g, "").slice(0, 28) || "Salary");
   XLSX.writeFile(wb, `Salary-sheet-${site.name.replace(/\W+/g, "-")}.xlsx`);
@@ -255,6 +463,7 @@ export default function ProcessView() {
   const [attendanceSites, setAttendanceSites] = useState([]);
   const [sitesStatus, setSitesStatus] = useState("loading");
   const [peopleBySite, setPeopleBySite] = useState({});
+  const [bankByPerson, setBankByPerson] = useState({});
   const [peopleStatus, setPeopleStatus] = useState("idle");
   const [focus, setFocus] = useState("all");
   const [reviewPane, setReviewPane] = useState("sheet");
@@ -315,6 +524,19 @@ export default function ProcessView() {
     };
   }, [selectedIds.join(",")]);
 
+  const personKey = Object.values(peopleBySite).flat().map((person) => person.id).filter(Boolean).join(",");
+  useEffect(() => {
+    if (!personKey) {
+      setBankByPerson({});
+      return undefined;
+    }
+    let cancel = false;
+    listBankDetails(personKey.split(","))
+      .then((map) => { if (!cancel) setBankByPerson(map || {}); })
+      .catch((err) => console.error("Payroll could not load bank details", err));
+    return () => { cancel = true; };
+  }, [personKey]);
+
   useEffect(() => {
     if (focus !== "all" && !selectedIds.includes(Number(focus))) setFocus("all");
   }, [focus, selectedIds.join(",")]);
@@ -337,10 +559,10 @@ export default function ProcessView() {
           peopleStatus={peopleStatus}
         />
       ) : null}
-      {step === 2 && sites.length ? <StepAttendance demo={demo} state={state} sites={sites} scope={scope} focus={focus} setFocus={setFocus} peopleBySite={peopleBySite} peopleStatus={peopleStatus} /> : null}
-      {step === 3 && sites.length ? <StepSalary demo={demo} state={state} sites={sites} scope={scope} focus={focus} setFocus={setFocus} name={name} setName={setName} setHold={setHold} /> : null}
-      {step === 4 && sites.length ? <StepAllowances demo={demo} state={state} sites={sites} scope={scope} focus={focus} setFocus={setFocus} process={process} /> : null}
-      {step === 5 && sites.length ? <StepReview demo={demo} state={state} sites={sites} scope={scope} focus={focus} setFocus={setFocus} reviewPane={reviewPane} setReviewPane={setReviewPane} slipId={slipId} setSlipId={setSlipId} /> : null}
+      {step === 2 && sites.length ? <StepAttendance demo={demo} state={state} sites={sites} scope={scope} focus={focus} setFocus={setFocus} peopleBySite={peopleBySite} peopleStatus={peopleStatus} bankByPerson={bankByPerson} /> : null}
+      {step === 3 && sites.length ? <StepSalary demo={demo} state={state} sites={sites} scope={scope} focus={focus} setFocus={setFocus} name={name} setName={setName} setHold={setHold} peopleBySite={peopleBySite} bankByPerson={bankByPerson} /> : null}
+      {step === 4 && sites.length ? <StepAllowances demo={demo} state={state} sites={sites} scope={scope} focus={focus} setFocus={setFocus} peopleBySite={peopleBySite} bankByPerson={bankByPerson} /> : null}
+      {step === 5 && sites.length ? <StepReview demo={demo} state={state} sites={sites} scope={scope} focus={focus} setFocus={setFocus} reviewPane={reviewPane} setReviewPane={setReviewPane} slipId={slipId} setSlipId={setSlipId} peopleBySite={peopleBySite} bankByPerson={bankByPerson} /> : null}
       <HoldDialog
         open={Boolean(hold)}
         title={hold?.kind === "site" ? `Hold salary: ${sites.find((item) => item.id === hold?.id)?.name || ""}` : `Hold salary: ${hold?.name || ""}`}
@@ -642,7 +864,7 @@ function attendanceLines(state, site, people) {
   });
 }
 
-function StepAttendance({ demo, state, sites, scope, focus, setFocus, peopleBySite, peopleStatus }) {
+function StepAttendance({ demo, state, sites, scope, focus, setFocus, peopleBySite, peopleStatus, bankByPerson }) {
   const blocks = scope.map((site) => ({ site, lines: attendanceLines(state, site, peopleBySite[site.id] || []) }));
   const pending = scope.filter((site) => !state.runs[site.id]);
   return (
@@ -703,7 +925,15 @@ function StepAttendance({ demo, state, sites, scope, focus, setFocus, peopleBySi
           }
           demo.confirmLiveMany(pending.map((site) => ({
             site,
-            people: attendanceLines(state, site, peopleBySite[site.id] || []).map((row) => row.person || row),
+            people: attendanceLines(state, site, peopleBySite[site.id] || []).map((row) => {
+              const person = row.person || row;
+              const bank = bankByPerson[person.id] || {};
+              return {
+                ...person,
+                bank_account_no: bank.bank_account_no || person.bank_account_no || "",
+                ifsc_code: bank.ifsc_code || person.ifsc_code || "",
+              };
+            }),
           })));
         }}>
           {pending.length ? (focus === "all" ? "Confirm all sites and open salary sheets" : "Confirm attendance and generate salary sheet") : "Next: salary sheet"}
@@ -713,15 +943,15 @@ function StepAttendance({ demo, state, sites, scope, focus, setFocus, peopleBySi
   );
 }
 
-function StepSalary({ demo, state, sites, scope, focus, setFocus, name, setName, setHold }) {
+function StepSalary({ demo, state, sites, scope, focus, setFocus, name, setName, setHold, peopleBySite, bankByPerson }) {
   const active = focus === "all" ? null : scope[0];
   const locked = active ? state.runs[active.id]?.status === "Locked" : scope.every((site) => state.runs[site.id]?.status === "Locked");
   return (
     <SectionCard title="Salary sheet">
       <SiteTabs sites={sites} focus={focus} onFocus={setFocus} />
       <div className="my-3 flex flex-wrap items-start justify-between gap-2">
-        <p className="text-xs text-ink-secondary">Held rows stay in the sheet and are left out of the total. Open a site to hold that site. All continues every selected site.</p>
-        <SecondaryButton onClick={() => scope.forEach((site) => downloadSheet(state, site, true))}>Download Excel</SecondaryButton>
+        <p className="text-xs text-ink-secondary">Employee code through P days stay fixed. Drag the component columns after them to change their order. The same order is used on Allowances.</p>
+        <SecondaryButton onClick={() => scope.forEach((site) => downloadSheet(state, site, true, peopleBySite[site.id] || [], bankByPerson))}>Download Excel</SecondaryButton>
       </div>
       {active && !locked ? (
         <div className="mb-3 flex flex-wrap items-end gap-2">
@@ -766,7 +996,7 @@ function StepSalary({ demo, state, sites, scope, focus, setFocus, name, setName,
       ) : scope.map((site) => (
         <div key={site.id} className="mb-4">
           {state.runs[site.id] ? (
-            <SheetTable state={state} site={site} rows={rowsFor(state, site, { salaryOnly: true })} mode="sal" edit={false} setAllowance={demo.setAllowance} />
+            <SheetTable state={state} site={site} rows={rowsFor(state, site, { salaryOnly: true })} edit={false} setAllowance={demo.setAllowance} people={peopleBySite[site.id] || []} bankByPerson={bankByPerson} onReorder={(siteId, fromId, toId) => reorderFormulaColumns(demo.setUi, state, siteId, fromId, toId)} />
           ) : <p className="text-xs text-ink-muted">Confirm attendance for {site.name} before this salary sheet can open.</p>}
         </div>
       ))}
@@ -780,7 +1010,7 @@ function StepSalary({ demo, state, sites, scope, focus, setFocus, name, setName,
   );
 }
 
-function AllowanceEditor({ demo, state, site }) {
+function AllowanceEditor({ demo, state, site, people, bankByPerson }) {
   const run = state.runs[site.id];
   const locked = run?.status === "Locked";
   const chosen = run?.alwSel || [];
@@ -806,12 +1036,12 @@ function AllowanceEditor({ demo, state, site }) {
         ))}
         {!chosen.length ? <span className="text-xs text-ink-muted">No allowance added for {site.name}.</span> : null}
       </div>
-      {run ? <SheetTable state={state} site={site} rows={rowsFor(state, site)} mode="all" edit={!locked} setAllowance={demo.setAllowance} /> : <p className="text-xs text-ink-muted">Confirm attendance for {site.name} first.</p>}
+      {run ? <SheetTable state={state} site={site} rows={rowsFor(state, site)} edit={!locked} setAllowance={demo.setAllowance} people={people} bankByPerson={bankByPerson} onReorder={(siteId, fromId, toId) => reorderFormulaColumns(demo.setUi, state, siteId, fromId, toId)} /> : <p className="text-xs text-ink-muted">Confirm attendance for {site.name} first.</p>}
     </div>
   );
 }
 
-function StepAllowances({ demo, state, sites, scope, focus, setFocus }) {
+function StepAllowances({ demo, state, sites, scope, focus, setFocus, peopleBySite, bankByPerson }) {
   return (
     <>
       <SectionCard title="Allowances">
@@ -819,7 +1049,7 @@ function StepAllowances({ demo, state, sites, scope, focus, setFocus }) {
         <div className="mt-4">
           {focus === "all" ? (
             <>
-              <p className="mb-3 text-xs text-ink-secondary">Open a site to add its allowances. Continue sends every selected site to review.</p>
+              <p className="mb-3 text-xs text-ink-secondary">Open a site to see the same sheet. The fixed columns stay in place. Drag the component columns to change their order.</p>
               <ScrollTable maxHeight="280px">
                 <thead><tr><Th>Site</Th><Th>Allowances</Th><Th>Status</Th></tr></thead>
                 <tbody>
@@ -837,7 +1067,7 @@ function StepAllowances({ demo, state, sites, scope, focus, setFocus }) {
                 </tbody>
               </ScrollTable>
             </>
-          ) : scope[0] ? <AllowanceEditor demo={demo} state={state} site={scope[0]} /> : null}
+          ) : scope[0] ? <AllowanceEditor demo={demo} state={state} site={scope[0]} people={peopleBySite[scope[0].id] || []} bankByPerson={bankByPerson} /> : null}
         </div>
       </SectionCard>
       <StepActions>
@@ -859,39 +1089,7 @@ function missingFor(state, row) {
   return list;
 }
 
-function ReviewSheet({ state, site, showSite }) {
-  const rows = state.runs[site.id] ? rowsFor(state, site) : [];
-  const money = (row, id) => (row.v?.[id] ? inr(row.v[id]) : "–");
-  return (
-    <ScrollTable>
-      <thead>
-        <tr>
-          {showSite ? <Th>Site</Th> : null}
-          {["Code", "Employee", "Designation"].map((label) => <Th key={label}>{label}</Th>)}
-          <Th num>P days</Th>
-          <Th num>OT hrs</Th>
-          {REVIEW_COLS.map(([, label]) => <Th key={label} num>{label}</Th>)}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row) => (
-          <tr key={row.e.id} className={isHeld(state, row.e.id) ? "opacity-50" : ""}>
-            {showSite ? <Td>{site.name}</Td> : null}
-            <Td>{row.e.code}</Td>
-            <Td>{row.e.name}</Td>
-            <Td>{row.e.desig}</Td>
-            <Td num>{row.paid}</Td>
-            <Td num>{otInfo(state, row.e).hrs}</Td>
-            {REVIEW_COLS.map(([id]) => <Td key={id} num>{id === "NET" ? <b>{money(row, id)}</b> : money(row, id)}</Td>)}
-          </tr>
-        ))}
-        {!rows.length ? <tr><Td>No salary rows for {site.name} yet.</Td></tr> : null}
-      </tbody>
-    </ScrollTable>
-  );
-}
-
-function StepReview({ demo, state, sites, scope, focus, setFocus, reviewPane, setReviewPane, slipId, setSlipId }) {
+function StepReview({ demo, state, sites, scope, focus, setFocus, reviewPane, setReviewPane, slipId, setSlipId, peopleBySite, bankByPerson }) {
   const ids = scope.map((site) => site.id);
   const locked = scope.length > 0 && scope.every((site) => state.runs[site.id]?.status === "Locked");
   const ready = scope.some((site) => state.runs[site.id]?.gen);
@@ -910,33 +1108,19 @@ function StepReview({ demo, state, sites, scope, focus, setFocus, reviewPane, se
           </button>
         </div>
         <div className="mt-3">
-          {reviewPane === "sheet" ? (focus === "all" ? (
-            <ScrollTable maxHeight="360px">
-              <thead>
-                <tr>
-                  <Th>Site</Th>
-                  {["Code", "Employee", "Designation"].map((label) => <Th key={label}>{label}</Th>)}
-                  <Th num>P days</Th>
-                  <Th num>OT hrs</Th>
-                  {REVIEW_COLS.map(([, label]) => <Th key={label} num>{label}</Th>)}
-                </tr>
-              </thead>
-              <tbody>
-                {packets.flatMap((packet) => packet.rows.map((row) => (
-                  <tr key={`${packet.site.id}-${row.e.id}`} className={isHeld(state, row.e.id) ? "opacity-50" : ""}>
-                    <Td>{packet.site.name}</Td>
-                    <Td>{row.e.code}</Td>
-                    <Td>{row.e.name}</Td>
-                    <Td>{row.e.desig}</Td>
-                    <Td num>{row.paid}</Td>
-                    <Td num>{otInfo(state, row.e).hrs}</Td>
-                    {REVIEW_COLS.map(([id]) => <Td key={id} num>{id === "NET" ? <b>{row.v?.[id] ? inr(row.v[id]) : "–"}</b> : (row.v?.[id] ? inr(row.v[id]) : "–")}</Td>)}
-                  </tr>
-                )))}
-                {!rows.length ? <tr><Td className="text-ink-muted">No salary rows for the selected sites yet.</Td></tr> : null}
-              </tbody>
-            </ScrollTable>
-          ) : scope[0] ? <ReviewSheet state={state} site={scope[0]} showSite={false} /> : null) : (
+          {reviewPane === "sheet" ? (
+            <div className="space-y-4">
+              <p className="text-xs text-ink-secondary">Employee code through P days stay fixed. Drag the component columns to change their order. Salary and Allowances use this order.</p>
+              {scope.map((site) => (
+                <div key={site.id}>
+                  {focus === "all" ? <p className="mb-2 text-xs font-semibold text-ink">{site.name}</p> : null}
+                  {state.runs[site.id] ? (
+                    <SheetTable state={state} site={site} rows={rowsFor(state, site)} edit={false} setAllowance={demo.setAllowance} people={peopleBySite[site.id] || []} bankByPerson={bankByPerson} onReorder={(siteId, fromId, toId) => reorderFormulaColumns(demo.setUi, state, siteId, fromId, toId)} />
+                  ) : <p className="text-xs text-ink-muted">Confirm attendance for {site.name} before this sheet can open.</p>}
+                </div>
+              ))}
+            </div>
+          ) : (
             exceptions.length ? (
               <ScrollTable maxHeight="360px">
                 <thead>
@@ -958,7 +1142,7 @@ function StepReview({ demo, state, sites, scope, focus, setFocus, reviewPane, se
       </SectionCard>
       <StepActions>
         <SecondaryButton onClick={() => demo.gotoStep(4)}>Back</SecondaryButton>
-        <SecondaryButton onClick={() => scope.forEach((site) => downloadSheet(state, site, false))}>Download Excel</SecondaryButton>
+        <SecondaryButton onClick={() => scope.forEach((site) => downloadSheet(state, site, false, peopleBySite[site.id] || [], bankByPerson))}>Download Excel</SecondaryButton>
         <SecondaryButton onClick={() => { demo.generateMany(ids); setSlipId(-1); }}>{ready ? "View payslips" : "Generate payslips"}</SecondaryButton>
         <PrimaryButton disabled={locked} onClick={() => demo.lockMany(ids)}>{locked ? "Payroll locked" : focus === "all" ? "Approve and lock all sites" : "Approve and lock payroll"}</PrimaryButton>
         {locked ? <SecondaryButton onClick={() => demo.setProcess({ div: sites[0]?.div || "", siteIds: [], siteId: 0, step: 1, chk: false })}>Process other sites</SecondaryButton> : null}
