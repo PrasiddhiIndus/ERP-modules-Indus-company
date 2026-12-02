@@ -209,6 +209,14 @@ import {
   QaStandardsPage,
   QaManualPage,
   IndusLmsTrainings,
+  LmsLayout,
+  LmsAdminCoursesPage,
+  LmsAdminCourseDetailPage,
+  LmsAdminTemplatesPage,
+  LmsMyLearningPage,
+  LmsCoursePlayerPage,
+  LmsExamTakePage,
+  LmsCertificateVerifyPage,
   MarketingDashboard,
   LeadDashboard,
   LeadMaster,
@@ -408,6 +416,7 @@ function App() {
           {/* Employee Master document upload (also accepted via /r/:token — same public path as recruitment). */}
           <Route path="/e/:token" element={<EmployeeDocumentPortal />} />
           <Route path="/employee-docs/:token" element={<EmployeeDocumentPortal />} />
+          <Route path="/verify-certificate/:number" element={<LmsCertificateVerifyPage />} />
 
           {/* Protected with Layout */}
           <Route
@@ -788,6 +797,14 @@ function App() {
 
             {/* Indus LMS / Trainings */}
             <Route path="indus-lms-trainings" element={<IndusLmsTrainings />} />
+            <Route path="indus-lms" element={<LmsLayout />}>
+              <Route index element={<LmsAdminCoursesPage />} />
+              <Route path="templates" element={<LmsAdminTemplatesPage />} />
+              <Route path="courses/:courseId" element={<LmsAdminCourseDetailPage />} />
+            </Route>
+            <Route path="my-learning" element={<LmsMyLearningPage />} />
+            <Route path="my-learning/:courseId" element={<LmsCoursePlayerPage />} />
+            <Route path="my-learning/:courseId/exam/:attemptId" element={<LmsExamTakePage />} />
 
             {/* Marketing Module Routes */}
             <Route path="marketing" element={<MarketingDashboard />} />

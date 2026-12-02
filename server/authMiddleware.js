@@ -182,6 +182,27 @@ export function hasAdminPoliciesR2Access(ctx) {
   return canAccessModule(ctx, 'admin');
 }
 
+/** Indus LMS admin (courses, bank, exams, assignments, templates). */
+export function hasIndusLmsAdminAccess(ctx) {
+  if (isSuperAdminRole(ctx)) return true;
+  if (ADMIN_ROLES.has(normalizeErpRole(ctx.profile?.role))) return true;
+  if (hasAssignedModuleOrSub(ctx, 'indusLms')) return true;
+  return subModulesLower(ctx).some(
+    (s) =>
+      s === 'induslms' ||
+      s === 'induslms.trainings' ||
+      s === 'induslms.admin' ||
+      s.startsWith('induslms.')
+  );
+}
+
+/** Indus LMS learner APIs: any active signed-in user (assignment ownership checked per route). */
+export function hasIndusLmsLearnerAccess(ctx) {
+  if (!ctx?.profile) return false;
+  if (ctx.profile.is_active === false) return false;
+  return true;
+}
+
 /** Commercial / Billing PO documents (Manpower PO entry). */
 export function hasCommercialPoR2Access(ctx) {
   if (isSuperAdminRole(ctx)) return true;
@@ -584,5 +605,7 @@ export function createAuthMiddleware({ getSupabaseUrl, getServiceRoleKey, getAno
     requireMarketingExpoR2: middleware((ctx) => hasMarketingExpoR2Access(ctx)),
     requireFireTenderR2: middleware((ctx) => hasFireTenderR2Access(ctx)),
     requirePettyCashR2: middleware((ctx) => hasPettyCashR2Access(ctx)),
+    requireIndusLmsAdmin: middleware((ctx) => hasIndusLmsAdminAccess(ctx)),
+    requireIndusLmsLearner: middleware((ctx) => hasIndusLmsLearnerAccess(ctx)),
   };
 }
