@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatDateDdMmYyyy } from "../../../utils/dateDisplay";
+import { formatDateDdMmYyyy, formatDateTimeDdMmYyyy } from "../../../utils/dateDisplay";
 import {
   SectionCard,
   DenseTable,
@@ -360,6 +360,7 @@ export function EmployeeAttendanceInputsPage() {
     message: "",
     baseUrl: "",
     punchEndpoint: "",
+    autoSync: null,
   });
   const loadSeq = useRef(0);
 
@@ -368,71 +369,86 @@ export function EmployeeAttendanceInputsPage() {
     return () => clearTimeout(timer);
   }, [search]);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setApiConnection((prev) => ({ ...prev, checking: true }));
-      const health = await fetchApiHealth();
-      if (cancelled) return;
+  const refreshApiStatus = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setApiConnection((prev) => ({ ...prev, checking: true }));
+    const health = await fetchApiHealth();
 
-      // Never block Raw Attendance on env/health mismatch — punches load from Supabase in the browser.
-      // Env issues are logged for ops; sync is probed separately and only affects the Sync button.
-      if (health.data?.warning || health.data?.service_role_key === "missing_or_invalid") {
-        console.warn("[Raw Attendance] API health notice:", health.data?.warning || "service_role_key missing_or_invalid", {
-          supabase_project: health.data?.supabase_project,
-          erp_env: health.data?.erp_env,
-        });
-      }
+    // Never block Raw Attendance on env/health mismatch — punches load from Supabase in the browser.
+    // Env issues are logged for ops; sync is probed separately and only affects the Sync button.
+    if (health.data?.warning || health.data?.service_role_key === "missing_or_invalid") {
+      console.warn("[Raw Attendance] API health notice:", health.data?.warning || "service_role_key missing_or_invalid", {
+        supabase_project: health.data?.supabase_project,
+        erp_env: health.data?.erp_env,
+      });
+    }
 
-      if (!health.ok) {
-        setApiConnection({
-          checking: false,
-          reachable: false,
-          etimeConfigured: false,
-          message: "",
-          baseUrl: "",
-          punchEndpoint: "",
-        });
-        return;
-      }
+    if (!health.ok) {
+      setApiConnection({
+        checking: false,
+        reachable: false,
+        etimeConfigured: false,
+        message: "",
+        baseUrl: "",
+        punchEndpoint: "",
+        autoSync: null,
+      });
+      return;
+    }
 
-      const status = await fetchAttendanceApiStatus();
-      if (cancelled) return;
-      if (status.status === 401 || status.status === 403) {
-        setApiConnection({
-          checking: false,
-          reachable: true,
-          etimeConfigured: false,
-          message: "",
-          baseUrl: "",
-          punchEndpoint: "",
-        });
-        return;
-      }
-      if (!status.ok || !status.data?.etimeConfigured) {
-        setApiConnection({
-          checking: false,
-          reachable: true,
-          etimeConfigured: false,
-          message: "",
-          baseUrl: status.data?.baseUrl || "",
-          punchEndpoint: status.data?.punchEndpoint || "",
-        });
-        return;
-      }
+    const status = await fetchAttendanceApiStatus();
+    if (status.status === 401 || status.status === 403) {
       setApiConnection({
         checking: false,
         reachable: true,
-        etimeConfigured: true,
+        etimeConfigured: false,
+        message: "",
+        baseUrl: "",
+        punchEndpoint: "",
+        autoSync: null,
+      });
+      return;
+    }
+    if (!status.ok || !status.data?.etimeConfigured) {
+      setApiConnection({
+        checking: false,
+        reachable: true,
+        etimeConfigured: false,
         message: "",
         baseUrl: status.data?.baseUrl || "",
         punchEndpoint: status.data?.punchEndpoint || "",
+        autoSync: status.data?.autoSync || null,
       });
+      return;
+    }
+    setApiConnection({
+      checking: false,
+      reachable: true,
+      etimeConfigured: true,
+      message: "",
+      baseUrl: status.data?.baseUrl || "",
+      punchEndpoint: status.data?.punchEndpoint || "",
+      autoSync: status.data?.autoSync || null,
+    });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (cancelled) return;
+      await refreshApiStatus();
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshApiStatus]);
+
+  // Poll Auto Sync status while the page is open (server cron keeps running either way).
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      refreshApiStatus({ silent: true });
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [refreshApiStatus]);
 
   const loadAttendanceFromTable = useCallback(async () => {
     const seq = ++loadSeq.current;
@@ -646,15 +662,35 @@ export function EmployeeAttendanceInputsPage() {
     ];
   }, [viewMode]);
 
+  const autoSync = apiConnection.autoSync;
+  const autoSyncEnabled = Boolean(autoSync?.enabled);
+  const autoSyncStatusLabel = syncing
+    ? "Manual sync running"
+    : autoSync?.inFlight
+      ? "Auto Sync running"
+      : autoSync?.lastError
+        ? "Auto Sync error"
+        : autoSyncEnabled
+          ? "Auto Sync on"
+          : loading
+            ? "Loading punches"
+            : "Ready";
+  const autoSyncSeverity =
+    syncing || autoSync?.inFlight || loading
+      ? "warning"
+      : autoSync?.lastError
+        ? "critical"
+        : autoSyncEnabled
+          ? "info"
+          : "neutral";
+  const lastSuccessfulSyncLabel = autoSync?.lastSuccessfulAt
+    ? formatDateTimeDdMmYyyy(autoSync.lastSuccessfulAt)
+    : "—";
+
   return (
     <SectionCard
       title="Raw attendance data (admin)"
-      right={
-        <StatusChip
-          label={syncing ? "Syncing from eTimeOffice" : loading ? "Loading punches" : "Ready"}
-          severity={syncing || loading ? "warning" : "info"}
-        />
-      }
+      right={<StatusChip label={autoSyncStatusLabel} severity={autoSyncSeverity} />}
     >
       <FilterBar>
         <label className="text-[11px] text-gray-600">
@@ -724,7 +760,8 @@ export function EmployeeAttendanceInputsPage() {
       <CollapsibleHelp label="how sync works">
         Attendance is day-wise: only punches on that calendar date count. First punch = in, last = out;
         middle punches are counted only. One punch → in with out blank — never borrowed from another day.
-        Sync imports the selected date only. Re-sync a date if older InOut summaries mixed days.
+        Manual Sync imports the selected date only. Auto Sync runs on the server at fixed times and
+        refreshes the recent overlap window (no duplicates — punches upsert by unique key).
       </CollapsibleHelp>
 
       {!apiConnection.checking && apiConnection.etimeConfigured ? (
@@ -732,6 +769,9 @@ export function EmployeeAttendanceInputsPage() {
           eTimeOffice proxy ready
           {apiConnection.punchEndpoint ? ` (${apiConnection.punchEndpoint})` : ""}. Use Sync to import punches for{" "}
           {selectedDate}.
+          {autoSyncEnabled
+            ? ` Auto Sync is on (${(autoSync?.schedule || []).join(", ") || "scheduled"} ${autoSync?.timezone || ""}).`
+            : " Auto Sync is off on the server (set ETIME_SYNC_CRON_ENABLED=true)."}
         </div>
       ) : null}
 
@@ -771,7 +811,7 @@ export function EmployeeAttendanceInputsPage() {
             </div>
           </div>
         </div>
-        <aside className="w-full sm:w-[11.5rem] shrink-0 rounded-lg border border-gray-200 bg-white">
+        <aside className="w-full sm:w-[13rem] shrink-0 rounded-lg border border-gray-200 bg-white">
           <div className="px-2 py-1 border-b border-gray-100">
             <h4 className="text-[10px] font-semibold text-gray-900 leading-tight">eTimeOffice sync</h4>
           </div>
@@ -785,7 +825,30 @@ export function EmployeeAttendanceInputsPage() {
               </dd>
             </div>
             <div>
-              <dt className="font-medium text-gray-800">Date</dt>
+              <dt className="font-medium text-gray-800">Auto Sync</dt>
+              <dd className="mt-px text-gray-500">
+                {autoSyncEnabled ? "On (server)" : "Off"}
+                {autoSync?.inFlight ? " · running" : ""}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-medium text-gray-800">Schedule</dt>
+              <dd className="mt-px text-gray-500 break-words">
+                {autoSyncEnabled
+                  ? `${(autoSync?.schedule || []).join(", ") || "—"} (${autoSync?.timezone || "Asia/Kolkata"})`
+                  : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-medium text-gray-800">Next</dt>
+              <dd className="mt-px text-gray-500">{autoSyncEnabled ? autoSync?.nextHint || "—" : "—"}</dd>
+            </div>
+            <div>
+              <dt className="font-medium text-gray-800">Last successful</dt>
+              <dd className="mt-px text-gray-500">{lastSuccessfulSyncLabel}</dd>
+            </div>
+            <div>
+              <dt className="font-medium text-gray-800">Date filter</dt>
               <dd className="mt-px text-gray-500">{summary?.selectedDate || selectedDate}</dd>
             </div>
             <div>
@@ -795,12 +858,17 @@ export function EmployeeAttendanceInputsPage() {
               </dd>
             </div>
             <div>
-              <dt className="font-medium text-gray-800">Last sync</dt>
+              <dt className="font-medium text-gray-800">Manual sync</dt>
               <dd className="mt-px text-gray-500">
                 {summary?.syncedCount != null ? `${summary.syncedCount} stored` : "Not this session"}
               </dd>
             </div>
           </dl>
+          {autoSync?.lastError ? (
+            <p className="px-2 pb-1.5 text-[9px] text-red-700 leading-tight border-t border-red-100 pt-1">
+              {autoSync.lastError}
+            </p>
+          ) : null}
           {summary?.message ? (
             <p className="px-2 pb-1.5 text-[9px] text-gray-500 leading-tight border-t border-gray-100 pt-1">
               {summary.message}

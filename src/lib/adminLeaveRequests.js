@@ -490,6 +490,54 @@ async function finishDecisionRow(lmsRow) {
  * Mirror → update admin_leave_requests (triggers) → update leave_requests (LMS UI).
  * Recovers when admin was updated but LMS row was left open after a failed partial save.
  */
+/**
+ * Indus One status trigger owns leave balance restore/deduct (ledger).
+ * ERP must not recount used_* from the attendance register after withdraw/cancel/
+ * reject — that race can re-apply the leave half while recompose is still finishing.
+ */
+function leaveBalanceOwnedByIndusOne(status) {
+  const s = normalizeWorkflowStatus(status);
+  return s === "withdrawn" || s === "cancelled" || s === "rejected";
+}
+
+/**
+ * Idempotent register sync after half-day withdraw (no balance writes).
+ * Retries once so delayed recompose / P(OD) co-ownership still clears the leave half.
+ */
+async function syncHalfDayWithdrawRegister(requestId, { retries = 1 } = {}) {
+  if (!requestId) return;
+  let attempt = 0;
+  while (attempt <= retries) {
+    attempt += 1;
+    try {
+      const { error } = await supabase.schema(INDUS_ONE).rpc("admin_leave_sync_half_day_withdraw_register", {
+        p_request_id: requestId,
+      });
+      if (!error) return;
+      console.warn(
+        `Half-day withdraw register sync attempt ${attempt} failed:`,
+        error.message || error
+      );
+    } catch (err) {
+      console.warn(
+        `Half-day withdraw register sync attempt ${attempt} failed:`,
+        err?.message || err
+      );
+    }
+    if (attempt <= retries) {
+      await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+    }
+  }
+}
+
+async function afterLeaveDecisionSideEffects(requestId, targetStatus, balanceRow) {
+  if (leaveBalanceOwnedByIndusOne(targetStatus)) {
+    await syncHalfDayWithdrawRegister(requestId, { retries: 1 });
+    return;
+  }
+  await reconcileLeaveBalanceForRequest(supabase, balanceRow);
+}
+
 async function applyLeaveDecision(id, { lmsExpectedStatuses, adminExpectedStatus, newStatus, decision, skipApproverCheck = false }) {
   const lmsRow = await fetchLmsLeaveRequestById(id);
   const lmsOpenStatuses = lmsExpectedStatuses.map(normalizeWorkflowStatus);
@@ -520,7 +568,7 @@ async function applyLeaveDecision(id, { lmsExpectedStatuses, adminExpectedStatus
   }
 
   if (lmsRow.status === targetStatus) {
-    await reconcileLeaveBalanceForRequest(supabase, adminRow || lmsRow);
+    await afterLeaveDecisionSideEffects(id, targetStatus, adminRow || lmsRow);
     invalidateLeaveInboxCache();
     return finishDecisionRow(lmsRow);
   }
@@ -538,7 +586,7 @@ async function applyLeaveDecision(id, { lmsExpectedStatuses, adminExpectedStatus
         "Attendance was already updated but LMS status is out of sync. Refresh, or contact support."
       );
     }
-    await reconcileLeaveBalanceForRequest(supabase, adminRow || lmsSynced);
+    await afterLeaveDecisionSideEffects(id, targetStatus, adminRow || lmsSynced);
     invalidateLeaveInboxCache();
     return finishDecisionRow(lmsSynced);
   }
@@ -571,7 +619,7 @@ async function applyLeaveDecision(id, { lmsExpectedStatuses, adminExpectedStatus
     );
   }
 
-  await reconcileLeaveBalanceForRequest(supabase, adminUpdated);
+  await afterLeaveDecisionSideEffects(id, targetStatus, adminUpdated);
   invalidateLeaveInboxCache();
   return finishDecisionRow(lmsSynced);
 }

@@ -31,6 +31,10 @@ import {
   applyMonthToDateRange,
   buildApprovalMonthOptions,
 } from "./approvalMonthFilter";
+import { EmployeeWfhApprovalsInbox } from "./EmployeeWfhInboxPage";
+
+const APPROVAL_MODE_LEAVE = "leave";
+const APPROVAL_MODE_WFH = "wfh";
 
 const PAGE_SIZES = [25, 50, 100];
 const SEARCH_DEBOUNCE_MS = 400;
@@ -84,7 +88,11 @@ function decisionByLabel(row) {
   return `Rejected by ${name}`;
 }
 
-export function EmployeeLeavesPage() {
+/**
+ * Leave approvals inbox (Indus One leave_requests view).
+ * @param {{ hidePageHeader?: boolean }} props
+ */
+export function EmployeeLeaveApprovalsInbox({ hidePageHeader = false } = {}) {
   const [statusFilter, setStatusFilter] = useState("all");
   const [realtimeLive, setRealtimeLive] = useState(false);
   const [rows, setRows] = useState([]);
@@ -295,20 +303,34 @@ export function EmployeeLeavesPage() {
 
   return (
     <div className="space-y-4">
-      <PageTaskHeader
-        title="Leave request approval"
-        subtitle="View leave requests from Indus One. Status shows Pending, Approved, or Rejected, including who approved or rejected each request."
-      >
-        {realtimeLive ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            Live updates
-          </span>
-        ) : null}
-        {refreshing ? (
-          <span className="text-[11px] text-gray-500 tabular-nums">Updating…</span>
-        ) : null}
-      </PageTaskHeader>
+      {!hidePageHeader ? (
+        <PageTaskHeader
+          title="Leave request approval"
+          subtitle="View leave requests from Indus One. Status shows Pending, Approved, or Rejected, including who approved or rejected each request."
+        >
+          {realtimeLive ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Live updates
+            </span>
+          ) : null}
+          {refreshing ? (
+            <span className="text-[11px] text-gray-500 tabular-nums">Updating…</span>
+          ) : null}
+        </PageTaskHeader>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {realtimeLive ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Live updates
+            </span>
+          ) : null}
+          {refreshing ? (
+            <span className="text-[11px] text-gray-500 tabular-nums">Updating…</span>
+          ) : null}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
         {STATUS_KPI.map((kpi) => (
@@ -591,6 +613,39 @@ export function EmployeeLeavesPage() {
           </div>
         ) : null}
       </SectionCard>
+    </div>
+  );
+}
+
+/** Combined Leave / WFH approvals page — same route and access as Leave Approvals. */
+export function EmployeeLeavesPage() {
+  const [mode, setMode] = useState(APPROVAL_MODE_LEAVE);
+
+  return (
+    <div className="space-y-4">
+      <PageTaskHeader
+        title="Leave/WFH Approvals"
+        subtitle="View leave and WFH requests from Indus One. Switch the list below; approvals stay in Indus One."
+      >
+        <div className="flex flex-col gap-0.5">
+          <label className="text-[10px] font-semibold text-gray-500 uppercase">Show</label>
+          <TinySelect
+            value={mode}
+            onChange={(e) => setMode(e.target.value)}
+            className="min-w-[180px]"
+            aria-label="Approval type"
+          >
+            <option value={APPROVAL_MODE_LEAVE}>Leave Approvals</option>
+            <option value={APPROVAL_MODE_WFH}>WFH Approvals</option>
+          </TinySelect>
+        </div>
+      </PageTaskHeader>
+
+      {mode === APPROVAL_MODE_WFH ? (
+        <EmployeeWfhApprovalsInbox hidePageHeader />
+      ) : (
+        <EmployeeLeaveApprovalsInbox hidePageHeader />
+      )}
     </div>
   );
 }

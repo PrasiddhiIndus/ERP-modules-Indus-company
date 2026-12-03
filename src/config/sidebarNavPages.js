@@ -77,7 +77,7 @@ export const ADMIN_EMPLOYEE_SIDEBAR_PAGES = [
   },
   {
     value: "admin.employee.leaves-permissions",
-    label: "Leave Approvals",
+    label: "Leave/WFH Approvals",
     path: "/app/admin/employee/leaves-permissions",
   },
   {

@@ -110,6 +110,20 @@ describe('canPunchSyncOverwriteExisting', () => {
     expect(canPunchSyncOverwriteExisting({ mark: 'P/CL', mark_source: 'punch' })).toBe(false);
   });
 
+  it('does not overwrite half-day WFH composites or WFH-owned rows', () => {
+    expect(canPunchSyncOverwriteExisting({ mark: 'P/WFH', mark_source: 'wfh', wfh_request_id: 'w1' })).toBe(
+      false
+    );
+    expect(
+      canPunchSyncOverwriteExisting({
+        mark: 'WFH/SL',
+        mark_source: 'leave',
+        leave_request_id: 'l1',
+        wfh_request_id: 'w1',
+      })
+    ).toBe(false);
+  });
+
   it('does not overwrite manual HR marks', () => {
     expect(canPunchSyncOverwriteExisting({ mark: 'CL', mark_source: 'manual' })).toBe(false);
     expect(canPunchSyncOverwriteExisting({ mark: 'WO', mark_source: 'manual' })).toBe(false);
