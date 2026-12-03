@@ -105,7 +105,7 @@ export default function DashboardPage() {
               label="On hold"
               value={counts.onHold}
               onClick={() => navigate(`${pathFor("queue")}?status=on_hold`)}
-              tone="border-slate-300"
+              tone="border-orange-200"
             />
             <KpiTile
               label="SLA breached"
