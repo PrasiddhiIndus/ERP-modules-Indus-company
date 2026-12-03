@@ -6,8 +6,12 @@ import {
   downloadSalaryBankSampleSheet,
   parseSalaryBankImportFile,
 } from "../../../lib/salaryBankExcel";
-import { applySalaryBankImportToMaster } from "../../../lib/salaryBankImportApply";
+import {
+  applyNov2026PfEsicMasterToEmployeeMaster,
+  applySalaryBankImportToMaster,
+} from "../../../lib/salaryBankImportApply";
 import { toast } from "../../../lib/toast";
+import { confirmDialog } from "../../../lib/dialog";
 
 const PREVIEW_ROWS = 12;
 
@@ -124,6 +128,40 @@ export function SalaryBankImportModal({ open, employees = [], onClose, onImporte
     unmatched,
   ]);
 
+  const handleApplyNov2026PfEsic = useCallback(async () => {
+    if (busy) return;
+    const ok = await confirmDialog({
+      title: "Save Nov 2026 UAN / ESIC?",
+      message:
+        "This updates Employee Master UAN and ESIC for all matched Emp Codes from the Nov 2026 payroll master (178 employees). Blank / NA ESIC becomes Exempted. Indus One and website salary slips both use these values.",
+      confirmLabel: "Save UAN / ESIC",
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) throw new Error("Session expired. Please log in again.");
+      const result = await applyNov2026PfEsicMasterToEmployeeMaster({ employees, user });
+      toast.success("UAN / ESIC saved", result.message || "Employee Master updated.");
+      onImported?.({
+        message: result.message,
+        rows: [],
+        unmatched: [],
+        updated: result.updated,
+        created: result.created,
+      });
+      resetState();
+      onClose?.();
+    } catch (e) {
+      console.error("Nov 2026 PF/ESIC apply failed", e);
+      toast.error(e?.message || "Could not save UAN / ESIC. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, employees, onClose, onImported, resetState]);
+
   const previewMatched = matched.slice(0, PREVIEW_ROWS);
   const previewUnmatched = unmatched.slice(0, 8);
 
@@ -138,7 +176,7 @@ export function SalaryBankImportModal({ open, employees = [], onClose, onImporte
           <p className="text-[11px] text-gray-500">
             {matched.length || unmatched.length
               ? `${matched.length} matched · ${unmatched.length} will create new profiles if missing`
-              : "Upload a salary bank Excel sheet to continue"}
+              : "Upload a salary bank Excel sheet, or save the Nov 2026 UAN / ESIC master"}
           </p>
           <div className="flex gap-2">
             <button
@@ -180,6 +218,15 @@ export function SalaryBankImportModal({ open, employees = [], onClose, onImporte
           >
             <Upload className="w-3.5 h-3.5" />
             Upload file
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleApplyNov2026PfEsic()}
+            disabled={busy}
+            className="inline-flex items-center gap-2 h-8 px-3 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 disabled:opacity-60"
+            title="Write Nov 2026 PF/ESIC numbers onto Employee Master by Emp Code"
+          >
+            Save Nov 2026 UAN / ESIC
           </button>
           <input
             ref={fileRef}
@@ -276,7 +323,9 @@ export function SalaryBankImportModal({ open, employees = [], onClose, onImporte
 
         <p className="text-[11px] text-gray-500">
           Columns: Employee Code, Name, UAN, ESIC, A/c number, IFSC. Values save on the employee profile
-          and appear in Salary Processing automatically.
+          and appear in Salary Processing and website payslips. Use{" "}
+          <span className="font-semibold text-emerald-800">Save Nov 2026 UAN / ESIC</span> to load the
+          payroll master (missing / NA ESIC → Exempted).
         </p>
       </div>
     </Modal>

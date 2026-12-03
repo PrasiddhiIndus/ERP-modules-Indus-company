@@ -23,6 +23,7 @@ import {
   seedSalaryDeductionsMapFromDb,
 } from "../../admin/employeeMaster/deductions/deductionsDb";
 import { resolvePersonComponentsForPayroll } from "./salaryComponentsCatalog";
+import { resolveStatutoryIdsForEmployee } from "../../../lib/employeeStatutoryIds";
 import {
   annexureFromLine,
   annexureLineInputs,
@@ -540,6 +541,11 @@ function hydrateMonthLine(line) {
       : {};
   const lockedOn = salaryLockedOn(line);
   const salaryLocked = salaryLineLocked(line);
+  const statutory = resolveStatutoryIdsForEmployee({
+    employeeCode: line.employee_code || cj.employee_code || snap.employee_code || "",
+    uan_no: line.uan_no || cj.uan_no || snap.uan_no || "",
+    esic_no: line.esic_no || cj.esic_no || snap.esic_no || "",
+  });
   return {
     ...line,
     custom_earn_full: cj.custom_earn_full ?? 0,
@@ -549,8 +555,8 @@ function hydrateMonthLine(line) {
     ...annexureLineFields(line, cj),
     department: line.department || cj.department || snap.department || "",
     employee_id: line.employee_id || cj.employee_id || snap.employee_id || "",
-    uan_no: line.uan_no || cj.uan_no || snap.uan_no || "",
-    esic_no: line.esic_no || cj.esic_no || snap.esic_no || "",
+    uan_no: statutory.uan_no,
+    esic_no: statutory.esic_no,
     pan_card_no: line.pan_card_no || cj.pan_card_no || snap.pan_card_no || "",
     ctc_monthly: line.ctc_monthly ?? cj.ctc_monthly ?? snap.ctc_monthly ?? null,
     pay_month_key: line.pay_month_key || cj.pay_month_key || "",
@@ -640,6 +646,11 @@ export function buildSheetLineFromSources({
     workingDays: lineWorkingDays,
   });
 
+  const statutory = resolveStatutoryIdsForEmployee({
+    employeeCode: employee.employee_code || employee.employee_id || "",
+    uan_no: employee.uan_no || "",
+    esic_no: employee.esic_no || "",
+  });
   const snapshot = {
     employee_code: employee.employee_code || employee.employee_id || "",
     employee_name: employee.full_name || "",
@@ -648,8 +659,8 @@ export function buildSheetLineFromSources({
     date_of_joining: employee.date_of_joining || null,
     account_no: employee.bank_account_no || "",
     ifsc: employee.ifsc_code || "",
-    uan_no: employee.uan_no || "",
-    esic_no: employee.esic_no || "",
+    uan_no: statutory.uan_no,
+    esic_no: statutory.esic_no,
     pan_card_no: employee.pan_card_no || employee.pan_no || "",
     employee_id: employee.employee_id || "",
     confirmation_date: employee.confirmation_date || null,
@@ -1378,12 +1389,17 @@ export function applyScopeLineDraft(line, draft, monthDays) {
  * After Employee Master salary-account import: push A/c + IFSC into any month drafts
  * so Salary Processing preview updates immediately.
  */
-export function syncScopeDraftBankFromMaster(employeeMasterId, { account_no, ifsc } = {}) {
+export function syncScopeDraftBankFromMaster(
+  employeeMasterId,
+  { account_no, ifsc, uan_no, esic_no } = {}
+) {
   const eid = String(employeeMasterId ?? "");
   if (!eid) return;
   const acct = account_no != null ? String(account_no).trim() : "";
   const ifscCode = ifsc != null ? String(ifsc).trim().toUpperCase() : "";
-  if (!acct && !ifscCode) return;
+  const uan = uan_no != null ? String(uan_no).trim() : "";
+  const esic = esic_no != null ? String(esic_no).trim() : "";
+  if (!acct && !ifscCode && !uan && !esic) return;
   const store = readScopeDraftStore();
   let changed = false;
   for (const mk of Object.keys(store || {})) {
@@ -1395,6 +1411,14 @@ export function syncScopeDraftBankFromMaster(employeeMasterId, { account_no, ifs
     }
     if (ifscCode) {
       row.ifsc = ifscCode;
+      changed = true;
+    }
+    if (uan) {
+      row.uan_no = uan;
+      changed = true;
+    }
+    if (esic) {
+      row.esic_no = esic;
       changed = true;
     }
   }
@@ -1414,6 +1438,11 @@ export function overlayMasterBankOnLine(line, employee) {
     return withIdentityOnLine(line, employee);
   }
   const code = str(employee.employee_code) || str(employee.employee_id);
+  const statutory = resolveStatutoryIdsForEmployee({
+    employeeCode: code || line.employee_code || "",
+    uan_no: employee.uan_no || line.uan_no || "",
+    esic_no: employee.esic_no || line.esic_no || "",
+  });
   return {
     ...line,
     employee_code: code || line.employee_code || "",
@@ -1422,8 +1451,8 @@ export function overlayMasterBankOnLine(line, employee) {
     date_of_joining: employee.date_of_joining || line.date_of_joining || null,
     account_no: str(employee.bank_account_no),
     ifsc: str(employee.ifsc_code),
-    uan_no: str(employee.uan_no),
-    esic_no: str(employee.esic_no),
+    uan_no: statutory.uan_no,
+    esic_no: statutory.esic_no,
     pan_card_no: str(employee.pan_card_no || employee.pan_no),
   };
 }
@@ -1545,14 +1574,22 @@ export function emptyPreviewLineFromEmployee(emp, monthDays = DEFAULT_MONTH_DAYS
   const processStatus =
     emp?.processStatus ||
     processStatusFromFlags({ onHold, salaryLocked, alreadyProcessed, hasCtc });
+  const empCode = emp.employee_code || emp.employee_id || "";
+  const statutory = resolveStatutoryIdsForEmployee({
+    employeeCode: empCode,
+    uan_no: emp.uan_no || "",
+    esic_no: emp.esic_no || "",
+  });
   return {
     id: `preview_${emp.id}`,
     employee_master_id: emp.id,
-    employee_code: emp.employee_code || emp.employee_id || "",
+    employee_code: empCode,
     employee_id: emp.employee_id || "",
     employee_name: emp.full_name || emp.employee_name || "",
     account_no: emp.bank_account_no || "",
     ifsc: emp.ifsc_code || emp.ifsc || "",
+    uan_no: statutory.uan_no,
+    esic_no: statutory.esic_no,
     designation: emp.designation || "",
     department: emp.department || "—",
     date_of_joining: emp.date_of_joining || null,
@@ -1598,13 +1635,21 @@ export function decorateScopeLine(line, emp, extras = {}) {
     line?.source_snapshot_json && typeof line.source_snapshot_json === "object"
       ? line.source_snapshot_json
       : {};
+  const empCode = emp.employee_code || emp.employee_id || line.employee_code || "";
+  const statutory = resolveStatutoryIdsForEmployee({
+    employeeCode: empCode,
+    uan_no: line.uan_no || emp.uan_no || snap.uan_no || "",
+    esic_no: line.esic_no || emp.esic_no || snap.esic_no || "",
+  });
   const decorated = {
     ...line,
     employee_master_id: emp.id,
-    employee_code: emp.employee_code || emp.employee_id || line.employee_code || "",
+    employee_code: empCode,
     employee_id: emp.employee_id || line.employee_id || "",
     department: emp.department || line.department || "—",
     date_of_joining: emp.date_of_joining || line.date_of_joining || null,
+    uan_no: statutory.uan_no,
+    esic_no: statutory.esic_no,
     alreadyProcessed,
     salaryLocked,
     lockedOn,
@@ -1791,8 +1836,14 @@ export async function fetchSalaryProcessCandidates({
       confirmation_date: emp.confirmation_date || null,
       bank_account_no: emp.bank_account_no || "",
       ifsc_code: emp.ifsc_code || "",
-      uan_no: emp.uan_no || "",
-      esic_no: emp.esic_no || "",
+      ...(() => {
+        const statutory = resolveStatutoryIdsForEmployee({
+          employeeCode: emp.employee_code || emp.employee_id || "",
+          uan_no: emp.uan_no || "",
+          esic_no: emp.esic_no || "",
+        });
+        return { uan_no: statutory.uan_no, esic_no: statutory.esic_no };
+      })(),
       employee_id: emp.employee_id || "",
       hasCtc,
       eligible,
@@ -1922,17 +1973,23 @@ export async function buildSalaryScopePreviewLines({
         emp._structure ||
         null;
       const fresh = bankMap.get(String(emp.id)) || {};
+      const mergedCode = fresh.employee_code ?? emp.employee_code;
+      const statutory = resolveStatutoryIdsForEmployee({
+        employeeCode: mergedCode || emp.employee_id || "",
+        uan_no: fresh.uan_no || emp.uan_no || "",
+        esic_no: fresh.esic_no || emp.esic_no || "",
+      });
       const bankEmp = {
         ...emp,
         id: emp.id,
         employee_id: fresh.employee_id ?? emp.employee_id,
-        employee_code: fresh.employee_code ?? emp.employee_code,
+        employee_code: mergedCode,
         full_name: fresh.full_name ?? emp.full_name,
         date_of_joining: fresh.date_of_joining ?? emp.date_of_joining,
         bank_account_no: fresh.bank_account_no ?? emp.bank_account_no,
         ifsc_code: fresh.ifsc_code ?? emp.ifsc_code,
-        uan_no: fresh.uan_no ?? emp.uan_no,
-        esic_no: fresh.esic_no ?? emp.esic_no,
+        uan_no: statutory.uan_no,
+        esic_no: statutory.esic_no,
         pan_card_no: fresh.pan_card_no ?? emp.pan_card_no,
       };
       const fromRegister = lookupPresentDays(presentMap, bankEmp);
@@ -2238,17 +2295,23 @@ export async function processSalaryMonth({
     if (prev?.id) next = { ...next, id: prev.id };
     const emp = toProcess.find((e) => String(e.id) === String(line.employee_master_id));
     const fresh = bankMap.get(String(line.employee_master_id)) || {};
+    const mergedCode = fresh.employee_code ?? emp?.employee_code ?? line.employee_code;
+    const statutory = resolveStatutoryIdsForEmployee({
+      employeeCode: mergedCode || "",
+      uan_no: fresh.uan_no || emp?.uan_no || line.uan_no || "",
+      esic_no: fresh.esic_no || emp?.esic_no || line.esic_no || "",
+    });
     return overlayMasterBankOnLine(next, {
       ...(emp || {}),
       id: emp?.id ?? line.employee_master_id,
       employee_id: fresh.employee_id ?? emp?.employee_id,
-      employee_code: fresh.employee_code ?? emp?.employee_code,
+      employee_code: mergedCode,
       full_name: fresh.full_name ?? emp?.full_name,
       date_of_joining: fresh.date_of_joining ?? emp?.date_of_joining,
       bank_account_no: fresh.bank_account_no ?? emp?.bank_account_no,
       ifsc_code: fresh.ifsc_code ?? emp?.ifsc_code,
-      uan_no: fresh.uan_no ?? emp?.uan_no,
-      esic_no: fresh.esic_no ?? emp?.esic_no,
+      uan_no: statutory.uan_no,
+      esic_no: statutory.esic_no,
       pan_card_no: fresh.pan_card_no ?? emp?.pan_card_no,
     });
   }).map((line) => ({
@@ -3470,15 +3533,20 @@ export async function buildSalaryProcessReport({ year, month } = {}) {
     totalNet += net;
 
     const master = masterById.get(String(empId)) || {};
-    const uanNo = firstId(master.uan_no, line.uan_no, cj.uan_no, snap.uan_no, slip?.uan_no, slip?.uan_number);
-    const esicNo = firstId(
-      master.esic_no,
-      line.esic_no,
-      cj.esic_no,
-      snap.esic_no,
-      slip?.esic_no,
-      slip?.esic_number
-    );
+    const statutory = resolveStatutoryIdsForEmployee({
+      employeeCode: line.employee_code || master.employee_code || "",
+      uan_no: firstId(master.uan_no, line.uan_no, cj.uan_no, snap.uan_no, slip?.uan_no, slip?.uan_number),
+      esic_no: firstId(
+        master.esic_no,
+        line.esic_no,
+        cj.esic_no,
+        snap.esic_no,
+        slip?.esic_no,
+        slip?.esic_number
+      ),
+    });
+    const uanNo = statutory.uan_no;
+    const esicNo = statutory.esic_no;
     const panNo = firstId(
       master.pan_card_no,
       line.pan_card_no,

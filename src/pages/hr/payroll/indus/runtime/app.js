@@ -11,6 +11,38 @@ function gid(id) { const r = payrollRoot(); if (!r) return null; return r.queryS
 function setDb(cls, text) { const el = gid('dbstate'); if (!el) return; el.className = 'dbs ' + cls; el.innerHTML = '<i></i>' + text; }
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const inr = (x, d = 0) => (x == null || isNaN(x)) ? '' : (+x).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+/** Blank / NA / Exempted → Exempted on wage slips. */
+function formatEsicSlip(v) {
+  const s = String(v ?? '').trim();
+  if (!s || /^n\/?a$/i.test(s) || /^exempted$/i.test(s) || /^nil$/i.test(s) || /^none$/i.test(s) || s === '-' || s === '—') return 'Exempted';
+  const digits = s.replace(/\D/g, '');
+  return digits.length >= 8 ? digits : 'Exempted';
+}
+/** Same Emp Code keys as Admin Nov 2026 PF/ESIC master (FTC 41 / FTC-41 / leading zeros). */
+function statutoryCodeKey(code) {
+  const raw = String(code ?? '').trim();
+  if (!raw) return '';
+  if (/^\d+$/.test(raw)) {
+    try { return BigInt(raw).toString(); } catch (e) { return raw.replace(/^0+/, '') || '0'; }
+  }
+  const compact = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return compact.replace(/^([A-Z]+)(\d+)$/, '$1-$2');
+}
+function lookupPfEsicSeed(code) {
+  const map = window.__indusPfEsicByCode || {};
+  const key = statutoryCodeKey(code);
+  return key ? (map[key] || null) : null;
+}
+function empUanDisplay(emp) {
+  const seeded = lookupPfEsicSeed(emp && emp.code);
+  // Nov 2026 master by Emp Code wins when present (same as Admin website slips).
+  const uan = String((seeded && seeded.uan) || (emp && emp.uan) || '').trim();
+  return uan || 'Not linked';
+}
+function empEsicDisplay(emp) {
+  const seeded = lookupPfEsicSeed(emp && emp.code);
+  return formatEsicSlip((seeded && seeded.esic) || (emp && emp.esicNo) || '');
+}
 const RUPEE_ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
 const RUPEE_TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
 function rupeesInWords(amount) {
@@ -1625,7 +1657,7 @@ function payslips(list) {
       const form = site.registerSet === 'CODE' ? 'Form V — Wage slip [Code on Wages (Central) Rules, 2026]' : 'Form XIX — Wage slip [Rule 78(1)(b), Contract Labour (R&A) Central Rules]';
       html += `<div class="slip"><div class="h"><div class="small">${form}</div><b>Indus Fire Safety Private Limited</b><div>Indus House, Block No-501, Opp. GSFC Main Gate, Dashrath, Vadodara</div></div>
       <div class="g"><div>Establishment: <b>${esc(site.name)}</b></div><div>Wage period: <b>${monthName()}</b></div><div>Name: <b>${esc(x.emp.name)}</b></div><div>Emp. code: <b>${esc(x.emp.code)}</b></div>
-      <div>Designation: ${esc(x.emp.desig || '')}</div><div>Father's name: ${esc(x.emp.father || '')}</div><div>UAN: ${esc(x.emp.uan || '')}</div><div>ESIC IP: ${esc(x.emp.esicNo || '')}</div>
+      <div>Designation: ${esc(x.emp.desig || '')}</div><div>Father's name: ${esc(x.emp.father || '')}</div><div>UAN number: ${esc(empUanDisplay(x.emp))}</div><div>ESIC number: ${esc(empEsicDisplay(x.emp))}</div>
       <div>Rate of wages: ₹${inr(x.emp.rate, 2)} ${x.emp.rateType === 'D' || site.rateType === 'D' ? '/day' : '/month'}</div><div>Days worked: ${x.att.PD} · OT: ${x.att.OTD || 0} days / ${x.att.OTH || 0} hrs</div><div>Bank A/c: ${esc(x.emp.acct || '')} (${esc(x.emp.ifsc || '')})</div></div>
       <table><tr><th>Earnings</th><th class="n">₹</th><th>Deductions</th><th class="n">₹</th></tr>
       ${Array.from({ length: Math.max(E_.length, D_.length) }, (_, i) => `<tr><td>${E_[i] ? esc(E_[i].label) : ''}</td><td class="n">${E_[i] ? inr(x.r.lines[E_[i].code] || 0) : ''}</td><td>${D_[i] ? esc(D_[i].label) : ''}</td><td class="n">${D_[i] ? inr(x.r.lines[D_[i].code] || 0) : ''}</td></tr>`).join('')}
@@ -2308,7 +2340,7 @@ function vEmployees(p) {
    ${siteF && F.tab === 'list' ? `<div class="esite"><span class="mcode">${siteF.state}</span><div class="grow"><b>${esc(siteF.name)}</b><span class="small muted"> · ${esc(siteF.client || '')} · ${(siteF.rateType === 'D') ? 'daily rated' : 'monthly rated'} · ${empsOf(siteF.id).filter(e => e.status !== 'EXIT').length} active</span></div><button class="btn sm" onclick="iomModal('TRANSFER')">Transfer in</button></div>` : ''}
    ${F.tab === 'iom' ? (ioms.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>Entered</th><th>Type</th><th>Employee</th><th>Site</th><th>Effective</th><th>Details</th></tr></thead><tbody>${ioms.map(i => `<tr><td class="small">${new Date(i.at).toLocaleString('en-IN')}</td><td><span class="pill p-pri">${i.type}</span></td><td>${esc(i.code)} · ${esc(i.name || '')}</td><td class="small">${esc((S.sites[i.siteId] || {}).name || '')}</td><td class="small">${esc(i.effective || '')}</td><td class="small">${esc(i.details || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No IOMs yet. Joinings, rate changes, transfers and exits are logged here.</div>') :
    `<div class="scroll"><table class="tbl etbl"><thead><tr><th>Employee</th>${F.site ? '' : '<th>Site</th>'}<th>Designation</th><th class="n">Rate</th><th>Joined</th><th>UAN</th><th>ESIC IP</th><th>Bank</th><th>Profile</th><th>Status</th></tr></thead><tbody>
-    ${shown.map(({ e, st }) => { const pc = empPct(e); const ms = empMissing(e); return `<tr class="erow" data-open="${st.id}|${esc(e.code)}"><td><div class="eav"><span>${esc(initials(e.name))}</span><div><b>${esc(e.name)}</b><em class="mono">${esc(e.code)}</em></div></div></td>${F.site ? '' : `<td class="small" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(st.name)}</td>`}<td class="small">${esc(e.desig || '')}</td><td class="n" style="white-space:nowrap">${+e.rate > 0 ? `${inr(e.rate, (e.rateType || st.rateType) === 'D' ? 2 : 0)}<span class="small muted"> /${(e.rateType || st.rateType) === 'D' ? 'day' : 'mo'}</span>` : '<span class="flag">salary not set</span>'}</td><td class="small">${esc(e.doj || '') || '<span class="muted">—</span>'}</td><td class="small mono">${esc(e.uan || '') || '<span class="flag">missing</span>'}</td><td class="small mono">${esc(e.esicNo || '') || (e.esi === false ? '<span class="muted">n/a</span>' : '<span class="flag">missing</span>')}</td><td class="small mono">${e.acct ? '••' + esc(String(e.acct).slice(-4)) : '<span class="flag">missing</span>'}</td><td title="${esc(ms.length ? 'Missing: ' + ms.join(', ') : 'Complete')}"><div class="pbar"><i style="width:${pc}%;background:${pc === 100 ? 'var(--ok)' : pc >= 70 ? 'var(--pri)' : 'var(--warn)'}"></i></div><span class="small muted">${pc}%</span></td><td>${e.status === 'EXIT' ? '<span class="pill p-mute">Exited</span>' : '<span class="pill p-ok">Active</span>'}</td></tr>`; }).join('') || `<tr><td colspan="10" class="empty">No employees match.</td></tr>`}</tbody></table></div>
+    ${shown.map(({ e, st }) => { const pc = empPct(e); const ms = empMissing(e); const uanShow = empUanDisplay(e); const esicShow = empEsicDisplay(e); return `<tr class="erow" data-open="${st.id}|${esc(e.code)}"><td><div class="eav"><span>${esc(initials(e.name))}</span><div><b>${esc(e.name)}</b><em class="mono">${esc(e.code)}</em></div></div></td>${F.site ? '' : `<td class="small" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(st.name)}</td>`}<td class="small">${esc(e.desig || '')}</td><td class="n" style="white-space:nowrap">${+e.rate > 0 ? `${inr(e.rate, (e.rateType || st.rateType) === 'D' ? 2 : 0)}<span class="small muted"> /${(e.rateType || st.rateType) === 'D' ? 'day' : 'mo'}</span>` : '<span class="flag">salary not set</span>'}</td><td class="small">${esc(e.doj || '') || '<span class="muted">—</span>'}</td><td class="small mono">${uanShow !== 'Not linked' ? esc(uanShow) : '<span class="flag">missing</span>'}</td><td class="small mono">${esc(esicShow)}</td><td class="small mono">${e.acct ? '••' + esc(String(e.acct).slice(-4)) : '<span class="flag">missing</span>'}</td><td title="${esc(ms.length ? 'Missing: ' + ms.join(', ') : 'Complete')}"><div class="pbar"><i style="width:${pc}%;background:${pc === 100 ? 'var(--ok)' : pc >= 70 ? 'var(--pri)' : 'var(--warn)'}"></i></div><span class="small muted">${pc}%</span></td><td>${e.status === 'EXIT' ? '<span class="pill p-mute">Exited</span>' : '<span class="pill p-ok">Active</span>'}</td></tr>`; }).join('') || `<tr><td colspan="10" class="empty">No employees match.</td></tr>`}</tbody></table></div>
    <div class="row" style="padding:10px 20px;border-top:1px solid var(--line2)"><span class="small muted grow">${list.length ? `${F.page * PER + 1}–${Math.min(list.length, F.page * PER + PER)} of ${inr(list.length)}` : ''}</span><button class="btn sm" id="pg_p" ${F.page ? '' : 'disabled'}>‹ Previous</button><span class="small">Page ${F.page + 1} of ${pages}</span><button class="btn sm" id="pg_n" ${F.page < pages - 1 ? '' : 'disabled'}>Next ›</button></div>`}
   </div>`;
   p.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { F.tab = b.dataset.tab; render(); });
@@ -4040,7 +4072,7 @@ function __indusPayrollBoot(opts) {
   if (!S._connected) { S._connected = true; connect(); }
 }
 window.__indusPayrollBoot = __indusPayrollBoot;
-window.__indusPayrollBuild = 11;
+window.__indusPayrollBuild = 14;
 window.__indusPayrollSetView = function (v) {
   if (!v || v === S.view || !NAV.some(function (n) { return n[0] === v; })) return;
   S.view = v;

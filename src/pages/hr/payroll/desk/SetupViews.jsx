@@ -23,6 +23,10 @@ import {
   stateOf,
 } from "./model";
 import { evaluateFormula, formatFormulaAmount, formulaExpression, formulaKey } from "./formulaCalc";
+import {
+  formatEsicForPayslip,
+  resolveStatutoryIdsForEmployee,
+} from "../../../../lib/employeeStatutoryIds";
 import { usePayrollDemo } from "./PayrollDemoContext";
 
 const REPORT_TABS = [
@@ -278,8 +282,20 @@ export function RegistersView() {
       return rowsFor(state, item).filter((row) => key === "bank" ? !isHeld(state, row.e.id) : true).map((row) => ({ row, site: item }));
     });
     const body = rows.map(({ row, site: s }) => {
-      if (key === "pf") return [row.e.name, row.e.uanNo || "MISSING", inr(Math.min(row.v.EBASIC || 0, state.rates.ceil)), inr(row.v.PF || 0)];
-      if (key === "esic") return [row.e.name, row.e.ip || "MISSING", inr(row.gross), inr(row.v.ESI || 0)];
+      if (key === "pf") {
+        const uan =
+          row.e.uanNo ||
+          resolveStatutoryIdsForEmployee({ employeeCode: row.e.code, uan_no: row.e.uanNo || "" }).uan_no ||
+          "MISSING";
+        return [row.e.name, uan, inr(Math.min(row.v.EBASIC || 0, state.rates.ceil)), inr(row.v.PF || 0)];
+      }
+      if (key === "esic") {
+        const esic = formatEsicForPayslip(
+          row.e.ip ||
+            resolveStatutoryIdsForEmployee({ employeeCode: row.e.code, esic_no: row.e.ip || "" }).esic_no
+        );
+        return [row.e.name, esic, inr(row.gross), inr(row.v.ESI || 0)];
+      }
       if (key === "bank") return [row.e.name, s.name, row.e.bank ? `•••• ${String(row.e.bank).slice(-4)}` : "MISSING", inr(row.net)];
       if (key === "ot") return [row.e.name, otInfo(state, row.e).worked, inr(otInfo(state, row.e).pay)];
       return [row.e.name, s.name, inr(row.net)];
