@@ -354,14 +354,16 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
     expect(merged['101'][10]).toBe('PL');
   });
 
-  it('machine punch wins over approved leave', () => {
+  it('machine punch + approved PL composes to P/PL (half leave + half present)', () => {
+    // Indus One portion model: punch no longer fully replaces approved leave;
+    // PL with biometric Present becomes the half-day composite (same as P/CO, P/CL).
     const punches = [{ empCode: '101', punchDate: '2026-07-10' }];
     const merged = mergeApprovedLeaveMarksIntoManualMarks(
       { '101': { 10: 'P' } },
       { '101': { 10: 'PL' } },
       { monthKey, punches }
     );
-    expect(merged['101'][10]).toBe('P');
+    expect(merged['101'][10]).toBe('P/PL');
   });
 
   it('stores P/CO when approved CO has punch (half-day consume)', () => {
