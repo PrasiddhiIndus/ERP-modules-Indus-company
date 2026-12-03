@@ -14,6 +14,15 @@ import {
   normalizeEmploymentType,
 } from "../utils/employeeMasterReminders";
 import { pfEsicNov2026ImportRows } from "./employeeStatutoryIds";
+import { PF_SHEET_DEPARTMENT_LABELS } from "./employeeMasterDepartmentRestore";
+
+function safeImportDepartment(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "Other";
+  const key = raw.toLowerCase().replace(/\s+/g, " ");
+  if (PF_SHEET_DEPARTMENT_LABELS.has(key)) return "Other";
+  return raw;
+}
 
 /** Normalize Emp. Code so FTC 41 / FTC-41 / FTC41 are the same key. */
 export function salaryEmpCodeKey(code) {
@@ -223,7 +232,7 @@ export async function applySalaryBankImportToMaster(parsed, options = {}) {
         employment_type,
         full_name: row.employeeName || `Employee ${normalizedCode}`,
         designation: row.designation || "Other",
-        department: row.department || "Other",
+        department: safeImportDepartment(row.department),
         date_of_joining: row.dateOfJoining || todayYmd,
         status: "Active",
         uan_no: row.uanNo || null,
