@@ -59,7 +59,8 @@ export default function EmployeeMasterImportModal({
     const u = updates[ui];
     if (!u) return;
     const map = {};
-    (u.changes || []).forEach((_, ci) => {
+    (u.changes || []).forEach((c, ci) => {
+      if (EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE.has(c.field)) return;
       map[ci] = value;
     });
     setUpdateSelections((prev) => ({ ...prev, [ui]: map }));
@@ -71,7 +72,6 @@ export default function EmployeeMasterImportModal({
         const patch = {};
         (u.changes || []).forEach((c, ci) => {
           if (!updateSelections[ui]?.[ci]) return;
-          // Never overwrite preserved fields (department stays as on Employee Master).
           if (EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE.has(c.field)) return;
           patch[c.field] = c.importValue !== undefined ? c.importValue : c.newValue;
         });
@@ -131,8 +131,9 @@ export default function EmployeeMasterImportModal({
         <p className="text-xs text-gray-500">
           Review rows before saving. New employees are created as listed. Existing employees are{" "}
           <strong>not</strong> overwritten automatically — tick only the fields you want to update.
-          <strong> Department is never changed on import</strong> for existing employees (current
-          Employee Master department is kept). Changes appear in Change history.
+          Employee code, employee name, and machine ID stay locked. Change code and name from Edit
+          on the employee profile. Department is kept as it is on Employee Master. Changes appear
+          in Change history.
         </p>
 
         {(errors.length > 0 || skippedBlank > 0) && (
@@ -219,11 +220,15 @@ export default function EmployeeMasterImportModal({
                       </button>
                     </div>
                   </div>
+                  <p className="text-[11px] text-gray-600 mb-2">
+                    Employee code and name are locked and are not listed below.
+                  </p>
                   <p className="text-[11px] text-orange-900 mb-2">
                     These details already exist and will only update if checked:
                   </p>
                   <ul className="space-y-1.5">
                     {(u.changes || []).map((c, ci) => (
+                      EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE.has(c.field) ? null : (
                       <li key={c.field} className="flex items-start gap-2 text-xs">
                         <input
                           type="checkbox"
@@ -239,6 +244,7 @@ export default function EmployeeMasterImportModal({
                           </span>
                         </label>
                       </li>
+                      )
                     ))}
                   </ul>
                 </div>
