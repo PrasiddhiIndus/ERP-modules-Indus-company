@@ -58,6 +58,21 @@ const REGISTER_MARKS_DB_ALLOWED = new Set([
   'P/SL',
   'P/CL',
   'P/PL',
+  'P/LWP',
+  'P/CO',
+  'P/SPLA',
+  'P/SPLB',
+  'P/WFH',
+  'LWP/PL',
+  'LWP/SL',
+  'LWP/CL',
+  'WFH/SL',
+  'WFH/CL',
+  'WFH/PL',
+  'WFH/LWP',
+  'WFH/CO',
+  'WFH/SPLA',
+  'WFH/SPLB',
 ]);
 
 function normalizeRegisterMarkForDb(mark) {
@@ -81,7 +96,7 @@ async function fetchExistingRegisterRowsForUpsertDiff(supabase, rows) {
   if (!dates.length || !codes.length) return [];
 
   const select =
-    'employee_code,register_date,mark,mark_source,mark_remark,leave_request_id,tour_request_id';
+    'employee_code,register_date,mark,mark_source,mark_remark,leave_request_id,tour_request_id,wfh_request_id';
   const out = [];
   for (let i = 0; i < codes.length; i += EXISTING_FETCH_CODE_CHUNK) {
     const codeChunk = codes.slice(i, i + EXISTING_FETCH_CODE_CHUNK);

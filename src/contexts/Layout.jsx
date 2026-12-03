@@ -3,7 +3,7 @@ import PageLoader from "../components/PageLoader";
 import { Outlet, NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { useAuditConsole } from "../contexts/AuditConsoleContext";
-import { ROLES, getLandingPathForUser, isPathAllowed, canSeeSubModule, isRecruitmentIndexPath, isAdminRecruitmentIndexPath, hasAnyRecruitmentTabAccess, getRecruitmentLandingPath, getOpenableIevCostingTabs, getOpenableProjectsEnquiryTabs, getOpenableProjectsContractTabs, FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY, getNavPageKeyForPath, CONFERENCE_ROOMS_MODULE_KEY, CONFERENCE_ROOMS_SUBMODULE_KEY } from "../config/roles";
+import { ROLES, getLandingPathForUser, isPathAllowed, canSeeSubModule, isRecruitmentIndexPath, isAdminRecruitmentIndexPath, hasAnyRecruitmentTabAccess, getRecruitmentLandingPath, getOpenableIevCostingTabs, getOpenableProjectsEnquiryTabs, getOpenableProjectsContractTabs, FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY, getNavPageKeyForPath } from "../config/roles";
 import {
   canAccessSalaryAdmin,
   EMPLOYEE_MASTER_SUBMODULE_KEY,
@@ -891,8 +891,8 @@ const Layout = () => {
     (Array.isArray(userProfile?.allowed_sub_modules)
       ? userProfile.allowed_sub_modules.some((k) => String(k).startsWith("qa."))
       : false);
-  const conferenceRoomsNavVisible =
-    can(CONFERENCE_ROOMS_MODULE_KEY) || canSub(CONFERENCE_ROOMS_SUBMODULE_KEY);
+  // Conference Rooms is open to every signed-in user (Rooms & admin stays Super Admin only in-module).
+  const conferenceRoomsNavVisible = Boolean(userProfile);
 
   const showUtilitiesGroup =
     can("indusLms") ||

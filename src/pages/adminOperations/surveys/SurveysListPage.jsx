@@ -23,12 +23,14 @@ import { toast } from "../../../lib/toast";
 import { formatDateDdMmYyyy } from "../../../utils/dateDisplay";
 import {
   archiveSurvey,
+  canPermanentlyDeleteSurvey,
   deleteSurvey,
   describeAssignmentSync,
   duplicateSurvey,
   listSurveys,
   publishSurvey,
   setSurveyActive,
+  unarchiveSurvey,
   unpublishSurvey,
 } from "../../../lib/adminSurveysApi";
 import { surveyKindLabel } from "../../../../shared/surveyModel.mjs";
@@ -52,6 +54,7 @@ export default function SurveysListPage() {
   const [statusFilter, setStatusFilter] = useState("active");
   const [busyId, setBusyId] = useState(null);
   const [confirm, setConfirm] = useState(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -107,10 +110,16 @@ export default function SurveysListPage() {
         return;
       } else if (action === "archive") {
         await archiveSurvey(survey.id);
-        toast.success("Survey archived");
+        toast.success("Survey archived", "Hidden from the default list — open status filter “Archived” to find it.");
+      } else if (action === "unarchive") {
+        await unarchiveSurvey(survey.id);
+        toast.success("Survey restored", "Restored as a draft. Publish again when ready.");
       } else if (action === "delete") {
+        if (!canPermanentlyDeleteSurvey(survey)) {
+          throw new Error("This survey has assignments or responses. Archive it instead of deleting.");
+        }
         await deleteSurvey(survey.id);
-        toast.success("Survey deleted", "The survey and all its responses were permanently removed.");
+        toast.success("Empty draft deleted");
       } else if (action === "activate") {
         await setSurveyActive(survey.id, true);
         toast.success("Survey active", "Employees can see it again in Indus One (if published).");
@@ -127,14 +136,25 @@ export default function SurveysListPage() {
     }
   };
 
-  /** Publishing to everyone, archive, and delete are confirmed first. */
+  /** Publishing to everyone, archive, restore, and delete are confirmed first. */
   const requestAction = (survey, action) => {
-    if ((action === "publish" && survey.audience_type === "all") || action === "archive" || action === "delete") {
+    if (
+      (action === "publish" && survey.audience_type === "all") ||
+      action === "archive" ||
+      action === "unarchive" ||
+      action === "delete"
+    ) {
+      setDeleteConfirmText("");
       setConfirm({ survey, action });
       return;
     }
     void runAction(survey, action);
   };
+
+  const confirmDeleteReady =
+    confirm?.action !== "delete" ||
+    (Boolean(confirm?.survey?.title) &&
+      deleteConfirmText.trim() === String(confirm.survey.title).trim());
 
   const columns = [
     {
@@ -244,21 +264,34 @@ export default function SurveysListPage() {
             {s.status !== "archived" ? (
               <button
                 type="button"
-                className="text-[11px] font-medium text-critical hover:underline disabled:opacity-50"
+                className="text-[11px] font-medium text-ink-secondary hover:underline disabled:opacity-50"
                 disabled={busy}
                 onClick={stop(() => requestAction(s, "archive"))}
+                title="Hide from employees; responses stay available under Archived"
               >
                 Archive
               </button>
+            ) : (
+              <button
+                type="button"
+                className={btn}
+                disabled={busy}
+                onClick={stop(() => requestAction(s, "unarchive"))}
+              >
+                Restore
+              </button>
+            )}
+            {canPermanentlyDeleteSurvey(s) ? (
+              <button
+                type="button"
+                className="text-[11px] font-medium text-critical hover:underline disabled:opacity-50"
+                disabled={busy}
+                onClick={stop(() => requestAction(s, "delete"))}
+                title="Only empty drafts with no responses can be deleted"
+              >
+                Delete
+              </button>
             ) : null}
-            <button
-              type="button"
-              className="text-[11px] font-medium text-critical hover:underline disabled:opacity-50"
-              disabled={busy}
-              onClick={stop(() => requestAction(s, "delete"))}
-            >
-              Delete
-            </button>
           </div>
         );
       },
@@ -282,7 +315,9 @@ export default function SurveysListPage() {
         Draft surveys are only visible here. Publishing creates one assignment per employee — &quot;All employees&quot;
         means every Employee Master record with status <b>Active</b> and an employee code. Re-publishing never
         duplicates assignments: new employees are added, removed employees with an unfinished survey are revoked,
-        and completed responses are always kept. Employees fill surveys under Indus One → Surveys.
+        and completed responses are always kept. Employees fill surveys under Indus One → Surveys. Archived
+        surveys are hidden from the default list (use status <b>Archived</b> or <b>All</b>) — they are not
+        deleted. Permanent delete is only allowed for empty drafts with no assignments or responses.
       </CollapsibleHelp>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -326,6 +361,21 @@ export default function SurveysListPage() {
                 </PrimaryButton>
               }
             />
+          ) : filtered.length === 0 ? (
+            <EmptyState
+              icon={ClipboardList}
+              title="No surveys match this filter"
+              message={
+                statusFilter === "active" && rows.some((s) => s.status === "archived")
+                  ? "Archived surveys are hidden here. Switch status to Archived or All to find them — they were not deleted."
+                  : "Try another status filter or clear the search."
+              }
+              action={
+                statusFilter !== "all" ? (
+                  <SecondaryButton onClick={() => setStatusFilter("all")}>Show all surveys</SecondaryButton>
+                ) : null
+              }
+            />
           ) : (
             <DenseTable
               columns={columns}
@@ -341,33 +391,67 @@ export default function SurveysListPage() {
         open={Boolean(confirm)}
         title={
           confirm?.action === "delete"
-            ? "Delete survey permanently?"
+            ? "Delete empty draft?"
             : confirm?.action === "archive"
               ? "Archive survey?"
-              : "Publish to all employees?"
+              : confirm?.action === "unarchive"
+                ? "Restore archived survey?"
+                : "Publish to all employees?"
         }
-        onClose={() => setConfirm(null)}
+        onClose={() => {
+          setConfirm(null);
+          setDeleteConfirmText("");
+        }}
         footer={
           <div className="flex justify-end gap-2 w-full">
-            <SecondaryButton onClick={() => setConfirm(null)}>Cancel</SecondaryButton>
+            <SecondaryButton
+              onClick={() => {
+                setConfirm(null);
+                setDeleteConfirmText("");
+              }}
+            >
+              Cancel
+            </SecondaryButton>
             <PrimaryButton
-              disabled={busyId === confirm?.survey?.id}
+              disabled={busyId === confirm?.survey?.id || !confirmDeleteReady}
               onClick={() => confirm && void runAction(confirm.survey, confirm.action)}
             >
-              {confirm?.action === "delete" ? "Delete forever" : confirm?.action === "archive" ? "Archive" : "Publish"}
+              {confirm?.action === "delete"
+                ? "Delete draft"
+                : confirm?.action === "archive"
+                  ? "Archive"
+                  : confirm?.action === "unarchive"
+                    ? "Restore as draft"
+                    : "Publish"}
             </PrimaryButton>
           </div>
         }
       >
         {confirm?.action === "delete" ? (
-          <p className="text-xs text-ink-secondary">
-            &quot;{confirm?.survey?.title}&quot; will be permanently deleted, including all employee assignments and
-            responses. This cannot be undone.
-          </p>
+          <div className="space-y-3">
+            <p className="text-xs text-ink-secondary">
+              Only empty drafts with no assignments or responses can be deleted. Type the survey title to confirm.
+            </p>
+            <p className="text-xs font-medium text-ink-strong">&quot;{confirm?.survey?.title}&quot;</p>
+            <TinyInput
+              type="text"
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              placeholder="Type the exact title"
+              aria-label="Confirm survey title"
+              className="w-full"
+            />
+          </div>
         ) : confirm?.action === "archive" ? (
           <p className="text-xs text-ink-secondary">
-            &quot;{confirm?.survey?.title}&quot; will be hidden from employees and can no longer be edited. Responses stay
-            available here.
+            &quot;{confirm?.survey?.title}&quot; will be hidden from employees and from the default list filter. It is not
+            deleted — open status <b>Archived</b> or <b>All</b> to find it, then Restore if needed. Responses stay
+            available.
+          </p>
+        ) : confirm?.action === "unarchive" ? (
+          <p className="text-xs text-ink-secondary">
+            &quot;{confirm?.survey?.title}&quot; will return as a draft. Existing responses and assignments are kept.
+            Publish again when you want employees to see it.
           </p>
         ) : (
           <p className="text-xs text-ink-secondary">

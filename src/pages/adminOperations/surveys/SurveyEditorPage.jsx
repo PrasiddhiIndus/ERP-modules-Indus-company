@@ -1,5 +1,5 @@
 /** Survey Management — create / edit a survey, choose its audience, save as draft or publish. */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   PageTaskHeader,
@@ -93,6 +93,8 @@ export default function SurveyEditorPage() {
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const baselineRef = useRef(JSON.stringify(EMPTY_FORM));
 
   useEffect(() => {
     let cancelled = false;
@@ -106,7 +108,11 @@ export default function SurveyEditorPage() {
   }, []);
 
   useEffect(() => {
-    if (!isEdit) return undefined;
+    if (!isEdit) {
+      baselineRef.current = JSON.stringify(EMPTY_FORM);
+      setDirty(false);
+      return undefined;
+    }
     let cancelled = false;
     setLoading(true);
     getSurvey(surveyId)
@@ -114,7 +120,10 @@ export default function SurveyEditorPage() {
         if (cancelled) return;
         setExisting(data.survey);
         setResponseCount(data.summary?.completed || 0);
-        setForm(formFromTemplate(data.survey));
+        const next = formFromTemplate(data.survey);
+        setForm(next);
+        baselineRef.current = JSON.stringify(next);
+        setDirty(false);
       })
       .catch((err) => !cancelled && setLoadError(err?.message || "Could not load survey."))
       .finally(() => !cancelled && setLoading(false));
@@ -123,10 +132,30 @@ export default function SurveyEditorPage() {
     };
   }, [isEdit, surveyId]);
 
-  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  const set = (patch) =>
+    setForm((f) => {
+      const next = { ...f, ...patch };
+      setDirty(JSON.stringify(next) !== baselineRef.current);
+      return next;
+    });
   const isLive = existing?.status === "published";
   const archived = existing?.status === "archived";
   const today = todayIsoIst();
+
+  const leaveEditor = (path) => {
+    if (dirty && !window.confirm("You have unsaved survey changes. Leave without saving?")) return;
+    navigate(path);
+  };
 
   const activeCount = employees.length;
   const audienceSummary = useMemo(
@@ -157,6 +186,8 @@ export default function SurveyEditorPage() {
       const out = isEdit ? await updateSurvey(surveyId, survey, mode) : await createSurvey(survey, mode);
       if (out.assignment) toast.success(isLive && mode !== "publish" ? "Survey updated" : "Survey published", describeAssignmentSync(out.assignment));
       else toast.success("Draft saved");
+      setDirty(false);
+      baselineRef.current = JSON.stringify(formFromTemplate(out.survey));
       navigate(`/app/admin/employee/surveys/${out.survey.id}`);
     } catch (err) {
       if (err?.fields) setErrors(err.fields);
@@ -191,7 +222,11 @@ export default function SurveyEditorPage() {
             : "Build the questions, choose who should answer, then save as draft or publish."
         }
       >
-        <SecondaryButton onClick={() => navigate(isEdit ? `/app/admin/employee/surveys/${surveyId}` : "/app/admin/employee/surveys")}>
+        <SecondaryButton
+          onClick={() =>
+            leaveEditor(isEdit ? `/app/admin/employee/surveys/${surveyId}` : "/app/admin/employee/surveys")
+          }
+        >
           Cancel
         </SecondaryButton>
         {!isLive ? (

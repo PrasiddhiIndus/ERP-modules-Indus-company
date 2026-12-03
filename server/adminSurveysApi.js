@@ -510,21 +510,70 @@ export function registerAdminSurveyRoutes(app, deps) {
     }
   });
 
-  /** Permanent delete — removes responses, assignments, then the template. */
+  /** Restore an archived survey to draft (responses and assignments kept). */
+  app.post('/api/admin/surveys/:id/unarchive', requireHrOrAdmin, async (req, res) => {
+    try {
+      const client = db();
+      const template = await loadTemplate(client, req.params.id);
+      if (template.status !== 'archived') {
+        throw httpError(400, 'Only archived surveys can be restored.');
+      }
+      const now = new Date().toISOString();
+      const { data, error } = await surveys(client)
+        .from('survey_templates')
+        .update({
+          status: 'draft',
+          is_active: true,
+          archived_at: null,
+          updated_at: now,
+        })
+        .eq('id', template.id)
+        .select('*')
+        .single();
+      if (error) throw error;
+      res.json({ ok: true, survey: data });
+    } catch (err) {
+      sendError(res, err, 'unarchive');
+    }
+  });
+
+  /**
+   * Permanent delete — only empty drafts with no responses/assignments.
+   * Surveys with any employee data must be archived instead (preserves responses).
+   */
   app.delete('/api/admin/surveys/:id', requireHrOrAdmin, async (req, res) => {
     try {
       const client = db();
       const template = await loadTemplate(client, req.params.id);
-      const { error: respErr } = await surveys(client)
+      const assignments = await loadAssignments(client, [template.id]);
+      const { count: responseCount, error: countErr } = await surveys(client)
         .from('survey_responses')
-        .delete()
+        .select('id', { count: 'exact', head: true })
         .eq('template_id', template.id);
-      if (respErr) throw respErr;
-      const { error: asgErr } = await surveys(client)
-        .from('survey_assignments')
-        .delete()
-        .eq('template_id', template.id);
-      if (asgErr) throw asgErr;
+      if (countErr) throw countErr;
+
+      const hasResponses = Number(responseCount || 0) > 0;
+      const hasAssignments = assignments.length > 0;
+      if (template.status === 'published' || template.status === 'archived' || hasResponses || hasAssignments) {
+        throw httpError(
+          409,
+          'This survey has assignments or responses (or is published/archived). Archive it instead of deleting — permanent delete is only allowed for empty drafts.',
+          {
+            response_count: Number(responseCount || 0),
+            assignment_count: assignments.length,
+            status: template.status,
+            suggest: 'archive',
+          }
+        );
+      }
+
+      // eslint-disable-next-line no-console
+      console.warn('[surveys] permanent delete of empty draft', {
+        id: template.id,
+        title: template.title,
+        by: req.user?.email || req.user?.id || null,
+      });
+
       const { error: tplErr } = await surveys(client)
         .from('survey_templates')
         .delete()

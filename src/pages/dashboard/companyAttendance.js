@@ -32,10 +32,20 @@ function datesEnding(today, count) {
 
 function isLeaveMark(mark) {
   const value = String(mark || "").trim();
+  const upper = value.toUpperCase().replace(/\s+/g, "");
   if (!value || value === "A" || value === "WO" || value === "NH/PH" || value === "Left") return false;
   if (value === "P" || value === "P(OD)" || value === "T" || value === "WFH") return false;
+  // P/WFH is present+WFH; WFH/{TYPE} is half WFH + half leave (count as leave for dashboard).
+  if (upper === "P/WFH" || upper === "WFH/P") return false;
+  // Half tour + punch / half tour + WFH are present (not leave).
+  if (upper === "P/P(OD)" || upper === "P(OD)/P" || upper === "P(OD)/WFH" || upper === "WFH/P(OD)") {
+    return false;
+  }
+  if (upper === "T½" || upper === "WFH½") return false;
   if (value.startsWith("P/")) return false;
-  return isRegisterLeaveMark(value) || value === "CO" || value === "L";
+  // P(OD)/{leave} counts as leave for the dashboard leave bucket.
+  if (upper.startsWith("P(OD)/")) return true;
+  return isRegisterLeaveMark(value) || value === "CO" || value === "L" || upper.startsWith("WFH/");
 }
 
 function isOffMark(mark) {

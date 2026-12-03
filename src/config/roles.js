@@ -1443,15 +1443,10 @@ export const NAV_MODULE_TREE = [
     subModules: [
       {
         value: CONFERENCE_ROOMS_SUBMODULE_KEY,
-        label: "Conference Rooms",
+        label: "Open to all users — Dashboard, Book a room, My bookings",
         pathPrefix: CONFERENCE_ROOMS_APP_PATH,
       },
-      {
-        value: CONFERENCE_ROOMS_ADMIN_KEY,
-        label: "Manage rooms & all bookings",
-        pathPrefix: CONFERENCE_ROOMS_APP_PATH,
-        optIn: true,
-      },
+      // Rooms & admin is Super Admin only in app + SQL; not granted via User Management.
     ],
   },
 ];
@@ -2045,6 +2040,21 @@ export function isPathAllowed(pathname, accessibleModules, subModulePaths, acces
     if (normalizedLms === "/app/my-learning" || normalizedLms.startsWith("/app/my-learning/")) {
       return true;
     }
+  }
+
+  // Conference Rooms: Dashboard / Book / My bookings open to every signed-in user.
+  // Rooms & admin is Super Admin / Super Admin Pro only.
+  if (pathname.startsWith("/app/conference-rooms") || pathname.startsWith("/app/admin/conference-rooms")) {
+    const normalizedCr = normalizeAppPath(pathname);
+    const role = normalizeAppRole(accessIdentity?.role);
+    const isSa = role === ROLES.SUPER_ADMIN || role === ROLES.SUPER_ADMIN_PRO;
+    if (
+      normalizedCr === `${CONFERENCE_ROOMS_APP_PATH}/admin` ||
+      normalizedCr.startsWith(`${CONFERENCE_ROOMS_APP_PATH}/admin/`)
+    ) {
+      return isSa;
+    }
+    return true;
   }
 
   // IT Support: hub + Raise + My Tickets (+ ticket detail) open to every signed-in user.

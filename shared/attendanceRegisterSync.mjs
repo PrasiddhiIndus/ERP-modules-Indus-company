@@ -22,7 +22,7 @@ export const PURPLE_PRESENT_LAST_PUNCH_BEFORE = '12:00';
 /** Marks written solely from biometric punch sync (may update P ↔ HD on re-sync). */
 export const PUNCH_DERIVED_REGISTER_MARKS = new Set(['P', 'HD']);
 
-/** Half-day leave composites — punch sync must never replace these. */
+/** Half-day leave / WFH / tour composites — punch sync must never replace these. */
 export const REGISTER_HALF_DAY_COMPOSITE_MARKS = new Set([
   'P/SL',
   'P/CL',
@@ -31,7 +31,52 @@ export const REGISTER_HALF_DAY_COMPOSITE_MARKS = new Set([
   'P/CO',
   'P/SPLA',
   'P/SPLB',
+  'P/WFH',
+  'P/P(OD)',
+  'P(OD)/P',
+  'P(OD)/SL',
+  'P(OD)/CL',
+  'P(OD)/PL',
+  'P(OD)/LWP',
+  'P(OD)/CO',
+  'P(OD)/SPLA',
+  'P(OD)/SPLB',
+  'P(OD)/WFH',
 ]);
+
+/** Half WFH + half leave composed marks (Indus One portion recompose). */
+export const REGISTER_WFH_LEAVE_COMPOSITE_MARKS = new Set([
+  'WFH/SL',
+  'WFH/CL',
+  'WFH/PL',
+  'WFH/LWP',
+  'WFH/CO',
+  'WFH/SPLA',
+  'WFH/SPLB',
+]);
+
+/** Half tour + leave / WFH composed marks (Indus One portion recompose). */
+export const REGISTER_TOUR_COMPOSITE_MARKS = new Set([
+  'P/P(OD)',
+  'P(OD)/P',
+  'P(OD)/SL',
+  'P(OD)/CL',
+  'P(OD)/PL',
+  'P(OD)/LWP',
+  'P(OD)/CO',
+  'P(OD)/SPLA',
+  'P(OD)/SPLB',
+  'P(OD)/WFH',
+]);
+
+export function isRegisterTourCompositeMark(mark) {
+  const compact = String(mark ?? '')
+    .trim()
+    .replace(/\s+/g, '')
+    .toUpperCase();
+  if (REGISTER_TOUR_COMPOSITE_MARKS.has(compact)) return true;
+  return /^(SL|CL|PL|LWP|CO|SPLA|SPLB)\/P\(OD\)$/.test(compact) || compact === 'WFH/P(OD)';
+}
 
 function punchTimeHm(punch) {
   const raw = punch?.punchTime ?? punch?.punch_time ?? '';
@@ -200,6 +245,20 @@ export function isTourMarkSource(markSource, tourRequestId) {
   return String(markSource ?? '').trim().toLowerCase() === 'tour';
 }
 
+export function isWfhMarkSource(markSource, wfhRequestId) {
+  if (wfhRequestId) return true;
+  return String(markSource ?? '').trim().toLowerCase() === 'wfh';
+}
+
+export function isRegisterWfhLeaveCompositeMark(mark) {
+  const compact = String(mark ?? '')
+    .trim()
+    .replace(/\s+/g, '')
+    .toUpperCase();
+  if (REGISTER_WFH_LEAVE_COMPOSITE_MARKS.has(compact)) return true;
+  return /^(SL|CL|PL|LWP|CO|SPLA|SPLB)\/WFH$/.test(compact);
+}
+
 export function isPunchMarkSource(mark, markSource) {
   const src = String(markSource ?? '').trim().toLowerCase();
   if (PUNCH_MARK_SOURCES.has(src)) return true;
@@ -212,21 +271,27 @@ export function isPunchMarkSource(mark, markSource) {
 
 /**
  * Whether biometric punch sync may upsert Present/HD for this existing register row.
- * Punch data may update punch-derived P ↔ HD but not manual HR or composite leave marks.
+ * Punch data may update punch-derived P ↔ HD but not manual HR, WFH-owned, or composite marks.
+ * Punch must never replace P/WFH / WFH/{TYPE} — Indus One recomposes those from ledgers.
  */
 export function canPunchSyncOverwriteExisting(existing) {
   if (!existing) return true;
   const mark = existing.mark ?? '';
   const markNorm = String(mark ?? '').trim();
-  const markUpper = markNorm.toUpperCase();
+  const markUpper = markNorm.toUpperCase().replace(/\s+/g, '');
   const markSource = existing.mark_source ?? null;
   const leaveRequestId = existing.leave_request_id ?? null;
   const tourRequestId = existing.tour_request_id ?? null;
+  const wfhRequestId = existing.wfh_request_id ?? null;
   // Keep approved tour / POD so the register can show combined P(OD)|P with punches.
   if (isTourMarkSource(markSource, tourRequestId)) return false;
+  if (isWfhMarkSource(markSource, wfhRequestId)) return false;
   if (markNorm === 'P(OD)' || markNorm === 'T') return false;
+  if (isRegisterTourCompositeMark(markUpper)) return false;
   // Keep CO / P/CO (punch must not wipe half-day or full comp-off).
   if (markUpper === 'CO' || markUpper === 'P/CO') return false;
+  if (markUpper === 'WFH' || markUpper === 'P/WFH' || markUpper === 'WFH/P') return false;
+  if (isRegisterWfhLeaveCompositeMark(markUpper)) return false;
   if (String(existing.mark_remark ?? '').trim()) return false;
   if (!mark && !markSource) return true;
   if (isManualMarkSource(markSource)) return false;
@@ -270,6 +335,7 @@ export function marksByEmpDayFromRegisterDbRows(dbRows, normalizeMarkFn) {
       mark_source: row.mark_source ?? null,
       leave_request_id: row.leave_request_id ?? null,
       tour_request_id: row.tour_request_id ?? null,
+      wfh_request_id: row.wfh_request_id ?? null,
       mark_remark: row.mark_remark ?? null,
     };
   }
@@ -300,13 +366,20 @@ export function registerUpsertLookupKeys(row) {
 
 /**
  * True when an upsert would not change any meaningful register columns.
- * Compares mark, mark_source, mark_remark, leave_request_id, tour_request_id.
+ * Compares mark, mark_source, mark_remark, leave_request_id, tour_request_id, wfh_request_id.
  * updated_at (and any other fields) are ignored. Fields omitted on `incoming`
  * are not compared (partial payloads must not force a write).
  */
 export function isRegisterUpsertNoop(incoming, existing) {
   if (!existing) return false;
-  const fields = ['mark', 'mark_source', 'mark_remark', 'leave_request_id', 'tour_request_id'];
+  const fields = [
+    'mark',
+    'mark_source',
+    'mark_remark',
+    'leave_request_id',
+    'tour_request_id',
+    'wfh_request_id',
+  ];
   for (const field of fields) {
     if (!Object.prototype.hasOwnProperty.call(incoming, field)) continue;
     const next = normalizeRegisterComparableValue(incoming[field]);
@@ -347,6 +420,8 @@ export function filterChangedRegisterUpserts(incomingRows, existingRows) {
 /**
  * Manual HR edits (mark_source = manual) are priority 1.
  * Punch / leave / tour / auto WO / holiday upserts must not replace them.
+ * Approved WFH (mark_source=wfh / wfh_request_id) is also protected from non-WFH writers
+ * so manual Mark WFH and request-owned WFH stay independently owned.
  */
 export function filterUpsertsRespectingManualPriority(incomingRows, existingRows) {
   const byKey = indexRegisterRowsForUpsertDiff(existingRows);
@@ -358,6 +433,9 @@ export function filterUpsertsRespectingManualPriority(incomingRows, existingRows
       if (existing) break;
     }
     if (!existing) return true;
+    if (isWfhMarkSource(existing.mark_source, existing.wfh_request_id)) {
+      return isWfhMarkSource(row?.mark_source, row?.wfh_request_id);
+    }
     if (!isManualMarkSource(existing.mark_source)) return true;
     return isManualMarkSource(row?.mark_source);
   });

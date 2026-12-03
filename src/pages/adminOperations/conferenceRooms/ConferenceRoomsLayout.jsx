@@ -48,7 +48,7 @@ const TABS = [
     short: "Admin",
     icon: Settings2,
     title: "Rooms & admin",
-    subtitle: "Manage rooms and all bookings.",
+    subtitle: "Manage rooms and all bookings (Super Admin only).",
     adminOnly: true,
   },
 ];
@@ -72,7 +72,7 @@ function ConferenceRoomsShell() {
       <div className="mx-auto mt-16 max-w-lg space-y-3 rounded-xl border border-warning-border bg-warning-soft px-5 py-6 text-center">
         <h1 className="text-lg font-semibold text-warning">Access restricted</h1>
         <p className="text-sm leading-relaxed text-warning">
-          Conference Rooms is available to people given access in User Management.
+          Your account is inactive. Contact an administrator if you need Conference Rooms access.
         </p>
         <Link
           to="/app/settings"
