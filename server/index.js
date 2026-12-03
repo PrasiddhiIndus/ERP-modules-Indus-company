@@ -18,8 +18,10 @@ import {
   fetchEtimePunchesForIsoRange,
   getSupabaseServiceClient,
   normalizeEtimeDate,
-  runAttendanceOverlapSync,
+  runAttendanceOverlapSyncExclusive,
   startAttendanceSyncCron,
+  getAttendanceSyncCronStatus,
+  readSyncState,
   uniqueEtimePunchEndpoints,
   persistPunchSnapshot,
 } from './attendanceEtime.js';
@@ -32,6 +34,7 @@ import { adminBulkCreateUsers } from './adminBulkCreateUserApi.js';
 import { adminBulkDeleteUsers } from './adminBulkDeleteUserApi.js';
 import { fetchAllLeaveInboxTables, parseLeaveOverlapRange } from './adminLeaveRequestsApi.js';
 import { fetchAllTourInboxTables } from './adminTourRequestsApi.js';
+import { fetchAllWfhInboxTables } from './adminWfhRequestsApi.js';
 import { createAuthMiddleware } from './authMiddleware.js';
 import { sendCrmOutreachCampaign } from './crmOutreachSendApi.js';
 import {
@@ -435,7 +438,9 @@ const apiRateLimit = rateLimit({
     // (list + counts + Strict Mode + realtime used to 429 and fall back to slow RLS).
     if (
       req.method === 'GET' &&
-      (path === '/api/admin/leave-requests' || path === '/api/admin/tour-requests')
+      (path === '/api/admin/leave-requests' ||
+        path === '/api/admin/tour-requests' ||
+        path === '/api/admin/wfh-requests')
     ) {
       return true;
     }
@@ -1510,9 +1515,21 @@ app.get('/api/hr/site-attendance/status', requireHrOrAdmin, async (_req, res) =>
   }
 });
 
-app.get('/api/admin/attendance/status', (_req, res) => {
+app.get('/api/admin/attendance/status', async (_req, res) => {
   try {
     const c = etimeCfg(getRequiredEnv);
+    const cron = getAttendanceSyncCronStatus();
+    let syncState = null;
+    try {
+      const supabase = getSupabaseServiceClient(
+        getSupabaseUrlForServer,
+        getSupabaseServiceRoleKeyForServer
+      );
+      syncState = await readSyncState(supabase);
+    } catch (stateErr) {
+      // eslint-disable-next-line no-console
+      console.warn('[attendance/status] sync state unavailable:', stateErr?.message || stateErr);
+    }
     res.json({
       ok: true,
       service: 'eTimeOffice',
@@ -1525,7 +1542,25 @@ app.get('/api/admin/attendance/status', (_req, res) => {
       syncOverlapHours: c.overlapHours,
       syncLookbackDays: c.lookbackDays,
       syncTimezone: c.syncTimezone,
-      cronEnabled: String(process.env.ETIME_SYNC_CRON_ENABLED || '').toLowerCase() === 'true',
+      cronEnabled: cron.enabled,
+      autoSync: {
+        enabled: cron.enabled,
+        mode: cron.mode,
+        schedule: cron.schedule,
+        timezone: cron.timezone || c.syncTimezone,
+        nextHint: cron.nextHint,
+        inFlight: cron.inFlight,
+        lastCronSlotKey: cron.lastCronSlotKey,
+        lastSuccessfulAt: syncState?.last_sync_ended_at || null,
+        lastStartedAt: syncState?.last_sync_started_at || null,
+        lastError: syncState?.last_sync_error || null,
+        lastRange:
+          syncState?.last_sync_from_date && syncState?.last_sync_to_date
+            ? { from: syncState.last_sync_from_date, to: syncState.last_sync_to_date }
+            : null,
+        lastRecordCount: syncState?.last_sync_record_count ?? null,
+        lastApiCount: syncState?.last_sync_api_count ?? null,
+      },
     });
   } catch (err) {
     const status = Number(err?.status) || 500;
@@ -1590,6 +1625,32 @@ app.get('/api/admin/tour-requests', requireHrOrAdmin, async (req, res) => {
     res.status(status).json({
       ok: false,
       message: err?.message || 'Failed to load tour requests.',
+      details: err?.details || null,
+    });
+  }
+});
+
+app.get('/api/admin/wfh-requests', requireHrOrAdmin, async (req, res) => {
+  try {
+    const payload = await fetchAllWfhInboxTables({
+      getSupabaseUrl: getSupabaseUrlForServer,
+      getServiceKey: getSupabaseServiceRoleKeyForServer,
+    });
+    res.json({
+      ok: true,
+      rows: payload.rows,
+      warnings: payload.warnings,
+      counts: {
+        wfh_requests: payload.rows.length,
+      },
+    });
+  } catch (err) {
+    const status = Number(err?.status) || 500;
+    // eslint-disable-next-line no-console
+    console.error('[wfh-requests]', status, err?.message || err);
+    res.status(status).json({
+      ok: false,
+      message: err?.message || 'Failed to load WFH requests.',
       details: err?.details || null,
     });
   }
@@ -1706,7 +1767,7 @@ app.post('/api/admin/attendance/sync', requireAttendanceAdmin, async (req, res) 
     const fromDate = String(req.body?.fromDate || req.query?.fromDate || '').trim() || null;
     const toDate = String(req.body?.toDate || req.query?.toDate || '').trim() || null;
 
-    const summary = await runAttendanceOverlapSync({
+    const summary = await runAttendanceOverlapSyncExclusive({
       getRequiredEnv,
       getSupabaseUrl: getSupabaseUrlForServer,
       getServiceKey: getSupabaseServiceRoleKeyForServer,
@@ -1714,6 +1775,13 @@ app.post('/api/admin/attendance/sync', requireAttendanceAdmin, async (req, res) 
       fromDate,
       toDate,
     });
+    if (summary?.skipped) {
+      return res.status(409).json({
+        ok: false,
+        skipped: true,
+        message: 'An attendance sync is already running. Try again shortly.',
+      });
+    }
 
     res.json(summary);
   } catch (err) {

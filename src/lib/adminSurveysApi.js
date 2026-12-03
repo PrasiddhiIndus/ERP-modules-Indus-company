@@ -69,9 +69,25 @@ export async function archiveSurvey(id) {
   return call(`/api/admin/surveys/${encodeURIComponent(id)}/archive`, { method: "POST", body: {} });
 }
 
-/** Permanently deletes the survey, its assignments, and all responses. */
+/** Restore an archived survey to draft (keeps responses and assignments). */
+export async function unarchiveSurvey(id) {
+  return call(`/api/admin/surveys/${encodeURIComponent(id)}/unarchive`, { method: "POST", body: {} });
+}
+
+/**
+ * Permanently deletes an empty draft only.
+ * Surveys with assignments/responses must be archived instead — the API returns 409.
+ */
 export async function deleteSurvey(id) {
   return call(`/api/admin/surveys/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** True when the list row may be hard-deleted (empty draft, no audience sync yet). */
+export function canPermanentlyDeleteSurvey(survey) {
+  if (!survey || survey.status !== "draft") return false;
+  const assigned = Number(survey.summary?.assigned || 0);
+  const completed = Number(survey.summary?.completed || 0);
+  return assigned === 0 && completed === 0;
 }
 
 /** Short summary shown in toasts after publish. */

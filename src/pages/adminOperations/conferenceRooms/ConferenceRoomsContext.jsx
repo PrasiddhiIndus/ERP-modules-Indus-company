@@ -133,7 +133,8 @@ export function ConferenceRoomsProvider({ children }) {
     });
   }, [canUse, refresh]);
 
-  const isAdmin = Boolean(canManage || identity?.can_manage);
+  // UI admin tabs follow Super Admin only (ignore legacy SQL can_manage until migration).
+  const isAdmin = Boolean(canManage);
 
   const departments = useMemo(() => {
     const set = new Set();

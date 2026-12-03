@@ -10,12 +10,25 @@ import {
   isLeaveMarkSource,
   isManualMarkSource,
   isPunchMarkSource,
+  isRegisterTourCompositeMark,
+  isRegisterWfhLeaveCompositeMark,
   isTourMarkSource,
+  isWfhMarkSource,
   isPurplePresentPunch as isPurplePresentPunchWithin,
   marksByEmpDayFromRegisterDbRows,
   punchesToPresentRegisterRows,
   registerDateRangeFromRows,
+  REGISTER_TOUR_COMPOSITE_MARKS,
+  REGISTER_WFH_LEAVE_COMPOSITE_MARKS,
 } from "../../shared/attendanceRegisterSync.mjs";
+
+export {
+  isWfhMarkSource,
+  isRegisterWfhLeaveCompositeMark,
+  isRegisterTourCompositeMark,
+  REGISTER_TOUR_COMPOSITE_MARKS,
+  REGISTER_WFH_LEAVE_COMPOSITE_MARKS,
+};
 import {
   dropInOutSlotsWhenGranularExists,
   timeToMinutes,
@@ -126,6 +139,17 @@ export const REGISTER_HALF_DAY_COMPOSITE_MARKS = new Set([
   "P/CO",
   "P/SPLA",
   "P/SPLB",
+  "P/WFH",
+  "P/P(OD)",
+  "P(OD)/P",
+  "P(OD)/SL",
+  "P(OD)/CL",
+  "P(OD)/PL",
+  "P(OD)/LWP",
+  "P(OD)/CO",
+  "P(OD)/SPLA",
+  "P(OD)/SPLB",
+  "P(OD)/WFH",
 ]);
 /** Display-only leave-first half-day composites (never persisted). */
 export const REGISTER_HALF_DAY_LEAVE_FIRST_MARKS = new Set([
@@ -136,7 +160,20 @@ export const REGISTER_HALF_DAY_LEAVE_FIRST_MARKS = new Set([
   "CO/P",
   "SPLA/P",
   "SPLB/P",
+  "WFH/P",
 ]);
+
+/**
+ * Display-only: approved half-day WFH with no punch/leave yet (ledger-only in Indus One).
+ * Never persisted — distinguish from full-day `WFH`.
+ */
+export const REGISTER_MARK_HALF_WFH_ALONE = "WFH½";
+
+/**
+ * Display-only: approved half-day tour with no punch/leave/WFH yet (ledger-only in Indus One).
+ * Never persisted — distinguish from full-day `T` / `P(OD)`.
+ */
+export const REGISTER_MARK_HALF_TOUR_ALONE = "T½";
 
 /** Half Day submenu under the register mark picker. */
 export const REGISTER_HALF_DAY_SUBMENU_OPTIONS = [
@@ -191,24 +228,60 @@ export const REGISTER_PRIMARY_MARK_OPTIONS = [
   { value: REGISTER_MARK_LEFT, label: "Left — Left organization" },
 ];
 
-/** Canonical P/SL | P/CL | P/PL | P/LWP | P/SPLA | P/SPLB (case-insensitive leave half). */
+/** Canonical P/SL | P/CL | P/PL | P/LWP | P/SPLA | P/SPLB | P/WFH (case-insensitive half). */
 export function canonicalRegisterCompositeMark(mark) {
   const compact = String(mark ?? "")
     .trim()
     .replace(/\s+/g, "");
-  const match = compact.match(/^P\/(SL|CL|PL|LWP|CO|SPLA|SPLB)$/i);
+  const match = compact.match(/^P\/(SL|CL|PL|LWP|CO|SPLA|SPLB|WFH)$/i);
   if (!match) return null;
   return `P/${match[1].toUpperCase()}`;
 }
 
-/** Canonical SL/P | CL/P | PL/P | LWP/P | CO/P | SPLA/P | SPLB/P (display-only leave-first). */
+/** Canonical SL/P | CL/P | PL/P | LWP/P | CO/P | SPLA/P | SPLB/P | WFH/P (display-only leave-first). */
 export function canonicalRegisterLeaveFirstCompositeMark(mark) {
   const compact = String(mark ?? "")
     .trim()
     .replace(/\s+/g, "");
-  const match = compact.match(/^(SL|CL|PL|LWP|CO|SPLA|SPLB)\/P$/i);
+  const match = compact.match(/^(SL|CL|PL|LWP|CO|SPLA|SPLB|WFH)\/P$/i);
   if (!match) return null;
   return `${match[1].toUpperCase()}/P`;
+}
+
+/** Canonical WFH/SL | WFH/CL | … (half WFH + half leave; Indus One composed form). */
+export function canonicalWfhLeaveCompositeMark(mark) {
+  const compact = String(mark ?? "")
+    .trim()
+    .replace(/\s+/g, "")
+    .toUpperCase();
+  const match = compact.match(/^WFH\/(SL|CL|PL|LWP|CO|SPLA|SPLB)$/);
+  if (match) return `WFH/${match[1]}`;
+  const rev = compact.match(/^(SL|CL|PL|LWP|CO|SPLA|SPLB)\/WFH$/);
+  if (rev) return `WFH/${rev[1]}`;
+  return null;
+}
+
+/** Canonical P(OD)/SL | … (half tour + half leave; Indus One composed form). */
+export function canonicalTourLeaveCompositeMark(mark) {
+  const compact = String(mark ?? "")
+    .trim()
+    .replace(/\s+/g, "")
+    .toUpperCase();
+  const match = compact.match(/^P\(OD\)\/(SL|CL|PL|LWP|CO|SPLA|SPLB)$/);
+  if (match) return `P(OD)/${match[1]}`;
+  const rev = compact.match(/^(SL|CL|PL|LWP|CO|SPLA|SPLB)\/P\(OD\)$/);
+  if (rev) return `P(OD)/${rev[1]}`;
+  return null;
+}
+
+/** Canonical P(OD)/WFH (half tour + half WFH). */
+export function canonicalTourWfhCompositeMark(mark) {
+  const compact = String(mark ?? "")
+    .trim()
+    .replace(/\s+/g, "")
+    .toUpperCase();
+  if (compact === "P(OD)/WFH" || compact === "WFH/P(OD)") return "P(OD)/WFH";
+  return null;
 }
 
 /** Leave type from either P/CL or CL/P style half-day composite. */
@@ -217,6 +290,10 @@ export function halfDayLeaveTypeFromCompositeMark(mark) {
   if (presentFirst) return presentFirst.slice(2);
   const leaveFirst = canonicalRegisterLeaveFirstCompositeMark(mark);
   if (leaveFirst) return leaveFirst.slice(0, leaveFirst.indexOf("/"));
+  const tourLeave = canonicalTourLeaveCompositeMark(mark);
+  if (tourLeave) return tourLeave.slice(6);
+  const wfhLeave = canonicalWfhLeaveCompositeMark(mark);
+  if (wfhLeave) return wfhLeave.slice(4);
   return null;
 }
 
@@ -245,7 +322,11 @@ export function canonicalRegisterLwpCompositeMark(mark) {
 export function isRegisterCompositeHalfDayMark(mark) {
   return (
     canonicalRegisterCompositeMark(mark) != null ||
-    canonicalRegisterLeaveFirstCompositeMark(mark) != null
+    canonicalRegisterLeaveFirstCompositeMark(mark) != null ||
+    canonicalWfhLeaveCompositeMark(mark) != null ||
+    canonicalTourLeaveCompositeMark(mark) != null ||
+    canonicalTourWfhCompositeMark(mark) != null ||
+    isRegisterPodPunchCombinedMark(mark)
   );
 }
 
@@ -351,8 +432,17 @@ export function resolveCoPunchCombinedDisplayMark(mark, punchInfo = {}, times = 
  * Half-day leave composites (P/CL …) — diagonal order from punch window.
  * Office first half → `P/CL`; office second half → display-only `CL/P`.
  * Never persists leave-first marks.
+ * Never rewrites tour/WFH composites (P(OD)/{TYPE}, P(OD)/WFH, WFH/{TYPE}) — those
+ * already encode both halves for the Daily Register diagonal cell.
  */
 export function resolveHalfDayLeaveCombinedDisplayMark(mark, punchInfo = {}, times = {}) {
+  if (
+    canonicalTourLeaveCompositeMark(mark) ||
+    canonicalTourWfhCompositeMark(mark) ||
+    canonicalWfhLeaveCompositeMark(mark)
+  ) {
+    return null;
+  }
   const fromComposite = halfDayLeaveTypeFromCompositeMark(mark);
   if (!fromComposite) return null;
 
@@ -416,6 +506,44 @@ export function registerMarkCompositeDisplayParts(mark) {
       coFirst: false,
     };
   }
+  if (isRegisterHalfWfhAloneMark(m)) {
+    return {
+      present: "WFH",
+      leave: "—",
+      combined: REGISTER_MARK_HALF_WFH_ALONE,
+      diagonal: true,
+      wfhHalfAlone: true,
+    };
+  }
+  if (isRegisterHalfTourAloneMark(m)) {
+    return {
+      present: "P(OD)",
+      leave: "—",
+      combined: REGISTER_MARK_HALF_TOUR_ALONE,
+      diagonal: true,
+      tourHalfAlone: true,
+    };
+  }
+  const tourWfh = canonicalTourWfhCompositeMark(mark);
+  if (tourWfh) {
+    return {
+      present: "P(OD)",
+      leave: "WFH",
+      combined: tourWfh,
+      diagonal: true,
+      tourFirst: true,
+    };
+  }
+  const tourLeave = canonicalTourLeaveCompositeMark(mark);
+  if (tourLeave) {
+    return {
+      present: "P(OD)",
+      leave: tourLeave.slice(6),
+      combined: tourLeave,
+      diagonal: true,
+      tourFirst: true,
+    };
+  }
   const leaveFirst = canonicalRegisterLeaveFirstCompositeMark(mark);
   if (leaveFirst) {
     const leaveType = leaveFirst.slice(0, leaveFirst.indexOf("/"));
@@ -435,6 +563,16 @@ export function registerMarkCompositeDisplayParts(mark) {
       combined: halfDay,
       diagonal: true,
       presentFirst: true,
+    };
+  }
+  const wfhLeave = canonicalWfhLeaveCompositeMark(mark);
+  if (wfhLeave) {
+    return {
+      present: "WFH",
+      leave: wfhLeave.slice(4),
+      combined: wfhLeave,
+      diagonal: true,
+      wfhFirst: true,
     };
   }
   const lwp = canonicalRegisterLwpCompositeMark(mark);
@@ -457,7 +595,13 @@ export function registerMarkDisplayValue(mark) {
   if (m === REGISTER_POD_PUNCH_SECOND) return "P | P(OD)";
   if (m === REGISTER_CO_PUNCH_FIRST) return "CO | P";
   if (m === REGISTER_CO_PUNCH_SECOND) return "P | CO";
+  if (isRegisterHalfWfhAloneMark(m)) return "WFH | —";
+  if (isRegisterHalfTourAloneMark(m)) return "P(OD) | —";
   if (isRegisterTourMark(m)) return "P(OD)";
+  const tourWfh = canonicalTourWfhCompositeMark(m);
+  if (tourWfh) return "P(OD) | WFH";
+  const tourLeave = canonicalTourLeaveCompositeMark(m);
+  if (tourLeave) return `P(OD) | ${tourLeave.slice(6)}`;
   const leaveFirst = canonicalRegisterLeaveFirstCompositeMark(m);
   if (leaveFirst) {
     const leaveType = leaveFirst.slice(0, leaveFirst.indexOf("/"));
@@ -465,6 +609,8 @@ export function registerMarkDisplayValue(mark) {
   }
   const halfDay = canonicalRegisterCompositeMark(m);
   if (halfDay) return `P | ${halfDay.slice(2)}`;
+  const wfhLeave = canonicalWfhLeaveCompositeMark(m);
+  if (wfhLeave) return `WFH | ${wfhLeave.slice(4)}`;
   const lwp = canonicalRegisterLwpCompositeMark(m);
   if (lwp) return lwp;
   return m;
@@ -520,8 +666,15 @@ export function isRegisterLwpMark(mark) {
 export function isRegisterSummaryLeaveMark(mark) {
   const m = String(mark ?? "").trim();
   if (!m) return false;
+  const upper = m.toUpperCase().replace(/\s+/g, "");
+  // P/WFH and tour+punch / tour+WFH are not leave tallies.
+  if (upper === "P/WFH" || upper === "WFH/P") return false;
+  if (upper === "P/P(OD)" || upper === "P(OD)/P") return false;
+  if (canonicalTourWfhCompositeMark(m)) return false;
   if (m === "A") return true;
   if (m === "HD" || isRegisterLwpMark(m)) return true;
+  if (canonicalWfhLeaveCompositeMark(m) || isRegisterWfhLeaveCompositeMark(m)) return true;
+  if (canonicalTourLeaveCompositeMark(m)) return true;
   if (isRegisterCompositeHalfDayMark(m) || isRegisterLwpCompositeMark(m)) return true;
   if (REGISTER_LEAVE_RED_CELL_MARKS.has(m)) return true;
   return false;
@@ -531,12 +684,20 @@ export function isRegisterSummaryLeaveMark(mark) {
  * Present-summary display credit for P/PL, P/CL, P/SL — count as 1 present day in Total present.
  * P/LWP (punch + LWP) stays 0.5. Leave balance deduction remains 0.5 via
  * registerPlSlClLeaveDayWeight / leaveDayFraction for paid leave halves.
+ * WFH/SL|CL|PL → 1; WFH/LWP → 0.5; P/WFH is not paid leave (handled in present credit).
  */
 export function registerCompositePaidLeaveSummaryCredit(mark) {
+  const wfhLeave = canonicalWfhLeaveCompositeMark(mark);
+  if (wfhLeave) return wfhLeave === "WFH/LWP" ? 0.5 : 1;
+  const tourLeave = canonicalTourLeaveCompositeMark(mark);
+  if (tourLeave) return tourLeave === "P(OD)/LWP" ? 0.5 : 1;
+  if (canonicalTourWfhCompositeMark(mark)) return 0;
   const leaveHalf = halfDayLeaveTypeFromCompositeMark(mark);
   if (!leaveHalf) return 0;
   // Punch + LWP is half present (not full present like P/PL).
   if (leaveHalf === "LWP") return 0.5;
+  // P/WFH is present+WFH (not paid leave).
+  if (leaveHalf === "WFH") return 0;
   // Present-first or leave-first paid leave composites count as 1 in Total present display.
   return 1;
 }
@@ -547,6 +708,12 @@ export function registerSummaryLeaveCredit(mark) {
   const canonical = normalizeRegisterMarkForDb(m) || m;
   if (!isRegisterSummaryLeaveMark(m) && !isRegisterSummaryLeaveMark(canonical)) return 0;
   const eff = canonical || m;
+  const upper = String(eff).toUpperCase().replace(/\s+/g, "");
+  // WFH/{TYPE} or P(OD)/{TYPE}: leave portion only (0.5).
+  if (canonicalWfhLeaveCompositeMark(eff) || canonicalWfhLeaveCompositeMark(m)) return 0.5;
+  if (canonicalTourLeaveCompositeMark(eff) || canonicalTourLeaveCompositeMark(m)) return 0.5;
+  if (upper === "P/WFH" || upper === "WFH/P") return 0;
+  if (upper === "P/P(OD)" || upper === "P(OD)/P" || canonicalTourWfhCompositeMark(eff)) return 0;
   if (
     eff === "HD" ||
     isRegisterCompositeHalfDayMark(eff) ||
@@ -559,6 +726,27 @@ export function registerSummaryLeaveCredit(mark) {
   return 1;
 }
 
+/** WFH portion credit for summary (separate from Total Present / Leave). */
+export function registerSummaryWfhCredit(mark) {
+  const raw = String(mark ?? "").trim();
+  if (raw === REGISTER_MARK_HALF_WFH_ALONE) return 0.5;
+  const compact = raw.replace(/\s+/g, "").toUpperCase();
+  if (!compact) return 0;
+  if (compact === "WFH" || compact === "WFH(OD)") return 1;
+  if (compact === "P/WFH" || compact === "WFH/P") return 0.5;
+  if (canonicalTourWfhCompositeMark(compact)) return 0.5;
+  if (canonicalWfhLeaveCompositeMark(compact)) return 0.5;
+  return 0;
+}
+
+export function isRegisterHalfWfhAloneMark(mark) {
+  return String(mark ?? "").trim() === REGISTER_MARK_HALF_WFH_ALONE;
+}
+
+export function isRegisterHalfTourAloneMark(mark) {
+  return String(mark ?? "").trim() === REGISTER_MARK_HALF_TOUR_ALONE;
+}
+
 /**
  * Present-day credit for one register cell (0, 0.5, or 1).
  * P / P(OD) / T / CO / WFH / NH/PH, and paid leave types (PL, CL, SL, SPLA, SPLB, SBEL, PTL, ML, …)
@@ -568,10 +756,20 @@ export function registerPresentDayCredit(mark) {
   const raw = String(mark ?? "").trim();
   if (!raw) return 0;
   if (isRegisterNhphMark(raw)) return 1;
-  // Combined POD/CO + punch is still one present day (display-only composite).
+  // Combined POD/CO + punch is still one present day.
   if (isRegisterPodPunchCombinedMark(raw) || isRegisterCoPunchCombinedMark(raw)) return 1;
   if (raw === "P(OD)") return 1;
   if (REGISTER_PRESENT_CREDIT_MARKS.has(raw)) return 1;
+  // Ledger-only half WFH / half tour (no punch yet): count the 0.5 portion once.
+  if (isRegisterHalfWfhAloneMark(raw) || isRegisterHalfTourAloneMark(raw)) return 0.5;
+  const upper = raw.toUpperCase().replace(/\s+/g, "");
+  // Half WFH + punch → full present day (0.5 WFH + 0.5 punch), Indus One parity.
+  if (upper === "P/WFH" || upper === "WFH/P") return 1;
+  if (canonicalTourWfhCompositeMark(raw)) return 1;
+  const tourLeaveCredit = registerCompositePaidLeaveSummaryCredit(raw);
+  if (tourLeaveCredit > 0 && canonicalTourLeaveCompositeMark(raw)) return tourLeaveCredit;
+  const wfhLeaveCredit = registerCompositePaidLeaveSummaryCredit(raw);
+  if (wfhLeaveCredit > 0 && canonicalWfhLeaveCompositeMark(raw)) return wfhLeaveCredit;
   const canonical = normalizeRegisterMarkForDb(raw);
   if (canonical && REGISTER_PRESENT_CREDIT_MARKS.has(canonical)) return 1;
   // LWP + PL/SL/CL → half present (and 0.5 leave balance via leave limits).
@@ -583,6 +781,7 @@ export function registerPresentDayCredit(mark) {
     isRegisterCompositeHalfDayMark(raw) ||
     isRegisterCompositeHalfDayMark(canonical)
   ) {
+    if (upper === "P/WFH" || upper === "WFH/P") return 1;
     return 0.5;
   }
   // Full-day LWP only (not P/LWP — handled above as composite).
@@ -829,9 +1028,27 @@ export const REGISTER_MARKS_DB_ALLOWED = new Set([
   "P/CO",
   "P/SPLA",
   "P/SPLB",
+  "P/WFH",
+  "P/P(OD)",
+  "P(OD)/P",
+  "P(OD)/SL",
+  "P(OD)/CL",
+  "P(OD)/PL",
+  "P(OD)/LWP",
+  "P(OD)/CO",
+  "P(OD)/SPLA",
+  "P(OD)/SPLB",
+  "P(OD)/WFH",
   "LWP/PL",
   "LWP/SL",
   "LWP/CL",
+  "WFH/SL",
+  "WFH/CL",
+  "WFH/PL",
+  "WFH/LWP",
+  "WFH/CO",
+  "WFH/SPLA",
+  "WFH/SPLB",
 ]);
 
 /**
@@ -844,11 +1061,20 @@ const REGISTER_COMP_OFF_ALIASES = new Set(["CO", "C/O", "COMP OFF", "COMPENSATOR
 export function normalizeRegisterMarkForDb(mark) {
   const m = String(mark ?? "").trim();
   if (!m) return null;
+  // Display-only half WFH / half tour alone — never persist (ledger-only until recompose).
+  if (isRegisterHalfWfhAloneMark(m) || isRegisterHalfTourAloneMark(m)) return null;
   const halfDay = canonicalRegisterCompositeMark(m);
   if (halfDay) return halfDay;
   // Display-only leave-first → persist Present-first (DB check constraint).
   const leaveFirst = canonicalRegisterLeaveFirstCompositeMark(m);
   if (leaveFirst) return `P/${leaveFirst.slice(0, leaveFirst.indexOf("/"))}`;
+  const tourLeave = canonicalTourLeaveCompositeMark(m);
+  if (tourLeave) return tourLeave;
+  const tourWfh = canonicalTourWfhCompositeMark(m);
+  if (tourWfh) return tourWfh;
+  if (isRegisterPodPunchCombinedMark(m)) return m === REGISTER_POD_PUNCH_FIRST ? REGISTER_POD_PUNCH_FIRST : REGISTER_POD_PUNCH_SECOND;
+  const wfhLeave = canonicalWfhLeaveCompositeMark(m);
+  if (wfhLeave) return wfhLeave;
   const lwpComposite = canonicalRegisterLwpCompositeMark(m);
   if (lwpComposite) return lwpComposite;
   if (isRegisterNhphMark(m)) return REGISTER_MARK_NHPH;
@@ -973,6 +1199,153 @@ export const REGISTER_MARK_CELL_COLORS = {
     topLeft: "#1a7a1a",
     bottomRight: "#c62818",
   },
+  /** Diagonal: Present first half + WFH second half (Indus One P/WFH). */
+  "P/WFH": {
+    bg: "#1a7a1a",
+    border: TOKENS.info,
+    text: "white",
+    diagonal: true,
+    topLeft: "#1a7a1a",
+    bottomRight: TOKENS.info,
+  },
+  /** Display-only half-day WFH alone (no punch/leave yet). */
+  [REGISTER_MARK_HALF_WFH_ALONE]: {
+    bg: TOKENS.info,
+    border: TOKENS.borderStrong,
+    text: "white",
+    diagonal: true,
+    topLeft: TOKENS.info,
+    bottomRight: TOKENS.surfaceSunken,
+  },
+  /** Display-only half-day tour alone (no punch/leave/WFH yet). */
+  [REGISTER_MARK_HALF_TOUR_ALONE]: {
+    bg: "#9a2a9a",
+    border: TOKENS.borderStrong,
+    text: "white",
+    diagonal: true,
+    topLeft: "#9a2a9a",
+    bottomRight: TOKENS.surfaceSunken,
+  },
+  "P(OD)/WFH": {
+    bg: "#9a2a9a",
+    border: TOKENS.info,
+    text: "white",
+    diagonal: true,
+    topLeft: "#9a2a9a",
+    bottomRight: TOKENS.info,
+  },
+  "P(OD)/SL": {
+    bg: "#9a2a9a",
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: "#9a2a9a",
+    bottomRight: "#c62818",
+  },
+  "P(OD)/CL": {
+    bg: "#9a2a9a",
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: "#9a2a9a",
+    bottomRight: "#c62818",
+  },
+  "P(OD)/PL": {
+    bg: "#9a2a9a",
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: "#9a2a9a",
+    bottomRight: "#c62818",
+  },
+  "P(OD)/LWP": {
+    bg: "#9a2a9a",
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: "#9a2a9a",
+    bottomRight: "#c62818",
+  },
+  "P(OD)/CO": {
+    bg: "#9a2a9a",
+    border: "#1a7a1a",
+    text: "white",
+    diagonal: true,
+    topLeft: "#9a2a9a",
+    bottomRight: "#1a7a1a",
+  },
+  "P(OD)/SPLA": {
+    bg: "#9a2a9a",
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: "#9a2a9a",
+    bottomRight: "#c62818",
+  },
+  "P(OD)/SPLB": {
+    bg: "#9a2a9a",
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: "#9a2a9a",
+    bottomRight: "#c62818",
+  },
+  "WFH/SL": {
+    bg: TOKENS.info,
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: TOKENS.info,
+    bottomRight: "#c62818",
+  },
+  "WFH/CL": {
+    bg: TOKENS.info,
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: TOKENS.info,
+    bottomRight: "#c62818",
+  },
+  "WFH/PL": {
+    bg: TOKENS.info,
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: TOKENS.info,
+    bottomRight: "#c62818",
+  },
+  "WFH/LWP": {
+    bg: TOKENS.info,
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: TOKENS.info,
+    bottomRight: "#c62818",
+  },
+  "WFH/CO": {
+    bg: TOKENS.info,
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: TOKENS.info,
+    bottomRight: "#c62818",
+  },
+  "WFH/SPLA": {
+    bg: TOKENS.info,
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: TOKENS.info,
+    bottomRight: "#c62818",
+  },
+  "WFH/SPLB": {
+    bg: TOKENS.info,
+    border: "#c62818",
+    text: "white",
+    diagonal: true,
+    topLeft: TOKENS.info,
+    bottomRight: "#c62818",
+  },
   /** Diagonal display-only: leave first half (red) + Present second half (green). */
   "SL/P": {
     bg: "#c62818",
@@ -1071,6 +1444,13 @@ export function resolveRegisterMarkCellColors(mark, { purplePresent = false } = 
   }
   if (m === "P" && purplePresent) return REGISTER_MARK_CELL_COLORS.P_PURPLE;
   if (m === "T") return REGISTER_MARK_CELL_COLORS["P(OD)"];
+  // Tour / WFH dual marks before P/* rewrite paths (same diagonal palette keys).
+  const tourLeave = canonicalTourLeaveCompositeMark(m);
+  if (tourLeave && REGISTER_MARK_CELL_COLORS[tourLeave]) return REGISTER_MARK_CELL_COLORS[tourLeave];
+  const tourWfh = canonicalTourWfhCompositeMark(m);
+  if (tourWfh && REGISTER_MARK_CELL_COLORS[tourWfh]) return REGISTER_MARK_CELL_COLORS[tourWfh];
+  const wfhLeave = canonicalWfhLeaveCompositeMark(m);
+  if (wfhLeave && REGISTER_MARK_CELL_COLORS[wfhLeave]) return REGISTER_MARK_CELL_COLORS[wfhLeave];
   const leaveFirst = canonicalRegisterLeaveFirstCompositeMark(m);
   if (leaveFirst) return REGISTER_MARK_CELL_COLORS[leaveFirst];
   const halfDay = canonicalRegisterCompositeMark(m);
@@ -1421,6 +1801,7 @@ export function mergeRegisterMarksWithLocal(dbMarks, localMarks) {
 function registerMarkRowPriority(row) {
   if (isManualMarkSource(row?.mark_source)) return 3;
   if (isLeaveMarkSource(row?.mark_source, row?.leave_request_id)) return 2;
+  if (isWfhMarkSource(row?.mark_source, row?.wfh_request_id)) return 2;
   if (isTourMarkSource(row?.mark_source, row?.tour_request_id)) return 2;
   if (isPunchMarkSource(row?.mark, row?.mark_source)) return 1;
   return 0;
@@ -1587,6 +1968,7 @@ export function manualMarksToDbRows(marksByEmp, monthKey) {
 }
 
 const REGISTER_ROW_SELECT_VARIANTS = [
+  "employee_code,register_date,mark,mark_remark,mark_source,leave_request_id,tour_request_id,wfh_request_id",
   "employee_code,register_date,mark,mark_remark,mark_source,leave_request_id,tour_request_id",
   "employee_code,register_date,mark,mark_remark,mark_source,leave_request_id",
   "employee_code,register_date,mark,mark_remark,mark_source",
@@ -2396,6 +2778,14 @@ export function mergeApprovedLeaveMarksIntoManualMarks(
       const day = Number(dayKey);
       if (!Number.isFinite(day)) continue;
       const leaveSourced = leaveSourcedDays?.has(day);
+      // Withdrawn leave half on a tour/WFH composite: drop the stale leave half so
+      // tour/WFH portion overlay can recompose (P(OD)/CL → tour alone, WFH/CL → WFH alone).
+      // Do this even when registerRows are loaded — DB may lag until recompose finishes.
+      if (!approvedDays?.has(day)) {
+        if (canonicalTourLeaveCompositeMark(mark) || canonicalWfhLeaveCompositeMark(mark)) {
+          continue;
+        }
+      }
       const unapprovedLeave =
         !isRegisterHalfDayAttendanceMark(mark) &&
         (leaveSourced || (isRegisterLeaveMark(mark) && !approvedDays?.has(day)));
@@ -2422,47 +2812,29 @@ export function mergeApprovedLeaveMarksIntoManualMarks(
         Boolean(punchKey && presentKeys.has(punchKey)) &&
         attendanceTimesFor({ employeeCode: code, onDate: iso }).punchOverridesLeave;
       const existingIsHd = existing === "HD";
-      const composite = compositeHalfDayLeaveMark(canonical);
 
-      // Admin HD (or punch on that day) + Indus One CL/PL/SL/LWP → show P/CL etc. or P/LWP.
-      if (composite && (existingIsHd || hasPunch) && existing !== "P" && existing !== "P(OD)") {
-        canonical = composite;
-      }
-      // Punch + full-day LWP → P/LWP (0.5), even when the cell already shows Present.
-      if (hasPunch && (canonical === "LWP" || canonical === "P/LWP")) {
-        canonical = "P/LWP";
-      }
-      // Punch + SPLA/SPLB (birthday/anniversary; punch required) → P/SPLA | P/SPLB.
-      if (hasPunch && (canonical === "SPLA" || canonical === "P/SPLA")) {
-        canonical = "P/SPLA";
-      }
-      if (hasPunch && (canonical === "SPLB" || canonical === "P/SPLB")) {
-        canonical = "P/SPLB";
-      }
-      // Punch + CO → P/CO (0.5), same as P/LWP / P/PL.
-      if (hasPunch && (canonical === "CO" || canonical === "P/CO")) {
-        canonical = "P/CO";
+      // Stale leave-ledger composites (P/CL, P(OD)/CL, WFH/CL) after tour/punch/WFH
+      // withdraw: keep the leave type only. Tour/WFH overlays recompose when active;
+      // punch path below rebuilds P/{TYPE} when a biometric half exists.
+      if (!hasPunch) {
+        const staleTourLeave = canonicalTourLeaveCompositeMark(canonical);
+        const staleWfhLeave = canonicalWfhLeaveCompositeMark(canonical);
+        const stalePresentLeave = canonicalRegisterCompositeMark(canonical);
+        if (staleTourLeave) canonical = staleTourLeave.slice(6);
+        else if (staleWfhLeave) canonical = staleWfhLeave.slice(4);
+        else if (stalePresentLeave) canonical = stalePresentLeave.slice(2);
       }
 
-      const leaveIsHalfDayComposite = isRegisterCompositeHalfDayMark(canonical);
+      // Punch / Admin HD + leave type → P/{TYPE} (including when cell already shows Present).
+      const halfComposite = compositeHalfDayLeaveMark(canonical);
+      if (halfComposite && (existingIsHd || hasPunch)) {
+        canonical = halfComposite;
+      }
 
       // Full-day leave: biometric punch Present still wins — except half-day composites
       // (P/PL|P/CL|P/SL|P/CO|P/LWP|P/SPLA|P/SPLB), which win over punch Present / HD.
       if (hasPunch) {
-        if (canonical === "P/CO") {
-          next[code][day] = "P/CO";
-          continue;
-        }
-        if (canonical === "P/LWP") {
-          next[code][day] = "P/LWP";
-          continue;
-        }
-        if (canonical === "P/SPLA" || canonical === "P/SPLB") {
-          next[code][day] = canonical;
-          continue;
-        }
-        // Approved P/PL|P/CL|P/SL must overlay punch Present (same as P/CO / P/LWP).
-        if (leaveIsHalfDayComposite) {
+        if (isRegisterCompositeHalfDayMark(canonical)) {
           next[code][day] = canonical;
           continue;
         }
@@ -2483,6 +2855,392 @@ export function mergeApprovedLeaveMarksIntoManualMarks(
   }
 
   return next;
+}
+
+/**
+ * Approved WFH ledger portions for the month (Indus One source of truth).
+ * Half-day WFH alone may have no register row until punch/leave recomposes.
+ * Shape: { [empCode]: { [dayNumber]: { portion, wfh_request_id, applied_mark } } }
+ */
+export async function fetchApprovedWfhMarksForMonth(supabase, fromDate, toDate) {
+  const marks = {};
+  if (!fromDate || !toDate || !supabase) return marks;
+
+  const ingestRows = (rows) => {
+    for (const row of rows || []) {
+      const code = normalizeAttendanceEmpCode(row.employee_code);
+      const date = normalizeDbDate(row.register_date);
+      if (!code || !date) continue;
+      const day = dayOfMonthFromIsoDate(date);
+      if (!day) continue;
+      const portion = Number(row.portion);
+      if (!Number.isFinite(portion) || portion <= 0) continue;
+      if (!marks[code]) marks[code] = {};
+      // Prefer first row (RPC orders by created_at DESC).
+      if (marks[code][day]) continue;
+      marks[code][day] = {
+        portion: portion >= 1 ? 1 : 0.5,
+        wfh_request_id: row.wfh_request_id ?? null,
+        applied_mark: String(row.applied_mark || "").trim() || "WFH",
+      };
+    }
+  };
+
+  try {
+    const { data, error } = await supabase.rpc("fetch_approved_wfh_marks_for_register", {
+      p_from: fromDate,
+      p_to: toDate,
+    });
+    if (error) throw error;
+    ingestRows(data);
+    return marks;
+  } catch (err) {
+    console.warn(
+      "Approved WFH marks RPC unavailable for register overlay:",
+      err?.message || err
+    );
+  }
+
+  try {
+    const { fetchApiWithAuth } = await import("./apiBase");
+    const rangeQuery = `from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}`;
+    const result = await fetchApiWithAuth(`/api/admin/wfh-attendance-marks?${rangeQuery}`);
+    if (result.ok && Array.isArray(result.data?.rows)) {
+      ingestRows(result.data.rows);
+    }
+  } catch (err) {
+    console.warn("WFH marks API unavailable for register overlay:", err?.message || err);
+  }
+
+  return marks;
+}
+
+function leaveTypeForWfhCompose(mark) {
+  const wfhLeave = canonicalWfhLeaveCompositeMark(mark);
+  if (wfhLeave) return wfhLeave.slice(4);
+  const half = halfDayLeaveTypeFromCompositeMark(mark);
+  if (half && half !== "WFH") return half;
+  const raw = String(mark ?? "").trim().toUpperCase();
+  if (["SL", "CL", "PL", "LWP", "CO", "SPLA", "SPLB"].includes(raw)) return raw;
+  return null;
+}
+
+/**
+ * Overlay approved WFH portions onto register/grid marks.
+ * - Full-day portion → `WFH` when cell is blank / punch-derived.
+ * - Half + punch → `P/WFH`
+ * - Half + half leave → `WFH/{TYPE}`
+ * - Half alone (no punch/leave) → display-only `WFH½` (ledger-only in DB).
+ * Never overwrites manual HR marks or already-composed WFH cells.
+ */
+export function mergeApprovedWfhMarksIntoManualMarks(
+  manualMarks,
+  approvedWfhMarks,
+  { punches = [], monthKey, registerRows = null, masterCodeMap = null } = {}
+) {
+  const next = {};
+  for (const [rawCode, days] of Object.entries(manualMarks || {})) {
+    const code =
+      resolveRegisterGridEmpCode(rawCode, masterCodeMap) || normalizeAttendanceEmpCode(rawCode);
+    if (!code) continue;
+    if (!next[code]) next[code] = {};
+    for (const [dayKey, mark] of Object.entries(days || {})) {
+      const day = Number(dayKey);
+      if (!Number.isFinite(day)) continue;
+      next[code][day] = mark;
+    }
+  }
+
+  if (!approvedWfhMarks || !Object.keys(approvedWfhMarks).length) return next;
+
+  const presentKeys = buildPresentKeysFromPunches(punches);
+  const sourcesByCode = {};
+  for (const row of registerRows || []) {
+    const code =
+      resolveRegisterGridEmpCode(row.employee_code, masterCodeMap) ||
+      normalizeAttendanceEmpCode(row.employee_code);
+    const day = dayOfMonthFromIsoDate(row.register_date);
+    if (!code || !day) continue;
+    if (!sourcesByCode[code]) sourcesByCode[code] = {};
+    sourcesByCode[code][day] = {
+      mark_source: row.mark_source ?? null,
+      wfh_request_id: row.wfh_request_id ?? null,
+      leave_request_id: row.leave_request_id ?? null,
+      tour_request_id: row.tour_request_id ?? null,
+    };
+  }
+
+  for (const [empCode, days] of Object.entries(approvedWfhMarks || {})) {
+    const code =
+      resolveRegisterGridEmpCode(empCode, masterCodeMap) || normalizeAttendanceEmpCode(empCode);
+    if (!code) continue;
+    if (!next[code]) next[code] = {};
+    for (const [dayKey, info] of Object.entries(days || {})) {
+      const day = Number(dayKey);
+      if (!Number.isFinite(day) || !info) continue;
+      const portion = Number(info.portion) >= 1 ? 1 : 0.5;
+      const existing = String(next[code][day] ?? "").trim();
+      const existingUpper = existing.toUpperCase().replace(/\s+/g, "");
+      const meta = sourcesByCode[code]?.[day];
+      const iso = monthKey ? registerDateFromDay(monthKey, day) : null;
+      const punchKey = iso ? `${normalizeAttendanceEmpCode(code)}|${iso}` : null;
+      const hasPunch =
+        Boolean(punchKey && presentKeys.has(punchKey)) ||
+        existing === "P" ||
+        existing === "HD" ||
+        existingUpper === "P/WFH" ||
+        existingUpper === "WFH/P";
+
+      if (isManualMarkSource(meta?.mark_source)) continue;
+      // Full-day tour ownership wins exclusively. Half-day tour may co-own with
+      // half WFH (P(OD)/WFH) — do not skip the WFH ledger paint in that case.
+      if (portion >= 1 && isTourMarkSource(meta?.mark_source, meta?.tour_request_id)) continue;
+      if (
+        isTourMarkSource(meta?.mark_source, meta?.tour_request_id) &&
+        (existing === "T" || existing === "P(OD)" || isRegisterTourCompositeMark(existing))
+      ) {
+        continue;
+      }
+
+      // Already composed / full WFH on register — keep (count once).
+      if (existingUpper === "WFH" && portion >= 1) continue;
+      if (existingUpper === "P/WFH" || existingUpper === "WFH/P") continue;
+      if (canonicalWfhLeaveCompositeMark(existing)) continue;
+      if (canonicalTourWfhCompositeMark(existing)) continue;
+      if (isRegisterHalfWfhAloneMark(existing) && portion < 1) continue;
+
+      if (portion >= 1) {
+        if (!existing || existing === "P" || existing === "HD") {
+          next[code][day] = "WFH";
+        }
+        continue;
+      }
+
+      const leaveType = leaveTypeForWfhCompose(existing);
+      if (leaveType) {
+        next[code][day] = `WFH/${leaveType}`;
+        continue;
+      }
+      if (hasPunch) {
+        next[code][day] = "P/WFH";
+        continue;
+      }
+      if (
+        !existing ||
+        existing === "A" ||
+        isRegisterHalfTourAloneMark(existing) ||
+        (isTourMarkSource(meta?.mark_source, meta?.tour_request_id) && !existing)
+      ) {
+        // Half tour alone / blank tour-owned cell: leave WFH½ so tour overlay can
+        // compose P(OD)/WFH without inventing a full-day mark.
+        next[code][day] = REGISTER_MARK_HALF_WFH_ALONE;
+      }
+    }
+  }
+
+  return next;
+}
+
+function leaveTypeForTourCompose(mark) {
+  const tourLeave = canonicalTourLeaveCompositeMark(mark);
+  if (tourLeave) return tourLeave.slice(6);
+  const half = halfDayLeaveTypeFromCompositeMark(mark);
+  if (half && half !== "WFH") return half;
+  const raw = String(mark ?? "").trim().toUpperCase();
+  if (["SL", "CL", "PL", "LWP", "CO", "SPLA", "SPLB"].includes(raw)) return raw;
+  return null;
+}
+
+/**
+ * Overlay approved tour portions onto register/grid marks (Indus One parity).
+ * - Full-day portion → `T` when cell is blank / convertible.
+ * - Half + punch → `P/P(OD)`
+ * - Half + half leave → `P(OD)/{TYPE}`
+ * - Half + half WFH → `P(OD)/WFH`
+ * - Half alone (no punch/leave/WFH) → display-only `T½` (ledger-only in DB).
+ * Never overwrites manual HR marks or already-composed tour cells.
+ */
+export function mergeApprovedTourPortionsIntoManualMarks(
+  manualMarks,
+  approvedTourPortions,
+  { punches = [], monthKey, registerRows = null, masterCodeMap = null } = {}
+) {
+  const next = {};
+  for (const [rawCode, days] of Object.entries(manualMarks || {})) {
+    const code =
+      resolveRegisterGridEmpCode(rawCode, masterCodeMap) || normalizeAttendanceEmpCode(rawCode);
+    if (!code) continue;
+    if (!next[code]) next[code] = {};
+    for (const [dayKey, mark] of Object.entries(days || {})) {
+      const day = Number(dayKey);
+      if (!Number.isFinite(day)) continue;
+      next[code][day] = mark;
+    }
+  }
+
+  if (!approvedTourPortions || !Object.keys(approvedTourPortions).length) return next;
+
+  const presentKeys = buildPresentKeysFromPunches(punches);
+  const sourcesByCode = {};
+  for (const row of registerRows || []) {
+    const code =
+      resolveRegisterGridEmpCode(row.employee_code, masterCodeMap) ||
+      normalizeAttendanceEmpCode(row.employee_code);
+    const day = dayOfMonthFromIsoDate(row.register_date);
+    if (!code || !day) continue;
+    if (!sourcesByCode[code]) sourcesByCode[code] = {};
+    sourcesByCode[code][day] = {
+      mark_source: row.mark_source ?? null,
+      tour_request_id: row.tour_request_id ?? null,
+      leave_request_id: row.leave_request_id ?? null,
+      wfh_request_id: row.wfh_request_id ?? null,
+      mark: row.mark ?? null,
+    };
+  }
+
+  for (const [empCode, days] of Object.entries(approvedTourPortions || {})) {
+    const code =
+      resolveRegisterGridEmpCode(empCode, masterCodeMap) || normalizeAttendanceEmpCode(empCode);
+    if (!code) continue;
+    if (!next[code]) next[code] = {};
+    for (const [dayKey, info] of Object.entries(days || {})) {
+      const day = Number(dayKey);
+      if (!Number.isFinite(day) || !info) continue;
+      const portion = Number(info.portion) >= 1 ? 1 : 0.5;
+      const existing = String(next[code][day] ?? "").trim();
+      const existingUpper = existing.toUpperCase().replace(/\s+/g, "");
+      const meta = sourcesByCode[code]?.[day];
+      const iso = monthKey ? registerDateFromDay(monthKey, day) : null;
+      const punchKey = iso ? `${normalizeAttendanceEmpCode(code)}|${iso}` : null;
+      const hasPunch =
+        Boolean(punchKey && presentKeys.has(punchKey)) ||
+        existing === "P" ||
+        existing === "HD" ||
+        existingUpper === "P/P(OD)" ||
+        existingUpper === "P(OD)/P";
+
+      if (isManualMarkSource(meta?.mark_source)) continue;
+
+      // Already composed tour / full T / P(OD) — keep.
+      if ((existing === "T" || existing === "P(OD)") && portion >= 1) continue;
+      if (isRegisterTourCompositeMark(existing) || isRegisterPodPunchCombinedMark(existing)) continue;
+      if (isRegisterHalfTourAloneMark(existing) && portion < 1) continue;
+
+      if (portion >= 1) {
+        if (!existing || existing === "P" || existing === "HD") {
+          next[code][day] = "T";
+        }
+        continue;
+      }
+
+      const leaveType = leaveTypeForTourCompose(existing);
+      if (leaveType) {
+        // Half tour + leave type (CL) or stale P/CL → always P(OD)/{TYPE}.
+        next[code][day] = `P(OD)/${leaveType}`;
+        continue;
+      }
+      if (
+        existing === "WFH" ||
+        isRegisterHalfWfhAloneMark(existing) ||
+        existingUpper === "P/WFH" ||
+        existingUpper === "WFH/P" ||
+        canonicalWfhLeaveCompositeMark(existing)
+      ) {
+        // Half tour + half WFH wins over plain WFH / P/WFH when both ledgers active.
+        if (canonicalWfhLeaveCompositeMark(existing)) {
+          // Prefer leave half already on cell; tour+leave takes precedence only when no leave type.
+          continue;
+        }
+        next[code][day] = "P(OD)/WFH";
+        continue;
+      }
+      if (hasPunch) {
+        next[code][day] = "P/P(OD)";
+        continue;
+      }
+      if (!existing || existing === "A") {
+        next[code][day] = REGISTER_MARK_HALF_TOUR_ALONE;
+      }
+    }
+  }
+
+  return next;
+}
+
+/**
+ * Approved tour ledger portions for the month (Indus One source of truth).
+ * Shape: { [empCode]: { [dayNumber]: { portion, tour_request_id, applied_mark } } }
+ */
+export async function fetchApprovedTourPortionsForMonth(supabase, fromDate, toDate) {
+  const marks = {};
+  if (!fromDate || !toDate || !supabase) return marks;
+
+  const ingestRows = (rows) => {
+    for (const row of rows || []) {
+      const code = normalizeAttendanceEmpCode(row.employee_code);
+      const date = normalizeDbDate(row.register_date);
+      const day = dayOfMonthFromIsoDate(date);
+      if (!code || !day) continue;
+      const portion = Number(row.portion);
+      if (!Number.isFinite(portion) || portion <= 0) continue;
+      if (!marks[code]) marks[code] = {};
+      // First row wins (RPC ordered by created_at DESC).
+      if (marks[code][day]) continue;
+      marks[code][day] = {
+        portion: portion >= 1 ? 1 : 0.5,
+        tour_request_id: row.tour_request_id ?? null,
+        applied_mark: String(row.applied_mark || "").trim() || "P(OD)",
+      };
+    }
+  };
+
+  try {
+    const { data, error } = await supabase.rpc("fetch_approved_tour_portions_for_register", {
+      p_from: fromDate,
+      p_to: toDate,
+    });
+    if (!error) {
+      ingestRows(data);
+      return marks;
+    }
+    console.warn(
+      "Approved tour portions RPC unavailable for register overlay:",
+      error?.message || error
+    );
+  } catch (err) {
+    console.warn("Approved tour portions RPC failed:", err?.message || err);
+  }
+
+  // Direct ledger read fallback (when RPC not deployed yet).
+  try {
+    const { data, error } = await supabase
+      .schema("indus_one")
+      .from("admin_tour_attendance_marks")
+      .select("employee_code, register_date, portion, tour_request_id, applied_mark, reverted")
+      .gte("register_date", fromDate)
+      .lte("register_date", toDate)
+      .eq("reverted", false);
+    if (!error) ingestRows(data);
+  } catch (err) {
+    console.warn("Tour portion ledger fallback failed:", err?.message || err);
+  }
+
+  return marks;
+}
+
+/** Leave overlay then WFH portion overlay (ERP Daily Register parity with Indus One ledgers). */
+export function mergeApprovedLeaveAndWfhIntoManualMarks(
+  manualMarks,
+  approvedLeaveMarks,
+  approvedWfhMarks,
+  options = {}
+) {
+  const afterLeave = mergeApprovedLeaveMarksIntoManualMarks(
+    manualMarks,
+    approvedLeaveMarks,
+    options
+  );
+  return mergeApprovedWfhMarksIntoManualMarks(afterLeave, approvedWfhMarks, options);
 }
 
 /** Tour cell comment from approved tour request (location + reason). */
@@ -2863,6 +3621,7 @@ export async function refreshApprovedToursOnRegister(supabase, monthMeta, option
   const {
     punches = [],
     approvedLeaveMarks = {},
+    approvedWfhMarks: approvedWfhMarksOption = null,
     masterCodeMap = null,
     existingRegisterRows = null,
   } = options;
@@ -2870,15 +3629,17 @@ export async function refreshApprovedToursOnRegister(supabase, monthMeta, option
     return { marks: {}, remarks: {} };
   }
 
-  const tourData = await fetchApprovedTourMarksForMonth(
-    supabase,
-    monthMeta.fromDate,
-    monthMeta.toDate
-  );
+  const [tourData, tourPortions] = await Promise.all([
+    fetchApprovedTourMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate),
+    fetchApprovedTourPortionsForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch(
+      () => ({})
+    ),
+  ]);
 
   await syncApprovedToursToRegister(supabase, monthMeta.fromDate, monthMeta.toDate, {
     masterCodeMap,
     existingRegisterRows,
+    tourPortions,
   });
 
   const registerRows = await fetchRegisterMarkRowsInRange(supabase, {
@@ -2897,29 +3658,47 @@ export async function refreshApprovedToursOnRegister(supabase, monthMeta, option
       masterCodeMap,
     }
   );
+  const approvedWfhMarks =
+    approvedWfhMarksOption ??
+    (await fetchApprovedWfhMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch(
+      () => ({})
+    ));
+  const afterWfh = mergeApprovedWfhMarksIntoManualMarks(afterLeave, approvedWfhMarks, {
+    punches,
+    monthKey: monthMeta.monthKey,
+    registerRows,
+    masterCodeMap,
+  });
   const merged = finalizeRegisterMarksAndRemarks({
-    marks: afterLeave,
+    marks: afterWfh,
     remarks: registerData?.remarks || {},
     tourData,
     registerRows,
     masterCodeMap,
     punches,
     monthKey: monthMeta.monthKey,
+    tourPortions,
   });
   return { ...merged, registerRows };
 }
 
 
 /**
- * Merge approved tour T marks + comments into register view.
+ * Merge approved full-day tour T marks + comments into register view.
+ * Half-day tour portions are handled by mergeApprovedTourPortionsIntoManualMarks.
  * Manual marks win. Leave overlay wins over tour.
- * When a biometric punch exists the same day, keep T so the UI can show combined P(OD)|P / P|P(OD).
  */
 export function mergeApprovedTourIntoRegisterView(
   manualMarks,
   manualRemarks,
   tourData,
-  { punches: _punches = [], monthKey: _monthKey = null, registerRows = null, masterCodeMap = null } = {}
+  {
+    punches: _punches = [],
+    monthKey: _monthKey = null,
+    registerRows = null,
+    masterCodeMap = null,
+    tourPortions = null,
+  } = {}
 ) {
   const tourMarks = tourData?.marks || {};
   const tourRemarks = tourData?.remarks || {};
@@ -2939,12 +3718,30 @@ export function mergeApprovedTourIntoRegisterView(
       const day = Number(dayKey);
       const canonical = normalizeRegisterMarkForDb(mark);
       if (!Number.isFinite(day) || canonical !== "T") continue;
+      // Half-day ledger portion owns the cell via portion overlay — do not paint full T.
+      const portionInfo =
+        tourPortions?.[code]?.[day] ||
+        tourPortions?.[normalizeAttendanceEmpCode(empCode)]?.[day] ||
+        tourPortions?.[empCode]?.[day];
+      if (portionInfo && Number(portionInfo.portion) > 0 && Number(portionInfo.portion) < 1) {
+        continue;
+      }
       if (manualSourcedByCode.get(code)?.has(day)) continue;
       const existing = nextMarks[code][day];
       // Keep Indus One leave overlay over tour T.
       if (isIndusOneApprovedLeaveDisplayMark(existing)) continue;
-      // Keep manual / stored POD over tour.
-      if (existing === "P(OD)") continue;
+      // Keep composed half-tour / POD / WFH overlays.
+      if (
+        existing === "P(OD)" ||
+        isRegisterTourCompositeMark(existing) ||
+        isRegisterPodPunchCombinedMark(existing) ||
+        isRegisterHalfTourAloneMark(existing) ||
+        isRegisterHalfWfhAloneMark(existing) ||
+        canonicalWfhLeaveCompositeMark(existing) ||
+        canonicalTourWfhCompositeMark(existing)
+      ) {
+        continue;
+      }
       const tourRemark = String(tourRemarks[code]?.[day] || tourRemarks[empCode]?.[day] || "").trim();
       const existingRemark = String(nextRemarks[code]?.[day] || "").trim();
       nextMarks[code][day] = "T";
@@ -3001,7 +3798,7 @@ export function ensureCommentRemarksForRegisterMarks(
   return next;
 }
 
-/** Merge tour overlay then hydrate comment marks from DB + tour tables. */
+/** Merge tour portion + full-day overlays then hydrate comment marks from DB + tour tables. */
 export function finalizeRegisterMarksAndRemarks({
   marks,
   remarks,
@@ -3010,12 +3807,20 @@ export function finalizeRegisterMarksAndRemarks({
   masterCodeMap = null,
   punches = [],
   monthKey,
+  tourPortions = null,
 }) {
-  const merged = mergeApprovedTourIntoRegisterView(marks, remarks, tourData, {
+  const afterPortions = mergeApprovedTourPortionsIntoManualMarks(marks, tourPortions || {}, {
     punches,
     monthKey,
     registerRows,
     masterCodeMap,
+  });
+  const merged = mergeApprovedTourIntoRegisterView(afterPortions, remarks, tourData, {
+    punches,
+    monthKey,
+    registerRows,
+    masterCodeMap,
+    tourPortions,
   });
   const marksWithManual = applyManualRegisterRowsToMarks(merged.marks, registerRows, masterCodeMap);
   return {
@@ -3035,10 +3840,21 @@ export function finalizeRegisterMarksAndRemarks({
  * Auto NH/PH is linkable (keep mark, set tour_request_id) so C/O can earn on holidays.
  */
 export function canTourSyncApplyToExisting(existing) {
+  // Half-tour ledger-only ownership (mark NULL + tour_request_id): never overwrite with full T.
+  if (
+    existing &&
+    !String(existing.mark ?? "").trim() &&
+    isTourMarkSource(existing.mark_source, existing.tour_request_id)
+  ) {
+    return false;
+  }
   if (!existing?.mark) return true;
   if (isManualMarkSource(existing.mark_source)) return false;
+  if (isWfhMarkSource(existing.mark_source, existing.wfh_request_id)) return false;
   if (isPunchMarkSource(existing.mark, existing.mark_source)) return false;
   const mark = String(existing.mark ?? "").trim();
+  if (isRegisterTourCompositeMark(mark) || isRegisterPodPunchCombinedMark(mark)) return false;
+  if (isRegisterHalfTourAloneMark(mark) || isRegisterHalfWfhAloneMark(mark)) return false;
   if (mark === "P") return false;
   if (mark === "T" && String(existing.mark_remark ?? "").trim()) return false;
   // LMS tour approval often writes P(OD); convert those cells to T on sync.
@@ -3064,7 +3880,8 @@ export function canTourSyncApplyToExisting(existing) {
 }
 
 /**
- * Upsert approved tour days onto the register.
+ * Upsert approved full-day tour days onto the register.
+ * Half-day tours stay ledger-owned (Indus One recompose); never paint full T over them.
  * Blank / convertible cells become T; auto NH/PH keeps the holiday mark and links
  * tour_request_id so indus_one.comp_off_earn_for_tour_weekoff_cell can credit C/O.
  * Runs after punch sync so machine Present wins when both exist.
@@ -3073,6 +3890,10 @@ export async function syncApprovedToursToRegister(supabase, fromDate, toDate, op
   const masterCodeMap = options.masterCodeMap ?? null;
   const tourRows = await fetchApprovedTourRegisterUpserts(supabase, fromDate, toDate);
   if (!tourRows.length) return { upserted: 0, skipped: 0, candidates: 0 };
+
+  const tourPortions =
+    options.tourPortions ??
+    (await fetchApprovedTourPortionsForMonth(supabase, fromDate, toDate).catch(() => ({})));
 
   const existingRows = await fetchRegisterMarkRowsInRange(supabase, {
     fromDate,
@@ -3090,6 +3911,13 @@ export async function syncApprovedToursToRegister(supabase, fromDate, toDate, op
     const dbCode = toRegisterDbEmployeeCode(row.employee_code, masterCodeMap);
     const date = normalizeDbDate(row.register_date);
     if (!normCode || !dbCode || !date) {
+      skipped += 1;
+      continue;
+    }
+    const day = dayOfMonthFromIsoDate(date);
+    const portionInfo = tourPortions?.[normCode]?.[day];
+    // Half-day tour: Indus One ledger + recompose owns the cell — skip full-day T sync.
+    if (portionInfo && Number(portionInfo.portion) > 0 && Number(portionInfo.portion) < 1) {
       skipped += 1;
       continue;
     }
@@ -3528,10 +4356,12 @@ export function canAutoWeekoffApplyToExisting(existing) {
   if (!existing?.mark) return true;
   if (String(existing.mark_remark ?? "").trim()) return false;
   if (isLeaveMarkSource(existing.mark_source, existing.leave_request_id)) return false;
+  if (isWfhMarkSource(existing.mark_source, existing.wfh_request_id)) return false;
   if (isTourMarkSource(existing.mark_source, existing.tour_request_id)) return false;
   const src = String(existing.mark_source ?? "").trim().toLowerCase();
   if (isManualMarkSource(src)) return false;
   const mark = String(existing.mark ?? "").trim();
+  const markUpper = mark.toUpperCase().replace(/\s+/g, "");
   // Already auto-WO — skip re-upsert (noop writes burned Realtime quota).
   if (mark === "WO" && src === REGISTER_MARK_SOURCE_AUTO_WO) return false;
   // Legacy WO with empty source: one write to stamp mark_source=auto_wo.
@@ -3539,6 +4369,9 @@ export function canAutoWeekoffApplyToExisting(existing) {
   // Machine punch always wins over auto weekoff.
   if (isPunchMarkSource(mark, existing.mark_source)) return false;
   if (mark === "P" || mark === "P(OD)" || mark === "T" || mark === "HD") return false;
+  if (markUpper === "WFH" || markUpper === "P/WFH" || isRegisterWfhLeaveCompositeMark(markUpper)) {
+    return false;
+  }
   return true;
 }
 
@@ -3551,6 +4384,7 @@ function canClearStaleAutoWeekoff(existing) {
   if (String(existing.mark).trim() !== "WO") return false;
   if (String(existing.mark_remark ?? "").trim()) return false;
   if (isLeaveMarkSource(existing.mark_source, existing.leave_request_id)) return false;
+  if (isWfhMarkSource(existing.mark_source, existing.wfh_request_id)) return false;
   if (isTourMarkSource(existing.mark_source, existing.tour_request_id)) return false;
   const src = String(existing.mark_source ?? "").trim().toLowerCase();
   if (isManualMarkSource(src)) return false;
@@ -3727,6 +4561,7 @@ export function canAutoHolidayApplyToExisting(existing) {
   if (!existing?.mark) return true;
   if (String(existing.mark_remark ?? "").trim()) return false;
   if (isLeaveMarkSource(existing.mark_source, existing.leave_request_id)) return false;
+  if (isWfhMarkSource(existing.mark_source, existing.wfh_request_id)) return false;
   if (isTourMarkSource(existing.mark_source, existing.tour_request_id)) return false;
   const src = String(existing.mark_source ?? "").trim().toLowerCase();
   if (isManualMarkSource(src)) return false;
@@ -4035,7 +4870,7 @@ async function fetchExistingRegisterRowsForUpsertDiff(supabase, rows) {
   if (!dates.length || !codes.length) return [];
 
   const select =
-    "employee_code,register_date,mark,mark_source,mark_remark,leave_request_id,tour_request_id";
+    "employee_code,register_date,mark,mark_source,mark_remark,leave_request_id,tour_request_id,wfh_request_id";
   const out = [];
   const CODE_CHUNK = 200;
   for (let i = 0; i < codes.length; i += CODE_CHUNK) {
@@ -4094,6 +4929,27 @@ export async function upsertRegisterMark(
     throw new Error("Employee code and register date are required to save attendance.");
   }
   const syncOpts = { dbEmployeeCode: dbCode, masterCodeMap };
+
+  // Approved WFH ownership must not be cleared/overwritten by manual HR edits.
+  {
+    const { data: ownershipRows, error: ownershipError } = await supabase
+      .from(ATTENDANCE_REGISTER_TABLE)
+      .select("employee_code,mark,mark_source,wfh_request_id")
+      .eq("register_date", date)
+      .in("employee_code", [...new Set([dbCode, normCode].filter(Boolean))]);
+    if (ownershipError) throw ownershipError;
+    const owned = (ownershipRows || []).find(
+      (row) =>
+        normalizeAttendanceEmpCode(row.employee_code) === normCode ||
+        String(row.employee_code || "").trim() === dbCode
+    );
+    if (owned && isWfhMarkSource(owned.mark_source, owned.wfh_request_id)) {
+      throw new Error(
+        "This date has an approved WFH request. Cancel or reject that request in Indus One before changing the register mark."
+      );
+    }
+  }
+
   const canonical = normalizeRegisterMarkForDb(mark);
   if (!canonical) {
     await deleteRegisterMarksBatch(
@@ -4121,6 +4977,7 @@ export async function upsertRegisterMark(
         mark_source: "manual",
         leave_request_id: null,
         tour_request_id: null,
+        wfh_request_id: null,
         updated_at: new Date().toISOString(),
       },
     ],
@@ -4204,11 +5061,19 @@ export async function loadRegisterMarksForMonth(supabase, monthMeta, options = {
   // so Indus One approved leave (e.g. P/CL) overrides stored Admin marks (e.g. HD).
   try {
     if (!monthMeta?.fromDate || !monthMeta?.toDate) return data;
-    const [approvedLeaveMarks, tourData] = await Promise.all([
+    const [approvedLeaveMarks, approvedWfhMarks, tourData, tourPortions] = await Promise.all([
       fetchApprovedLeaveMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate, {
         punches: punches || [],
       }),
+      fetchApprovedWfhMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch((err) => {
+        console.warn("WFH overlay on register load unavailable:", err?.message || err);
+        return {};
+      }),
       fetchApprovedTourMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate),
+      fetchApprovedTourPortionsForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch((err) => {
+        console.warn("Tour portion overlay on register load unavailable:", err?.message || err);
+        return {};
+      }),
     ]);
     const registerRows = data.rows || [];
     const afterLeave = mergeApprovedLeaveMarksIntoManualMarks(data.marks || {}, approvedLeaveMarks, {
@@ -4217,14 +5082,21 @@ export async function loadRegisterMarksForMonth(supabase, monthMeta, options = {
       registerRows,
       masterCodeMap,
     });
+    const afterWfh = mergeApprovedWfhMarksIntoManualMarks(afterLeave, approvedWfhMarks, {
+      punches: punches || [],
+      monthKey: monthMeta.monthKey,
+      registerRows,
+      masterCodeMap,
+    });
     const finalized = finalizeRegisterMarksAndRemarks({
-      marks: afterLeave,
+      marks: afterWfh,
       remarks: data.remarks || {},
       tourData,
       registerRows,
       masterCodeMap,
       punches: punches || [],
       monthKey: monthMeta.monthKey,
+      tourPortions,
     });
     return {
       ...data,
@@ -4291,8 +5163,17 @@ export async function fetchMonthlyRegisterPayrollTotals(supabase, monthValue, { 
   const monthMeta = monthDateRange(monthValue);
   if (!monthMeta) return { monthMeta: null, rows: [] };
 
-  const [punches, activeEmployees, inactiveEmployees, manualMarks, approvedLeaveMarks, tourData, holidayDates] =
-    await Promise.all([
+  const [
+    punches,
+    activeEmployees,
+    inactiveEmployees,
+    manualMarks,
+    approvedLeaveMarks,
+    approvedWfhMarks,
+    tourData,
+    tourPortions,
+    holidayDates,
+  ] = await Promise.all([
       fetchAttendancePunchesInRange(supabase, {
         fromDate: monthMeta.fromDate,
         toDate: monthMeta.toDate,
@@ -4308,9 +5189,17 @@ export async function fetchMonthlyRegisterPayrollTotals(supabase, monthValue, { 
         console.warn("Payroll totals: approved leave marks unavailable", err);
         return {};
       }),
+      fetchApprovedWfhMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch((err) => {
+        console.warn("Payroll totals: approved WFH marks unavailable", err);
+        return {};
+      }),
       fetchApprovedTourMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch((err) => {
         console.warn("Payroll totals: approved tour marks unavailable", err);
         return { marks: {}, remarks: {} };
+      }),
+      fetchApprovedTourPortionsForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch((err) => {
+        console.warn("Payroll totals: approved tour portions unavailable", err);
+        return {};
       }),
       import("./nationalPublicHolidays.js")
         .then((mod) =>
@@ -4347,13 +5236,19 @@ export async function fetchMonthlyRegisterPayrollTotals(supabase, monthValue, { 
     monthKey: monthMeta.monthKey,
     registerRows,
   });
+  const afterWfh = mergeApprovedWfhMarksIntoManualMarks(afterLeave, approvedWfhMarks, {
+    punches,
+    monthKey: monthMeta.monthKey,
+    registerRows,
+  });
   const finalized = finalizeRegisterMarksAndRemarks({
-    marks: afterLeave,
+    marks: afterWfh,
     remarks: manualMarks.remarks || {},
     tourData,
     registerRows,
     punches,
     monthKey: monthMeta.monthKey,
+    tourPortions,
   });
   const holidaySet = new Set((holidayDates || []).map((d) => String(d || "").slice(0, 10)).filter(Boolean));
 
@@ -4427,7 +5322,7 @@ export function computeEmployeeRegisterSummary(
   daysInMonth,
   { year, month, holidayDates = null, markSourcesForEmp = null } = {}
 ) {
-  const summary = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, totalPresent: 0 };
+  const summary = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, wfh: 0, totalPresent: 0 };
   const excludeOffDayWork = isOffDayWorkExcludedFromPresentMonth(year, month);
   const dateOfJoining = resolveEmployeeDateOfJoining(row);
   for (let day = 1; day <= daysInMonth; day += 1) {
@@ -4452,6 +5347,7 @@ export function computeEmployeeRegisterSummary(
       : mark;
     summary.totalPresent += registerPresentDaySummaryCreditForCell(presentMark, cellCtx);
     summary.leave += registerSummaryLeaveCreditForCell(mark, cellCtx);
+    summary.wfh += registerSummaryWfhCredit(mark);
     if (mark === "WO") {
       summary.weekoff += 1;
       if (manualMarksForEmp[day] === "WO") summary.appliedWo += 1;
@@ -4479,7 +5375,7 @@ export function attachRegisterRowSummaries(
 }
 
 export function computeRegisterSummaryFooter(rows) {
-  const footer = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, totalPresent: 0 };
+  const footer = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, wfh: 0, totalPresent: 0 };
   for (const row of rows) {
     const s = row.summary;
     if (!s) continue;
@@ -4488,6 +5384,7 @@ export function computeRegisterSummaryFooter(rows) {
     footer.appliedWo += s.appliedWo;
     footer.nhph += s.nhph;
     footer.ot += s.ot;
+    footer.wfh += s.wfh ?? 0;
     footer.totalPresent += s.totalPresent;
   }
   return footer;
@@ -4564,11 +5461,19 @@ export function getRegisterSummaryCount(kpis, row) {
   return kpis[row.key] ?? 0;
 }
 
-const REGISTER_SUMMARY_HEADERS = ["Leave", "Weekoff", "Applied WO", "NH/PH", "OT", "Total present"];
+const REGISTER_SUMMARY_HEADERS = ["Leave", "Weekoff", "Applied WO", "NH/PH", "OT", "WFH", "Total present"];
 
 function summaryCellsForRow(row) {
   const s = row.summary || {};
-  return [s.leave ?? 0, s.weekoff ?? 0, s.appliedWo ?? 0, s.nhph ?? 0, s.ot ?? 0, s.totalPresent ?? 0];
+  return [
+    s.leave ?? 0,
+    s.weekoff ?? 0,
+    s.appliedWo ?? 0,
+    s.nhph ?? 0,
+    s.ot ?? 0,
+    s.wfh ?? 0,
+    s.totalPresent ?? 0,
+  ];
 }
 
 export const REGISTER_EMPLOYEE_SORT_KEYS = new Set([

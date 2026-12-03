@@ -760,22 +760,210 @@ export async function runAttendanceOverlapSync({
   }
 }
 
+/** Default Auto Sync clock times (Asia/Kolkata unless ETIME_SYNC_TIMEZONE overrides). */
+export const DEFAULT_ATTENDANCE_SYNC_SCHEDULE = Object.freeze([
+  '09:00',
+  '11:00',
+  '13:00',
+  '14:00',
+  '19:00',
+]);
+
 let syncTimer = null;
+let syncInFlight = null;
+let lastCronSlotKey = null;
+let cronRuntime = {
+  enabled: false,
+  mode: 'off',
+  schedule: [],
+  timezone: 'Asia/Kolkata',
+  intervalMs: null,
+  nextHint: null,
+};
+
+function parseHhMm(value) {
+  const m = String(value || '')
+    .trim()
+    .match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+/** Parse `ETIME_SYNC_SCHEDULE` (comma-separated HH:mm). Empty → defaults. */
+export function parseAttendanceSyncSchedule(raw, fallback = DEFAULT_ATTENDANCE_SYNC_SCHEDULE) {
+  const parts = String(raw ?? '')
+    .split(/[,;\s]+/)
+    .map((p) => parseHhMm(p))
+    .filter(Boolean);
+  const unique = [...new Set(parts)].sort();
+  return unique.length ? unique : [...fallback];
+}
+
+export function zonedClockParts(date = new Date(), timeZone = 'Asia/Kolkata') {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const bag = {};
+  for (const part of fmt.formatToParts(date)) {
+    if (part.type !== 'literal') bag[part.type] = part.value;
+  }
+  const year = Number(bag.year);
+  const month = Number(bag.month);
+  const day = Number(bag.day);
+  const hour = Number(bag.hour);
+  const minute = Number(bag.minute);
+  const second = Number(bag.second);
+  return {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second,
+    dateKey: `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+    hhmm: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
+  };
+}
+
+/** Match current local clock to a schedule slot (same calendar minute). */
+export function matchAttendanceSyncScheduleSlot(schedule, timeZone, now = new Date()) {
+  const parts = zonedClockParts(now, timeZone);
+  const hhmm = `${String(parts.hour).padStart(2, '0')}:${String(parts.minute).padStart(2, '0')}`;
+  if (!(schedule || []).includes(hhmm)) return null;
+  return { slot: hhmm, key: `${parts.dateKey}|${hhmm}`, parts };
+}
+
+function nextScheduleHint(schedule, timeZone, now = new Date()) {
+  const parts = zonedClockParts(now, timeZone);
+  const nowMinutes = parts.hour * 60 + parts.minute;
+  for (const slot of schedule || []) {
+    const [hh, mm] = slot.split(':').map(Number);
+    if (hh * 60 + mm > nowMinutes) return `today ${slot}`;
+  }
+  return schedule?.length ? `tomorrow ${schedule[0]}` : null;
+}
+
+async function runAttendanceOverlapSyncWithRetries(opts, { attempts = 3, baseDelayMs = 8_000 } = {}) {
+  let lastErr;
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return await runAttendanceOverlapSync(opts);
+    } catch (err) {
+      lastErr = err;
+      const retryable =
+        isTransientEtimeNetworkError(err) ||
+        /timed out|timeout|ECONNRESET|fetch failed|502|503|429/i.test(String(err?.message || ''));
+      if (!retryable || i >= attempts - 1) break;
+      const delay = baseDelayMs * (i + 1);
+      opts.log?.warn?.(
+        `[attendance-sync-cron] retry ${i + 1}/${attempts - 1} in ${delay}ms: ${err?.message || err}`
+      );
+      await sleep(delay);
+    }
+  }
+  throw lastErr;
+}
+
+/** Single-flight wrapper so cron ticks do not overlap. */
+export async function runAttendanceOverlapSyncExclusive(opts) {
+  if (syncInFlight) {
+    return { ok: false, skipped: true, reason: 'already_running' };
+  }
+  const pending = runAttendanceOverlapSyncWithRetries(opts).finally(() => {
+    if (syncInFlight === pending) syncInFlight = null;
+  });
+  syncInFlight = pending;
+  return pending;
+}
+
+export function getAttendanceSyncCronStatus() {
+  return {
+    ...cronRuntime,
+    inFlight: Boolean(syncInFlight),
+    lastCronSlotKey,
+    nextHint: cronRuntime.enabled
+      ? nextScheduleHint(cronRuntime.schedule, cronRuntime.timezone)
+      : null,
+  };
+}
 
 export function startAttendanceSyncCron({ getRequiredEnv, getSupabaseUrl, getServiceKey, log = console }) {
-  if (String(process.env.ETIME_SYNC_CRON_ENABLED || '').toLowerCase() !== 'true') return null;
-  const intervalMs = Math.max(60_000, Number(process.env.ETIME_SYNC_INTERVAL_MS || 900_000));
-  if (syncTimer) clearInterval(syncTimer);
+  if (syncTimer) {
+    clearInterval(syncTimer);
+    syncTimer = null;
+  }
 
-  const tick = async () => {
+  const enabled = String(process.env.ETIME_SYNC_CRON_ENABLED || '').toLowerCase() === 'true';
+  const timezone =
+    String(process.env.ETIME_SYNC_TIMEZONE || 'Asia/Kolkata').trim() || 'Asia/Kolkata';
+  const modeRaw = String(process.env.ETIME_SYNC_MODE || 'clock').trim().toLowerCase();
+  const schedule = parseAttendanceSyncSchedule(process.env.ETIME_SYNC_SCHEDULE);
+  const intervalMs = Math.max(60_000, Number(process.env.ETIME_SYNC_INTERVAL_MS || 900_000));
+
+  cronRuntime = {
+    enabled,
+    mode: enabled ? (modeRaw === 'interval' ? 'interval' : 'clock') : 'off',
+    schedule: modeRaw === 'interval' ? [] : schedule,
+    timezone,
+    intervalMs: modeRaw === 'interval' ? intervalMs : null,
+    nextHint: null,
+  };
+
+  if (!enabled) {
+    log.info?.('[attendance-sync-cron] disabled (set ETIME_SYNC_CRON_ENABLED=true)');
+    return null;
+  }
+
+  const runOpts = { getRequiredEnv, getSupabaseUrl, getServiceKey, log };
+
+  const fire = async (reason) => {
     try {
-      await runAttendanceOverlapSync({ getRequiredEnv, getSupabaseUrl, getServiceKey, log });
+      const result = await runAttendanceOverlapSyncExclusive(runOpts);
+      if (result?.skipped) {
+        log.info?.(`[attendance-sync-cron] skipped (${result.reason}) during ${reason}`);
+        return;
+      }
+      log.info?.(`[attendance-sync-cron] completed (${reason})`);
     } catch (err) {
       log.error?.('[attendance-sync-cron]', err?.message || err);
     }
   };
 
-  syncTimer = setInterval(tick, intervalMs);
-  log.info?.(`[attendance-sync-cron] scheduled every ${intervalMs}ms`);
+  if (cronRuntime.mode === 'interval') {
+    syncTimer = setInterval(() => {
+      void fire('interval');
+    }, intervalMs);
+    cronRuntime.nextHint = `every ${Math.round(intervalMs / 60000)} min`;
+    log.info?.(`[attendance-sync-cron] interval mode every ${intervalMs}ms`);
+    return syncTimer;
+  }
+
+  // Clock mode: poll every 30s; fire once per schedule slot (idempotent upserts).
+  const pollMs = Math.max(15_000, Number(process.env.ETIME_SYNC_POLL_MS || 30_000));
+  syncTimer = setInterval(() => {
+    const match = matchAttendanceSyncScheduleSlot(schedule, timezone);
+    cronRuntime.nextHint = nextScheduleHint(schedule, timezone);
+    if (!match) return;
+    if (lastCronSlotKey === match.key) return;
+    lastCronSlotKey = match.key;
+    void fire(`clock ${match.slot}`);
+  }, pollMs);
+
+  cronRuntime.nextHint = nextScheduleHint(schedule, timezone);
+  log.info?.(
+    `[attendance-sync-cron] clock mode ${schedule.join(', ')} (${timezone}); poll ${pollMs}ms`
+  );
   return syncTimer;
 }

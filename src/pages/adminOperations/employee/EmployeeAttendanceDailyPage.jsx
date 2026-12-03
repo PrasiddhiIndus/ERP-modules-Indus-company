@@ -57,8 +57,10 @@ import {
   migrateLocalRegisterMarksIfEmptyMonth,
   fetchRegisterMarksForYear,
   fetchApprovedLeaveMarksForMonth,
-  mergeApprovedLeaveMarksIntoManualMarks,
+  fetchApprovedWfhMarksForMonth,
+  mergeApprovedLeaveAndWfhIntoManualMarks,
   fetchApprovedTourMarksForMonth,
+  fetchApprovedTourPortionsForMonth,
   finalizeRegisterMarksAndRemarks,
   refreshApprovedToursOnRegister,
   syncApprovedToursToRegister,
@@ -130,6 +132,7 @@ const SUMMARY_COLUMNS = [
   { key: "appliedWo", label: "Applied WO", field: "appliedWo" },
   { key: "nhph", label: "NH/PH", field: "nhph", decimals: true },
   { key: "ot", label: "OT", field: "ot" },
+  { key: "wfh", label: "WFH", field: "wfh", decimals: true },
   { key: "totalPresent", label: "Total present", field: "totalPresent" },
 ];
 
@@ -344,6 +347,8 @@ export function EmployeeAttendanceDailyPage() {
   const loadGenerationRef = useRef(0);
   const punchesRef = useRef([]);
   const approvedLeaveMarksRef = useRef({});
+  const approvedWfhMarksRef = useRef({});
+  const approvedTourPortionsRef = useRef({});
   const monthRegisterRowsRef = useRef([]);
   // While this page's own background sync is writing register rows, realtime echoes of
   // those writes are held and replayed once when the sync finishes (one refresh, not dozens).
@@ -414,12 +419,21 @@ export function EmployeeAttendanceDailyPage() {
 
       if (loadGeneration !== loadGenerationRef.current) return;
 
-      // Leave fetch needs punches so approved C/O on punch days can surface as CO+P.
-      const [approvedLeaveMarks, approvedTourData] = await Promise.all([
+      // Leave/WFH/Tour fetch needs punches so approved C/O and half portions can compose.
+      const [approvedLeaveMarks, approvedWfhMarks, approvedTourData, approvedTourPortions] =
+        await Promise.all([
         fetchApprovedLeaveMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate, {
           punches: punchRows,
         }),
+        fetchApprovedWfhMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch((err) => {
+          console.warn("Approved WFH marks unavailable for register:", err?.message || err);
+          return {};
+        }),
         fetchApprovedTourMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate),
+        fetchApprovedTourPortionsForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch((err) => {
+          console.warn("Approved tour portions unavailable for register:", err?.message || err);
+          return {};
+        }),
       ]);
 
       if (loadGeneration !== loadGenerationRef.current) return;
@@ -439,37 +453,48 @@ export function EmployeeAttendanceDailyPage() {
 
       punchesRef.current = punchRows;
       approvedLeaveMarksRef.current = approvedLeaveMarks;
+      approvedWfhMarksRef.current = approvedWfhMarks;
+      approvedTourPortionsRef.current = approvedTourPortions;
       monthRegisterRowsRef.current = monthRegisterRows;
 
       const employeesWithCode = employees.filter((e) => e.empCode);
       const inactiveForMonth = (inactiveWithLeaving || []).filter((e) =>
         isInactiveEmployeeRelevantForRegisterMonth(e.dateOfLeaving, monthMeta.fromDate, monthMeta.toDate)
       );
-      const afterLeaveMarks = mergeApprovedLeaveMarksIntoManualMarks(
+      const overlayOpts = {
+        punches: punchRows,
+        monthKey: monthMeta.monthKey,
+        registerRows: monthRegisterRows,
+        masterCodeMap,
+      };
+      const afterLeaveAndWfhMarks = mergeApprovedLeaveAndWfhIntoManualMarks(
         registerData?.marks || {},
         approvedLeaveMarks,
-        {
-          punches: punchRows,
-          monthKey: monthMeta.monthKey,
-          registerRows: monthRegisterRows,
-          masterCodeMap,
-        }
+        approvedWfhMarks,
+        overlayOpts
       );
       const mergedRegister = finalizeRegisterMarksAndRemarks({
-        marks: afterLeaveMarks,
+        marks: afterLeaveAndWfhMarks,
         remarks: registerData?.remarks || {},
         tourData: approvedTourData,
         registerRows: monthRegisterRows,
         masterCodeMap,
         punches: punchRows,
         monthKey: monthMeta.monthKey,
+        tourPortions: approvedTourPortions,
       });
       const punchCodes = (punchRows || []).map((p) => p.empCode || p.employee_code).filter(Boolean);
       const leaveCodes = Object.keys(approvedLeaveMarks || {});
+      const wfhCodes = Object.keys(approvedWfhMarks || {});
       const registerEmployees = buildRegisterEmployeeList(employeesWithCode, inactiveForMonth, {
         masterCodeMap,
         punchCodes,
-        registerCodes: [...collectRegisterEmployeeCodes(employeesWithCode), ...leaveCodes, ...collectRegisterEmployeeCodes(inactiveForMonth)],
+        registerCodes: [
+          ...collectRegisterEmployeeCodes(employeesWithCode),
+          ...leaveCodes,
+          ...wfhCodes,
+          ...collectRegisterEmployeeCodes(inactiveForMonth),
+        ],
         fromDate: monthMeta.fromDate,
         toDate: monthMeta.toDate,
       });
@@ -523,20 +548,26 @@ export function EmployeeAttendanceDailyPage() {
               refreshedRows,
               masterCodeMap
             );
-            const afterLeave = mergeApprovedLeaveMarksIntoManualMarks(refreshed.marks, approvedLeaveMarks, {
-              punches: punchRows,
-              monthKey: monthMeta.monthKey,
-              registerRows: refreshedRows,
-              masterCodeMap,
-            });
+            const afterLeaveAndWfh = mergeApprovedLeaveAndWfhIntoManualMarks(
+              refreshed.marks,
+              approvedLeaveMarks,
+              approvedWfhMarks,
+              {
+                punches: punchRows,
+                monthKey: monthMeta.monthKey,
+                registerRows: refreshedRows,
+                masterCodeMap,
+              }
+            );
             const merged = finalizeRegisterMarksAndRemarks({
-              marks: afterLeave,
+              marks: afterLeaveAndWfh,
               remarks: refreshed.remarks || {},
               tourData: approvedTourData,
               registerRows: refreshedRows,
               masterCodeMap,
               punches: punchRows,
               monthKey: monthMeta.monthKey,
+              tourPortions: approvedTourPortionsRef.current,
             });
             setManualMarks(merged.marks);
             setManualMarkSources(dbRowsToManualMarkSources(refreshedRows, masterCodeMap));
@@ -625,11 +656,13 @@ export function EmployeeAttendanceDailyPage() {
             );
           }
 
-          const freshTourData = await fetchApprovedTourMarksForMonth(
-            supabase,
-            monthMeta.fromDate,
-            monthMeta.toDate
-          );
+          const [freshTourData, freshTourPortions] = await Promise.all([
+            fetchApprovedTourMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate),
+            fetchApprovedTourPortionsForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch(
+              () => ({})
+            ),
+          ]);
+          approvedTourPortionsRef.current = freshTourPortions;
           const refreshedRows = await fetchRegisterMarkRowsInRange(supabase, {
             fromDate: monthMeta.fromDate,
             toDate: monthMeta.toDate,
@@ -646,9 +679,10 @@ export function EmployeeAttendanceDailyPage() {
             mergedRows,
             masterCodeMap
           );
-          const afterLeave = mergeApprovedLeaveMarksIntoManualMarks(
+          const afterLeaveAndWfh = mergeApprovedLeaveAndWfhIntoManualMarks(
             registerView.marks,
             approvedLeaveMarks,
+            approvedWfhMarksRef.current || approvedWfhMarks,
             {
               punches: punchRows,
               monthKey: monthMeta.monthKey,
@@ -657,13 +691,14 @@ export function EmployeeAttendanceDailyPage() {
             }
           );
           const finalized = finalizeRegisterMarksAndRemarks({
-            marks: afterLeave,
+            marks: afterLeaveAndWfh,
             remarks: registerView.remarks || {},
             tourData: freshTourData,
             registerRows: mergedRows,
             masterCodeMap,
             punches: punchRows,
             monthKey: monthMeta.monthKey,
+            tourPortions: freshTourPortions,
           });
           setManualMarks(finalized.marks);
           setManualMarkSources(dbRowsToManualMarkSources(mergedRows, masterCodeMap));
@@ -737,19 +772,27 @@ export function EmployeeAttendanceDailyPage() {
         const masterCodeMap = masterRegisterCodeMapRef.current;
         const punchRows = punchesRef.current || [];
 
-        const [approvedLeaveMarks, monthRegisterRows] = await Promise.all([
+        const [approvedLeaveMarks, approvedWfhMarks, monthRegisterRows, tourData, tourPortions] =
+          await Promise.all([
           fetchApprovedLeaveMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate, {
             punches: punchRows,
           }),
+          fetchApprovedWfhMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch(() => ({})),
           fetchRegisterMarkRowsInRange(supabase, {
             fromDate: monthMeta.fromDate,
             toDate: monthMeta.toDate,
             monthKey: monthMeta.monthKey,
           }),
+          fetchApprovedTourMarksForMonth(supabase, monthMeta.fromDate, monthMeta.toDate),
+          fetchApprovedTourPortionsForMonth(supabase, monthMeta.fromDate, monthMeta.toDate).catch(
+            () => ({})
+          ),
         ]);
         if (cancelled) return;
 
         approvedLeaveMarksRef.current = approvedLeaveMarks;
+        approvedWfhMarksRef.current = approvedWfhMarks;
+        approvedTourPortionsRef.current = tourPortions;
         const mergedRows = mergeManualRowsIntoRegisterCache(
           monthRegisterRows,
           monthRegisterRowsRef.current
@@ -761,30 +804,30 @@ export function EmployeeAttendanceDailyPage() {
           mergedRows,
           masterCodeMap
         );
-        const afterLeave = mergeApprovedLeaveMarksIntoManualMarks(registerView.marks, approvedLeaveMarks, {
-          punches: punchRows,
-          monthKey: monthMeta.monthKey,
-          registerRows: mergedRows,
-          masterCodeMap,
-        });
-
-        const tourData = await fetchApprovedTourMarksForMonth(
-          supabase,
-          monthMeta.fromDate,
-          monthMeta.toDate
+        const afterLeaveAndWfh = mergeApprovedLeaveAndWfhIntoManualMarks(
+          registerView.marks,
+          approvedLeaveMarks,
+          approvedWfhMarks,
+          {
+            punches: punchRows,
+            monthKey: monthMeta.monthKey,
+            registerRows: mergedRows,
+            masterCodeMap,
+          }
         );
 
         const finalized = finalizeRegisterMarksAndRemarks({
-          marks: afterLeave,
+          marks: afterLeaveAndWfh,
           remarks: registerView.remarks || {},
           tourData,
           registerRows: mergedRows,
           masterCodeMap,
           punches: punchRows,
           monthKey: monthMeta.monthKey,
+          tourPortions,
         });
 
-        // Ensure register shows any employee codes that appear due to leave overlay.
+        // Ensure register shows any employee codes that appear due to leave/WFH overlay.
         const employeesWithCode = (activeEmployeesCacheRef.current || []).filter((e) => e.empCode);
         const inactiveWithLeaving = inactiveLeavingCacheRef.current || [];
         const inactiveForMonth = (inactiveWithLeaving || []).filter((e) =>
@@ -792,10 +835,11 @@ export function EmployeeAttendanceDailyPage() {
         );
         const punchCodes = (punchRows || []).map((p) => p.empCode || p.employee_code).filter(Boolean);
         const leaveCodes = Object.keys(approvedLeaveMarks || {});
+        const wfhCodes = Object.keys(approvedWfhMarks || {});
         const registerEmployees = buildRegisterEmployeeList(employeesWithCode, inactiveForMonth, {
           masterCodeMap,
           punchCodes,
-          registerCodes: [...leaveCodes],
+          registerCodes: [...leaveCodes, ...wfhCodes],
           fromDate: monthMeta.fromDate,
           toDate: monthMeta.toDate,
         });
@@ -816,6 +860,7 @@ export function EmployeeAttendanceDailyPage() {
         const merged = await refreshApprovedToursOnRegister(supabase, monthMeta, {
           punches: punchesRef.current,
           approvedLeaveMarks: approvedLeaveMarksRef.current,
+          approvedWfhMarks: approvedWfhMarksRef.current,
           masterCodeMap: masterRegisterCodeMapRef.current,
           existingRegisterRows: monthRegisterRowsRef.current,
         });

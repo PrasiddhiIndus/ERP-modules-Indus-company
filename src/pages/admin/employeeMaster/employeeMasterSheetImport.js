@@ -82,9 +82,15 @@ export const EMPLOYEE_MASTER_IMPORT_COMPUTED_FIELDS = new Set([
 
 /**
  * On update of an existing employee, these fields keep the current Employee Master
- * value — the sheet must not overwrite them (e.g. PF “Staff” labels ≠ ERP department).
+ * value. Employee code and name change only from Edit on the profile.
+ * Department stays too (PF “Staff” labels are not ERP departments).
  */
-export const EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE = new Set(["department"]);
+export const EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE = new Set([
+  "department",
+  "employee_code",
+  "employee_id",
+  "full_name",
+]);
 
 export const EMPLOYEE_MASTER_IMPORT_LABELS = {
   employee_id: "Machine ID",
@@ -491,9 +497,8 @@ export function buildEmployeeMasterImportPreview(rawRows, employees) {
     if (existing) {
       const changes = [];
       for (const field of EMPLOYEE_MASTER_SHEET_FIELDS) {
-        if (field === "employee_code") continue;
         if (EMPLOYEE_MASTER_IMPORT_COMPUTED_FIELDS.has(field)) continue;
-        // Keep existing department (and any other preserve fields) — never overwrite from sheet.
+        // Code, name, machine ID, and department stay as saved. Edit on the profile changes code and name.
         if (EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE.has(field)) continue;
         if (blankImportVal(out[field])) continue;
         const nextVal = coerceImportValue(field, out[field]);
