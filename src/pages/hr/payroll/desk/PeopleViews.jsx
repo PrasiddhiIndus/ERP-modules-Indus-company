@@ -17,6 +17,10 @@ import {
   siteOf,
   stateOf,
 } from "./model";
+import {
+  formatEsicForPayslip,
+  resolveStatutoryIdsForEmployee,
+} from "../../../../lib/employeeStatutoryIds";
 import { usePayrollDemo } from "./PayrollDemoContext";
 
 export function LoansView() {
@@ -451,7 +455,18 @@ function EmployeeProfile({ emp }) {
   const current = calcEmployee(state, emp);
   const ctc = full.gross + full.erc;
   const locked = state.runs[emp.site]?.status === "Locked";
-  const [form, setForm] = useState({ mob: emp.mob || "", bank: "", ifsc: emp.ifsc || "", uanNo: emp.uanNo || "", ip: emp.ip || "" });
+  const seededStatutory = resolveStatutoryIdsForEmployee({
+    employeeCode: emp.code || "",
+    uan_no: emp.uanNo || "",
+    esic_no: emp.ip || "",
+  });
+  const [form, setForm] = useState({
+    mob: emp.mob || "",
+    bank: "",
+    ifsc: emp.ifsc || "",
+    uanNo: emp.uanNo || seededStatutory.uan_no || "",
+    ip: formatEsicForPayslip(emp.ip || seededStatutory.esic_no),
+  });
   const [ctcInput, setCtcInput] = useState(String(Math.round(ctc)));
   const [bonus, setBonus] = useState({ name: "", amt: "", m: "November 2026" });
   const [target, setTarget] = useState(state.sites.find((s) => s.id !== emp.site)?.id || 0);

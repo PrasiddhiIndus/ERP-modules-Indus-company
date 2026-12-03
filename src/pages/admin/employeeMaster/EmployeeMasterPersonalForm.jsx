@@ -33,6 +33,11 @@ import {
   buildEmployeeMasterPayload,
 } from './employeeMasterFormShared';
 import { syncScopeDraftBankFromMaster } from '../../adminOperations/salaryAdmin/salaryMonthProcessing';
+import {
+  lookupPfEsicByEmpCode,
+  normalizeEsicForStorage,
+  normalizeUanForStorage,
+} from '../../../lib/employeeStatutoryIds';
 import { toast } from '../../../lib/toast';
 import {
   DEFAULT_ATTENDANCE_FLAGS,
@@ -193,30 +198,46 @@ export default function EmployeeMasterPersonalForm({
     employee?.bank_name,
   ]);
 
-  // Always re-pull bank fields from DB when opening a profile (after Excel import)
+  // Always re-pull bank fields from DB when opening a profile (after Excel import).
+  // If UAN/ESIC are blank, fill from Nov 2026 PF/ESIC master by Emp Code.
   useEffect(() => {
     let cancelled = false;
     async function pullBankFromDb() {
       if (!employee?.id) return;
       const { data, error } = await supabase
         .from('admin_ifsp_employee_master')
-        .select('uan_no, esic_no, bank_name, bank_account_no, ifsc_code')
+        .select('uan_no, esic_no, bank_name, bank_account_no, ifsc_code, employee_code')
         .eq('id', employee.id)
         .maybeSingle();
       if (cancelled || error || !data) return;
+      const seeded = lookupPfEsicByEmpCode(
+        data.employee_code || employee.employee_code || formData.employee_code || ''
+      );
+      const uan =
+        normalizeUanForStorage(data.uan_no) ||
+        seeded?.uan_no ||
+        '';
+      const esic =
+        (data.esic_no && String(data.esic_no).trim()) ||
+        seeded?.esic_no ||
+        '';
       setFormData((prev) => ({
         ...prev,
-        uan_no: data.uan_no || '',
-        esic_no: data.esic_no || '',
+        uan_no: uan,
+        esic_no: normalizeEsicForStorage(esic) || esic || '',
         bank_name: data.bank_name || '',
         bank_account_no: data.bank_account_no || '',
         ifsc_code: data.ifsc_code || '',
       }));
+      // Seeded fill counts as loaded values so Save can persist them without wipe-guard.
+      if (!String(data.uan_no || '').trim() && uan) bankDirtyRef.current.uan_no = true;
+      if (!String(data.esic_no || '').trim() && esic) bankDirtyRef.current.esic_no = true;
     }
     void pullBankFromDb();
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employee?.id]);
 
   const setBankField = (key, value) => {
@@ -387,6 +408,8 @@ export default function EmployeeMasterPersonalForm({
         syncScopeDraftBankFromMaster(saved.id || employee.id, {
           account_no: saved.bank_account_no,
           ifsc: saved.ifsc_code,
+          uan_no: saved.uan_no,
+          esic_no: saved.esic_no,
         });
         toast.success('Employee updated.');
         if (typeof onSaved === 'function') {
@@ -447,6 +470,8 @@ export default function EmployeeMasterPersonalForm({
           syncScopeDraftBankFromMaster(insertedRow.id, {
             account_no: insertedRow.bank_account_no,
             ifsc: insertedRow.ifsc_code,
+            uan_no: insertedRow.uan_no,
+            esic_no: insertedRow.esic_no,
           });
         }
         if (typeof onSaved === 'function') {

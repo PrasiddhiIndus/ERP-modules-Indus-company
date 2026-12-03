@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import * as XLSX from "xlsx";
 import { useAuth } from "../../../../contexts/AuthContext";
+import { pfEsicLookupPlain } from "../../../../lib/employeeStatutoryIds";
 import { listAllSites } from "../../../../lib/siteAttendance/siteAttendanceApi";
 import { browserDownloads, openLocalPayrollDb } from "./payDb";
 import { fetchSiteAttendanceSummary } from "./siteAttSummary";
@@ -12,7 +13,7 @@ import sitesSource from "./runtime/sites.js?raw";
 import appSource from "./runtime/app.js?raw";
 
 /** Must match `window.__indusPayrollBuild` in runtime/app.js — bump both when app.js changes. */
-const PAYROLL_APP_BUILD = 13;
+const PAYROLL_APP_BUILD = 14;
 
 const BASE = "/app/hr/payroll/salary";
 
@@ -144,6 +145,8 @@ export function PayrollScreen({ view }) {
     if (!root.querySelector("#page")) root.innerHTML = SHELL;
     root.querySelectorAll("nav, #nav").forEach((node) => node.remove());
     window.XLSX = XLSX;
+    // Nov 2026 PF/ESIC master — classic runtime resolves UAN/ESIC by Emp Code.
+    window.__indusPfEsicByCode = pfEsicLookupPlain();
 
     const actor = () => actorRef.current;
     window.claude = {

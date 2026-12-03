@@ -15,6 +15,11 @@ import {
 import { exportSalaryReportWorkbook } from "../../../lib/salaryProcessingExcel";
 import PayslipPreviewModal from "../../admin/employeeMaster/PayslipPreviewModal";
 import { toast } from "../../../lib/toast";
+import {
+  formatEsicForPayslip,
+  formatUanForPayslip,
+  resolveStatutoryIdsForEmployee,
+} from "../../../lib/employeeStatutoryIds";
 import { maskAccountText } from "./salaryPrivacy";
 
 const selectIn =
@@ -62,9 +67,15 @@ function rupees(value) {
   return `₹${formatINRPlain(value)}`;
 }
 
-function IdNo({ value }) {
-  const masked = maskAccountText(value, "—");
-  const shown = masked != null ? masked : value || "—";
+function IdNo({ value, kind = "plain" }) {
+  const raw =
+    kind === "esic"
+      ? formatEsicForPayslip(value)
+      : kind === "uan"
+        ? formatUanForPayslip(value, "—")
+        : value;
+  const masked = maskAccountText(raw, "—");
+  const shown = masked != null ? masked : raw || "—";
   return <span className="font-mono whitespace-nowrap">{shown}</span>;
 }
 
@@ -162,16 +173,20 @@ export default function SalaryProcessReport() {
         toast.warning("Salary slip is not ready for this employee yet.");
         return;
       }
-      const uan = emp.uan_no || slip.uan_no || slip.uan_number || "";
-      const esic = emp.esic_no || slip.esic_no || slip.esic_number || "";
+      const statutory = resolveStatutoryIdsForEmployee({
+        employeeCode: emp.employee_code || slip.employee_code || "",
+        uan_no: emp.uan_no || slip.uan_no || slip.uan_number || "",
+        esic_no: emp.esic_no || slip.esic_no || slip.esic_number || "",
+      });
       const pan = emp.pan_card_no || slip.pan_card_no || slip.pan_card || "";
       const ifsc = emp.ifsc || slip.ifsc || slip.ifsc_code || emp.line?.ifsc || "";
       setPreview({
         ...slip,
-        uan_no: uan,
-        uan_number: uan,
-        esic_no: esic,
-        esic_number: esic,
+        employee_code: emp.employee_code || slip.employee_code || "",
+        uan_no: statutory.uan_no,
+        uan_number: statutory.uan_number,
+        esic_no: statutory.esic_no,
+        esic_number: statutory.esic_number,
         pan_card_no: pan,
         pan_card: pan,
         ifsc,
@@ -413,10 +428,10 @@ export default function SalaryProcessReport() {
                           </td>
                           <td className="px-2 py-1.5 text-slate-800">{emp.employee_name || "—"}</td>
                           <td className="px-2 py-1.5 text-slate-800">
-                            <IdNo value={emp.uan_no} />
+                            <IdNo value={emp.uan_no} kind="uan" />
                           </td>
                           <td className="px-2 py-1.5 text-slate-800">
-                            <IdNo value={emp.esic_no} />
+                            <IdNo value={emp.esic_no} kind="esic" />
                           </td>
                           <td className="px-2 py-1.5 text-slate-800">
                             <IdNo value={emp.pan_card_no} />
