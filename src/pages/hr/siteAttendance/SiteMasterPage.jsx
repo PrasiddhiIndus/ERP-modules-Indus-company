@@ -625,7 +625,7 @@ export default function SiteMasterPage() {
             </label>
             {form.customized_duty_hours ? (
               <p className="text-[11px] text-ink-muted col-span-2 -mt-1">
-                Attendance cells can use custom duty values (e.g. 0.5, 0.75, 4, 8) in addition to letter marks. Totals and exports use the entered values.
+                Cells can store day fractions (e.g. 0.5, 0.75) or duty hours (e.g. 4, 4.1, 8). Hours &gt; 1 convert to day credit using this site&apos;s duty hours ({form.duty_hours === 12 ? "12" : "8"} h); totals and exports use the day credit, not raw hours.
               </p>
             ) : null}
           </div>

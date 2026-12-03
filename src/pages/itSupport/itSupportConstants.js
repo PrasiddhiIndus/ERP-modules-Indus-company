@@ -64,7 +64,7 @@ export const STATUSES = [
   { value: "new", label: "New", tone: "bg-violet-50 text-violet-700 border-violet-200", severity: "info" },
   { value: "open", label: "Open", tone: "bg-sky-50 text-sky-700 border-sky-200", severity: "info" },
   { value: "in_progress", label: "In progress", tone: "bg-amber-50 text-amber-800 border-amber-200", severity: "warning" },
-  { value: "on_hold", label: "On hold", tone: "bg-slate-100 text-slate-700 border-slate-300", severity: "neutral" },
+  { value: "on_hold", label: "On hold", tone: "bg-orange-50 text-orange-700 border-orange-200", severity: "warning" },
   { value: "resolved", label: "Resolved", tone: "bg-emerald-50 text-emerald-700 border-emerald-200", severity: "info" },
   { value: "closed", label: "Closed", tone: "bg-zinc-100 text-zinc-600 border-zinc-200", severity: "neutral" },
   { value: "reopened", label: "Reopened", tone: "bg-rose-50 text-rose-700 border-rose-200", severity: "high" },

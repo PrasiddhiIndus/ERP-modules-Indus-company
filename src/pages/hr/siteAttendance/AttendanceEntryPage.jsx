@@ -5,7 +5,10 @@ import * as XLSX from "xlsx";
 import { FilterBar, KpiTile, Modal, PageTaskHeader, SectionCard, StatusChip, TinyInput, TinySelect } from "../../../components/erpUi";
 import {
   CUSTOM_DUTY_OPTION,
+  customDutyToDayCredit,
+  customDutyToHours,
   formatCustomDutyValue,
+  getSiteDutyHours,
   parseCustomDutyValue,
 } from "../../../lib/siteAttendance/attendanceRules";
 import { formatSalaryRangeLabel, isCalendarMonth } from "../../../lib/siteAttendance/salaryCycle";
@@ -40,10 +43,17 @@ function codeClass(code) {
   return "";
 }
 
-function AttendanceMarkControl({ codes, value, disabled, customizedDuty, onChange }) {
+function AttendanceMarkControl({ codes, value, disabled, customizedDuty, onChange, site }) {
   const customValue = parseCustomDutyValue(value);
   const [mode, setMode] = useState(() => (customValue != null ? "custom" : "select"));
   const [draft, setDraft] = useState(() => (customValue != null ? formatCustomDutyValue(customValue) : ""));
+  const dutyHours = getSiteDutyHours(site);
+  const dayCredit = customValue != null ? customDutyToDayCredit(customValue, site) : null;
+  const hoursValue = customValue != null ? customDutyToHours(customValue, site) : null;
+  const customTitle =
+    customValue != null && dayCredit != null && hoursValue != null
+      ? `Custom duty ${hoursValue} h → ${dayCredit} day (${dutyHours} h shift)`
+      : "Custom duty — Enter to save, Esc for mark list";
 
   useEffect(() => {
     const next = parseCustomDutyValue(value);
@@ -81,8 +91,8 @@ function AttendanceMarkControl({ codes, value, disabled, customizedDuty, onChang
         disabled={disabled}
         className="att-daily-mark-select w-full h-8 bg-transparent text-[12px] font-semibold text-center tabular-nums"
         value={draft}
-        placeholder="e.g. 0.75"
-        title="Custom duty — Enter to save, Esc for mark list"
+        placeholder="e.g. 4.1 h or 0.5 d"
+        title={customTitle}
         autoFocus
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
@@ -529,15 +539,27 @@ export default function AttendanceEntryPage({
                             <td
                               key={d.dateString}
                               className={`att-daily-mark-cell border-b border-r border-divider p-0 ${closed ? "att-daily-mark-cell--closed" : ""} ${!closed && g.isNhPh(d.dateString) && !rec?.att_code ? "bg-amber-50" : ""} ${!closed ? codeClass(rec?.att_code) : ""} ${!closed && rec?._selfie ? "ring-1 ring-inset ring-sky-400" : ""}`}
-                              title={closed ? "Outside employment dates — not editable" : rec?._selfie ? `Selfie punch — In ${formatPunchTime(rec._selfie.in)} · Out ${formatPunchTime(rec._selfie.out)}${rec._selfie.address ? `
+                              title={
+                                closed
+                                  ? "Outside employment dates — not editable"
+                                  : rec?._selfie
+                                    ? `Selfie punch — In ${formatPunchTime(rec._selfie.in)} · Out ${formatPunchTime(rec._selfie.out)}${rec._selfie.address ? `
 ${rec._selfie.address}` : ""}
-Change to override.` : undefined}
+Change to override.`
+                                    : (() => {
+                                        const hours = customDutyToHours(rec?.att_code, g.site);
+                                        const days = customDutyToDayCredit(rec?.att_code, g.site);
+                                        if (hours == null || days == null) return undefined;
+                                        return `Custom duty ${hours} h → ${days} day (${getSiteDutyHours(g.site)} h shift)`;
+                                      })()
+                              }
                             >
                               <AttendanceMarkControl
                                 codes={g.codes}
                                 value={closed ? "" : rec?.att_code || ""}
                                 disabled={disabled}
                                 customizedDuty={g.customizedDuty}
+                                site={g.site}
                                 onChange={(attCode, clear) =>
                                   g.persistCell({
                                     personId,
