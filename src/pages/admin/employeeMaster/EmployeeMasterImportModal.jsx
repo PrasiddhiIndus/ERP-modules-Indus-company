@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Modal } from "../../../components/erpUi";
+import { EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE } from "./employeeMasterSheetImport";
 
 function displayVal(v) {
   const s = v == null ? "" : String(v).trim();
@@ -70,6 +71,8 @@ export default function EmployeeMasterImportModal({
         const patch = {};
         (u.changes || []).forEach((c, ci) => {
           if (!updateSelections[ui]?.[ci]) return;
+          // Never overwrite preserved fields (department stays as on Employee Master).
+          if (EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE.has(c.field)) return;
           patch[c.field] = c.importValue !== undefined ? c.importValue : c.newValue;
         });
         if (!Object.keys(patch).length) return null;
@@ -128,7 +131,8 @@ export default function EmployeeMasterImportModal({
         <p className="text-xs text-gray-500">
           Review rows before saving. New employees are created as listed. Existing employees are{" "}
           <strong>not</strong> overwritten automatically — tick only the fields you want to update.
-          Changes are written to Employee Master and appear in Change history.
+          <strong> Department is never changed on import</strong> for existing employees (current
+          Employee Master department is kept). Changes appear in Change history.
         </p>
 
         {(errors.length > 0 || skippedBlank > 0) && (
