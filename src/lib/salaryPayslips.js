@@ -5,6 +5,7 @@
 
 import { supabase } from "./supabase";
 import { salaryFiguresHidden } from "../pages/adminOperations/salaryAdmin/salaryPrivacy";
+import { resolveStatutoryIdsForEmployee } from "./employeeStatutoryIds";
 
 const PAYSLIP_KEY = "admin_salary_payslips_v1";
 export const PAYSLIPS_TABLE = "admin_salary_payslips";
@@ -55,6 +56,32 @@ function num(v) {
 
 function round0(v) {
   return Math.round(num(v));
+}
+
+async function fetchMasterStatutoryByIds(ids = []) {
+  const unique = [...new Set((ids || []).map(String).filter(Boolean))];
+  const map = new Map();
+  if (!unique.length) return map;
+  const chunk = 200;
+  for (let i = 0; i < unique.length; i += chunk) {
+    const slice = unique.slice(i, i + chunk);
+    const { data, error } = await supabase
+      .from("admin_ifsp_employee_master")
+      .select("id, employee_code, uan_no, esic_no")
+      .in("id", slice);
+    if (error) {
+      console.warn("Payslips: employee UAN/ESIC refresh skipped", error);
+      continue;
+    }
+    for (const row of data || []) {
+      map.set(String(row.id), {
+        employee_code: row.employee_code || "",
+        uan_no: row.uan_no || "",
+        esic_no: row.esic_no || "",
+      });
+    }
+  }
+  return map;
 }
 
 export function payslipId(monthKey, employeeMasterId) {
@@ -111,6 +138,24 @@ export function buildPayslipFromLine(run, line, opts = {}) {
         : false;
   const monthRemarks = showMonthRemarks ? monthRemarksRaw : "";
 
+  const statutory = resolveStatutoryIdsForEmployee({
+    employeeCode: line.employee_code || opts.employeeCode || "",
+    uan_no:
+      opts.uan_no ||
+      line.uan_no ||
+      line.computed_json?.uan_no ||
+      line.source_snapshot_json?.uan_no ||
+      "",
+    uan_number: line.uan_number || "",
+    esic_no:
+      opts.esic_no ||
+      line.esic_no ||
+      line.computed_json?.esic_no ||
+      line.source_snapshot_json?.esic_no ||
+      "",
+    esic_number: line.esic_number || "",
+  });
+
   return {
     id: payslipId(monthKey, line.employee_master_id),
     employee_master_id: line.employee_master_id,
@@ -132,28 +177,16 @@ export function buildPayslipFromLine(run, line, opts = {}) {
       line.computed_json?.ifsc ||
       line.source_snapshot_json?.ifsc ||
       "",
-    uan_no:
-      line.uan_no || line.computed_json?.uan_no || line.source_snapshot_json?.uan_no || "",
-    esic_no:
-      line.esic_no || line.computed_json?.esic_no || line.source_snapshot_json?.esic_no || "",
+    uan_no: statutory.uan_no,
+    esic_no: statutory.esic_no,
     pan_card:
       line.pan_card_no ||
       line.pan_card ||
       line.computed_json?.pan_card_no ||
       line.source_snapshot_json?.pan_card_no ||
       "",
-    uan_number:
-      line.uan_number ||
-      line.uan_no ||
-      line.computed_json?.uan_no ||
-      line.source_snapshot_json?.uan_no ||
-      "",
-    esic_number:
-      line.esic_number ||
-      line.esic_no ||
-      line.computed_json?.esic_no ||
-      line.source_snapshot_json?.esic_no ||
-      "",
+    uan_number: statutory.uan_number,
+    esic_number: statutory.esic_number,
     date_of_joining: line.date_of_joining || null,
     confirmation_date: line.confirmation_date || null,
     present_days: num(line.present_days),
@@ -463,6 +496,11 @@ export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
     if (!byEmp.has(id)) byEmp.set(id, s);
   }
 
+  /** Fresh UAN / ESIC from Employee Master keyed by employee_master_id. */
+  const masterStatutoryById = await fetchMasterStatutoryByIds(
+    lines.map((l) => l.employee_master_id)
+  );
+
   const processedOn = opts.processedOn || todayProcessDate();
   const generatedAt = opts.generatedAt || new Date().toISOString();
   const created = [];
@@ -474,11 +512,15 @@ export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
     const prev = byEmp.get(empId) || byId.get(payslipId(monthKeyValue, line.employee_master_id));
     if (opts.skipExisting && prev && !opts.forceRevision) continue;
 
+    const master = masterStatutoryById.get(empId) || {};
     const base = buildPayslipFromLine(run, line, {
       processedOn: prev?.processed_on || processedOn,
       generatedAt,
       monthRemarks: opts.remarksByEmp?.get?.(empId) ?? line.computed_json?.month_remarks ?? "",
       showMonthRemarks: line.computed_json?.show_month_remarks,
+      employeeCode: master.employee_code || line.employee_code,
+      uan_no: master.uan_no || line.uan_no,
+      esic_no: master.esic_no || line.esic_no,
     });
     if (!base) continue;
 

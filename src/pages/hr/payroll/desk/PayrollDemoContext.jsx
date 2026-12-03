@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useMemo, useState } from "react";
 import { toast } from "../../../../lib/toast";
+import { resolveStatutoryIdsForEmployee } from "../../../../lib/employeeStatutoryIds";
 import {
   FORMS_DEF,
   MONTH,
@@ -14,6 +15,20 @@ import {
   stamp,
 } from "./model";
 import { standardFormulaBook } from "./formulaCatalog";
+
+/** UAN / ESIC from person fields or Nov 2026 master by Emp Code. */
+function statutoryFromPerson(person = {}, code = "") {
+  const statutory = resolveStatutoryIdsForEmployee({
+    employeeCode: code || person.unique_code || person.code || person.employee_code || "",
+    uan_no: person.uan_no || person.uanNo || person.uan || "",
+    esic_no: person.esic_no || person.esicNo || person.ip || person.esic || "",
+  });
+  return {
+    uanNo: statutory.uan_no || "",
+    ip: statutory.esic_no || "",
+    uan: Boolean(statutory.uan_no),
+  };
+}
 
 const KEY = "indus-payroll-desk-demo-v1";
 const Ctx = createContext(null);
@@ -92,6 +107,7 @@ function adoptLiveSite(prev, site, people) {
     const code = person.unique_code || person.code || `EMP${person.id || index + 1}`;
     if (taken.has(code)) return;
     nextId += 1;
+    const statutory = statutoryFromPerson(person, code);
     added.push({
       id: nextId,
       name: person.full_name || person.name || "Employee",
@@ -101,14 +117,14 @@ function adoptLiveSite(prev, site, people) {
       lv: Number(person.lv) || 0,
       wo: Number(person.wo) || 0,
       ot: Number(person.ot) || 0,
-      uan: true,
+      uan: statutory.uan,
       code,
       desig: person.designation || person.desig || "Staff",
       mob: "",
       bank: person.bank_account_no || person.bank || "",
       ifsc: person.ifsc_code || person.ifsc || "",
-      uanNo: "",
-      ip: "",
+      uanNo: statutory.uanNo,
+      ip: statutory.ip,
       rev: [],
       bonus: [],
       tr: [],

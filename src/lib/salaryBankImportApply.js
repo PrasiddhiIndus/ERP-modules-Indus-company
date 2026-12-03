@@ -13,6 +13,7 @@ import {
   nextEmployeeSystemId,
   normalizeEmploymentType,
 } from "../utils/employeeMasterReminders";
+import { pfEsicNov2026ImportRows } from "./employeeStatutoryIds";
 
 /** Normalize Emp. Code so FTC 41 / FTC-41 / FTC41 are the same key. */
 export function salaryEmpCodeKey(code) {
@@ -186,6 +187,8 @@ export async function applySalaryBankImportToMaster(parsed, options = {}) {
         syncScopeDraftBankFromMaster(target.id, {
           account_no: saved.bank_account_no,
           ifsc: saved.ifsc_code,
+          uan_no: saved.uan_no,
+          esic_no: saved.esic_no,
         });
         updatedIds.push(target.id);
         anyOk = true;
@@ -288,4 +291,16 @@ function buildResultMessage({ updated, created, unchanged, failures, sampleUpdat
     );
   }
   return parts.join(" · ") || "No salary account changes saved.";
+}
+
+/**
+ * Save Nov 2026 PF/ESIC master onto Employee Master by Emp Code
+ * (Indus One + website payslips both read uan_no / esic_no from here).
+ */
+export async function applyNov2026PfEsicMasterToEmployeeMaster(options = {}) {
+  const rows = pfEsicNov2026ImportRows();
+  return applySalaryBankImportToMaster(
+    { rows, unmatched: [] },
+    { employees: options.employees || [], user: options.user || null }
+  );
 }

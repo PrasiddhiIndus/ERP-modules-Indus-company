@@ -1,6 +1,12 @@
 import React from "react";
 import { INDUS_LOGO_SRC } from "../../../constants/branding";
 import { rupeesInWords } from "../../../lib/amountInWords";
+import {
+  ESIC_EXEMPTED_LABEL,
+  formatEsicForPayslip,
+  formatUanForPayslip,
+  resolveStatutoryIdsForEmployee,
+} from "../../../lib/employeeStatutoryIds";
 import { MASKED_SECRET, salaryFiguresHidden } from "../../adminOperations/salaryAdmin/salaryPrivacy";
 
 const COMPANY_NAME = "Indus Fire Safety Pvt Ltd";
@@ -86,18 +92,17 @@ export default function PayslipTemplate({
 
   const workLocation = payslip.work_location || "Head Office";
   const hidePay = salaryFiguresHidden();
-  const uan = hidePay
-    ? MASKED_SECRET
-    : displayOrFallback(
-        firstFilled(payslip.uan_number, payslip.uan_no, payslip.uan),
-        "Not linked"
-      );
-  const esicNo = hidePay
-    ? MASKED_SECRET
-    : displayOrFallback(
-        firstFilled(payslip.esic_number, payslip.esic_no, payslip.esic),
-        Number(payslip.emp_esic) > 0 ? "Not linked" : "Not applicable"
-      );
+  const statutory = resolveStatutoryIdsForEmployee({
+    employeeCode: payslip.employee_code,
+    uan_no: payslip.uan_no,
+    uan_number: payslip.uan_number,
+    uan: payslip.uan,
+    esic_no: payslip.esic_no,
+    esic_number: payslip.esic_number,
+    esic: payslip.esic,
+  });
+  const uan = hidePay ? MASKED_SECRET : formatUanForPayslip(statutory.uan_no, "Not linked");
+  const esicNo = hidePay ? MASKED_SECRET : formatEsicForPayslip(statutory.esic_no);
   const pan = hidePay
     ? MASKED_SECRET
     : displayOrFallback(
@@ -520,6 +525,7 @@ function MetaRow({ label, value, mutedFallback = false }) {
     mutedFallback &&
     (value === "Not linked" ||
       value === "Not applicable" ||
+      value === ESIC_EXEMPTED_LABEL ||
       value === "—" ||
       value == null ||
       value === "");

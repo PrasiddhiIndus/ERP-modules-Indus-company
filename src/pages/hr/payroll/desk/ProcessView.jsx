@@ -24,11 +24,24 @@ import {
 } from "./model";
 import { analyzeFormula, evaluateFormula } from "./formulaCalc";
 import { usePayrollDemo } from "./PayrollDemoContext";
+import {
+  formatEsicForPayslip,
+  formatUanForPayslip,
+  resolveStatutoryIdsForEmployee,
+} from "../../../../lib/employeeStatutoryIds";
 
 const MONTH_INDEX = {
   january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
   july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
 };
+
+function deskStatutoryIds(emp = {}) {
+  return resolveStatutoryIdsForEmployee({
+    employeeCode: emp.code || emp.employee_code || "",
+    uan_no: emp.uanNo || emp.uan_no || "",
+    esic_no: emp.ip || emp.esic_no || emp.esicNo || "",
+  });
+}
 
 function payCycleLabel(row, monthLabel) {
   const [name, yearText] = String(monthLabel || "").split(/\s+/);
@@ -1198,6 +1211,9 @@ function PayslipPicker({ state, site, rows, locked, slipId, setSlipId }) {
 
 function PayslipDetail({ state, site, row, locked }) {
   const bank = String(row.e.bank || "");
+  const statutory = deskStatutoryIds(row.e);
+  const uanLabel = formatUanForPayslip(statutory.uan_no, "Not linked");
+  const esicLabel = formatEsicForPayslip(statutory.esic_no);
   const lines = (title, items) => (
     <div>
       <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">{title}</p>
@@ -1220,8 +1236,8 @@ function PayslipDetail({ state, site, row, locked }) {
         <StatusPill label={locked ? "Locked" : "Processed"} />
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
-        <div className="rounded-control bg-surface-sunken px-3 py-2"><span className="block text-[11px] text-ink-muted">UAN</span><b>{row.e.uanNo || "Not linked"}</b></div>
-        <div className="rounded-control bg-surface-sunken px-3 py-2"><span className="block text-[11px] text-ink-muted">ESIC</span><b>{row.e.ip || "Not linked"}</b></div>
+        <div className="rounded-control bg-surface-sunken px-3 py-2"><span className="block text-[11px] text-ink-muted">UAN number</span><b>{uanLabel}</b></div>
+        <div className="rounded-control bg-surface-sunken px-3 py-2"><span className="block text-[11px] text-ink-muted">ESIC number</span><b>{esicLabel}</b></div>
         <div className="rounded-control bg-surface-sunken px-3 py-2"><span className="block text-[11px] text-ink-muted">Bank</span><b>{bank ? `•••• ${bank.slice(-4)}` : "Not linked"}</b></div>
         <div className="rounded-control bg-surface-sunken px-3 py-2"><span className="block text-[11px] text-ink-muted">IFSC</span><b>{row.e.ifsc || "Not linked"}</b></div>
       </div>

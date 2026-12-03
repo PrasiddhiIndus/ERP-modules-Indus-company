@@ -60,6 +60,11 @@ import {
   mockFetchSalaryProcessCandidates,
 } from "./salaryProcessingMock";
 import { exportSalaryProcessingWorkbook } from "../../../lib/salaryProcessingExcel";
+import {
+  formatEsicForPayslip,
+  formatUanForPayslip,
+  resolveStatutoryIdsForEmployee,
+} from "../../../lib/employeeStatutoryIds";
 import { SalaryBankImportModal } from "./SalaryBankImportModal";
 import SalaryGeneratePayslips from "./SalaryGeneratePayslips";
 import { toast } from "../../../lib/toast";
@@ -451,6 +456,11 @@ function EmployeeSalaryDetailPage({
     if (locked || salaryFiguresHidden()) return;
     onUpdate(line.id, p);
   };
+  const statutory = resolveStatutoryIdsForEmployee({
+    employeeCode: line.employee_code || line.employee_id || "",
+    uan_no: line.uan_no || "",
+    esic_no: line.esic_no || "",
+  });
   const status = resolveLineProcessStatus(line);
   const lockedDay = formatProcessDay(line.lockedOn);
   const detailInput = locked
@@ -619,10 +629,22 @@ function EmployeeSalaryDetailPage({
               />
             </ProfileFact>
             <ProfileFact label="UAN">
-              <span className="font-mono text-[12px]">{salaryFiguresHidden() ? (line.uan_no ? "XXXXX" : "—") : line.uan_no || "—"}</span>
+              <span className="font-mono text-[12px]">
+                {salaryFiguresHidden()
+                  ? statutory.uan_no
+                    ? "XXXXX"
+                    : "—"
+                  : formatUanForPayslip(statutory.uan_no, "—")}
+              </span>
             </ProfileFact>
             <ProfileFact label="ESIC number">
-              <span className="text-[12px]">{salaryFiguresHidden() ? (line.esic_no ? "XXXXX" : "—") : line.esic_no || "—"}</span>
+              <span className="text-[12px]">
+                {salaryFiguresHidden()
+                  ? statutory.esic_no && !/^exempted$/i.test(String(statutory.esic_no))
+                    ? "XXXXX"
+                    : "—"
+                  : formatEsicForPayslip(statutory.esic_no)}
+              </span>
             </ProfileFact>
             <ProfileFact label="PAN">
               <span className="font-mono text-[12px]">

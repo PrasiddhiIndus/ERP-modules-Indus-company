@@ -152,12 +152,13 @@ function sheetToMatrix(ws) {
   return matrix;
 }
 
-/** Blank / masked / N/A → empty. Keep "Exempted" as a real value for UAN/ESIC. */
+/** Blank / masked → empty. For ESIC, NA / Exempted store as "Exempted". */
 export function cleanBankImportValue(v, { keepExempted = true } = {}) {
   const s = cellToText(v).replace(/\s+/g, " ").trim();
   if (!s) return "";
   if (/^#+$/.test(s)) return "";
-  if (s === "-" || /^n\/?a$/i.test(s) || /^null$/i.test(s) || /^nil$/i.test(s)) return "";
+  if (s === "-" || /^null$/i.test(s) || /^nil$/i.test(s)) return "";
+  if (/^n\/?a$/i.test(s)) return keepExempted ? "Exempted" : "";
   if (/^exempted$/i.test(s)) return keepExempted ? "Exempted" : "";
   return s;
 }

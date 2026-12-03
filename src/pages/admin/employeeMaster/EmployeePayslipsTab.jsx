@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Eye, FileText, Search } from "lucide-react";
 import { supabase } from "../../../lib/supabase";
 import { listPayslipsForEmployeeAsync, formatPayslipMoney } from "../../../lib/salaryPayslips";
+import { resolveStatutoryIdsForEmployee } from "../../../lib/employeeStatutoryIds";
 import PayslipPreviewModal from "./PayslipPreviewModal";
 
 const MONTH_NAMES = [
@@ -56,8 +57,21 @@ function withEmployeeDetails(slip, emp) {
     date_of_joining: slip.date_of_joining || emp?.date_of_joining || null,
     confirmation_date: slip.confirmation_date || emp?.confirmation_date || null,
     work_location: text(slip.work_location) || text(emp?.location) || undefined,
-    uan_number: text(slip.uan_number) || text(slip.uan_no) || text(emp?.uan_no),
-    esic_number: text(slip.esic_number) || text(slip.esic_no) || text(emp?.esic_no),
+    ...(() => {
+      const statutory = resolveStatutoryIdsForEmployee({
+        employeeCode: text(slip.employee_code) || text(emp?.employee_code) || text(emp?.employee_id),
+        uan_no: text(slip.uan_no) || text(emp?.uan_no),
+        uan_number: text(slip.uan_number),
+        esic_no: text(slip.esic_no) || text(emp?.esic_no),
+        esic_number: text(slip.esic_number),
+      });
+      return {
+        uan_number: statutory.uan_number,
+        uan_no: statutory.uan_no,
+        esic_number: statutory.esic_number,
+        esic_no: statutory.esic_no,
+      };
+    })(),
     pan_card: text(slip.pan_card) || text(emp?.pan_card_no) || text(emp?.pan_no),
     account_no: text(slip.account_no) || text(emp?.bank_account_no),
     ifsc: text(slip.ifsc) || text(emp?.ifsc_code),
