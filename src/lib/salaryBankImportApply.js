@@ -164,9 +164,6 @@ export async function applySalaryBankImportToMaster(parsed, options = {}) {
     let master = pickPreferredMaster(masters);
 
     const patch = buildMasterPatchFromBankRow(row);
-    if (row.employeeName && !String(master?.full_name || "").trim()) {
-      patch.full_name = row.employeeName;
-    }
     if (user?.email) patch.updated_by = user.email;
 
     const dataKeys = Object.keys(patch).filter(
