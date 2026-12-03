@@ -10,6 +10,7 @@ import {
   applyNov2026PfEsicMasterToEmployeeMaster,
   applySalaryBankImportToMaster,
 } from "../../../lib/salaryBankImportApply";
+import { restoreDepartmentsWipedByPfSheetImport } from "../../../lib/employeeMasterDepartmentRestore";
 import { toast } from "../../../lib/toast";
 import { confirmDialog } from "../../../lib/dialog";
 
@@ -133,7 +134,7 @@ export function SalaryBankImportModal({ open, employees = [], onClose, onImporte
     const ok = await confirmDialog({
       title: "Save Nov 2026 UAN / ESIC?",
       message:
-        "This updates Employee Master UAN and ESIC for all matched Emp Codes from the Nov 2026 payroll master (178 employees). Blank / NA ESIC becomes Exempted. Indus One and website salary slips both use these values.",
+        "This updates Employee Master UAN and ESIC for all matched Emp Codes from the Nov 2026 payroll master (178 employees). Blank / NA ESIC becomes Exempted. Department is not changed. Indus One and website salary slips both use these values.",
       confirmLabel: "Save UAN / ESIC",
     });
     if (!ok) return;
@@ -161,6 +162,38 @@ export function SalaryBankImportModal({ open, employees = [], onClose, onImporte
       setBusy(false);
     }
   }, [busy, employees, onClose, onImported, resetState]);
+
+  const handleRestoreDepartments = useCallback(async () => {
+    if (busy) return;
+    const ok = await confirmDialog({
+      title: "Restore departments?",
+      message:
+        "This reverts Employee Master departments that were overwritten to Staff (or other PF-sheet labels) back to the previous department from change history. Only rows still showing those labels are updated.",
+      confirmLabel: "Restore departments",
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const result = await restoreDepartmentsWipedByPfSheetImport();
+      if (result.restored > 0) {
+        toast.success("Departments restored", result.message);
+        onImported?.({
+          message: result.message,
+          rows: [],
+          unmatched: [],
+          updated: result.restored,
+          created: 0,
+        });
+      } else {
+        toast.info(result.message || "Nothing to restore.");
+      }
+    } catch (e) {
+      console.error("Department restore failed", e);
+      toast.error(e?.message || "Could not restore departments. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, onImported]);
 
   const previewMatched = matched.slice(0, PREVIEW_ROWS);
   const previewUnmatched = unmatched.slice(0, 8);
@@ -227,6 +260,15 @@ export function SalaryBankImportModal({ open, employees = [], onClose, onImporte
             title="Write Nov 2026 PF/ESIC numbers onto Employee Master by Emp Code"
           >
             Save Nov 2026 UAN / ESIC
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleRestoreDepartments()}
+            disabled={busy}
+            className="inline-flex items-center gap-2 h-8 px-3 rounded-lg border border-rose-300 bg-rose-50 text-rose-900 text-xs font-semibold hover:bg-rose-100 disabled:opacity-60"
+            title="Revert departments overwritten to Staff / PF-sheet labels using change history"
+          >
+            Restore departments
           </button>
           <input
             ref={fileRef}
@@ -322,10 +364,11 @@ export function SalaryBankImportModal({ open, employees = [], onClose, onImporte
         ) : null}
 
         <p className="text-[11px] text-gray-500">
-          Columns: Employee Code, Name, UAN, ESIC, A/c number, IFSC. Values save on the employee profile
-          and appear in Salary Processing and website payslips. Use{" "}
-          <span className="font-semibold text-emerald-800">Save Nov 2026 UAN / ESIC</span> to load the
-          payroll master (missing / NA ESIC → Exempted).
+          Columns: Employee Code, Name, UAN, ESIC, A/c number, IFSC. Bank import does not change
+          department. Use{" "}
+          <span className="font-semibold text-emerald-800">Save Nov 2026 UAN / ESIC</span> for the
+          payroll master (missing / NA ESIC → Exempted). If departments were overwritten to Staff,
+          use <span className="font-semibold text-rose-800">Restore departments</span>.
         </p>
       </div>
     </Modal>
