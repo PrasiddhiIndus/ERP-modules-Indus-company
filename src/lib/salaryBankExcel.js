@@ -458,6 +458,8 @@ export function downloadSalaryBankSampleSheet(employees = []) {
 
 /**
  * Build employee-master patch from one import row (only non-empty fields).
+ * Bank / UAN·ESIC import never overwrites department or designation — those belong
+ * on Employee Master sheet import (PF sheet labels like "Staff" are not ERP depts).
  */
 export function buildMasterPatchFromBankRow(row) {
   const patch = {
@@ -467,8 +469,6 @@ export function buildMasterPatchFromBankRow(row) {
   if (row.ifsc) patch.ifsc_code = row.ifsc;
   if (row.uanNo) patch.uan_no = row.uanNo;
   if (row.esicNo) patch.esic_no = row.esicNo;
-  if (row.designation) patch.designation = row.designation;
-  if (row.department) patch.department = row.department;
   if (row.dateOfJoining) patch.date_of_joining = row.dateOfJoining;
   if (row.confirmationDate) patch.confirmation_date = row.confirmationDate;
   if (row.leftDate) {
