@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Lock } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import {
   EMPLOYMENT_TYPE_OPTIONS,
@@ -136,6 +137,7 @@ export default function EmployeeMasterPersonalForm({
 }) {
   const [formData, setFormData] = useState(() => initFormData(employee, employees));
   const [saving, setSaving] = useState(false);
+  const [identityEditing, setIdentityEditing] = useState(() => !employee?.id);
   const bankDirtyRef = useRef({});
   const [attendanceFlags, setAttendanceFlags] = useState(DEFAULT_ATTENDANCE_FLAGS);
   const [savedAttendanceFlags, setSavedAttendanceFlags] = useState(DEFAULT_ATTENDANCE_FLAGS);
@@ -183,6 +185,10 @@ export default function EmployeeMasterPersonalForm({
       toast.warning(`Employee saved, but attendance settings were not: ${err.message}`);
     }
   };
+
+  useEffect(() => {
+    setIdentityEditing(!employee?.id);
+  }, [employee?.id]);
 
   useEffect(() => {
     setFormData(initFormData(employee, employees));
@@ -330,13 +336,22 @@ export default function EmployeeMasterPersonalForm({
       }
       const userEmail = user.email || '';
       const excludeDbId = employee?.id ?? null;
+      const identityLocked = Boolean(employee?.id) && !identityEditing;
+      const saveForm = identityLocked
+        ? {
+            ...formData,
+            employee_id: employee.employee_id || '',
+            employee_code: employee.employee_code || '',
+            full_name: employee.full_name || '',
+          }
+        : formData;
 
       const hierarchyCheck = validateEmployeeHierarchy(employees, {
-        employee_code: formData.employee_code,
-        employee_id: formData.employee_id,
-        l1_manager_code: formData.l1_manager_code,
-        l2_manager_code: formData.l2_manager_code,
-        hierarchy_sort_order: formData.hierarchy_sort_order,
+        employee_code: saveForm.employee_code,
+        employee_id: saveForm.employee_id,
+        l1_manager_code: saveForm.l1_manager_code,
+        l2_manager_code: saveForm.l2_manager_code,
+        hierarchy_sort_order: saveForm.hierarchy_sort_order,
       });
       if (!hierarchyCheck.ok) {
         toast.warning(hierarchyCheck.message);
@@ -348,12 +363,12 @@ export default function EmployeeMasterPersonalForm({
         const employee_id = resolveEmployeeIdForSave(
           employees,
           employment_type,
-          formData.employee_id,
+          saveForm.employee_id,
           excludeDbId,
         );
         const idCheck = validateEmployeeIdentifiers(employees, {
           employee_id,
-          employee_code: formData.employee_code,
+          employee_code: saveForm.employee_code,
           excludeDbId,
         });
         if (!idCheck.ok) {
@@ -362,7 +377,7 @@ export default function EmployeeMasterPersonalForm({
         }
 
         const payload = {
-          ...buildEmployeeMasterPayload(formData, userEmail),
+          ...buildEmployeeMasterPayload(saveForm, userEmail),
           employment_type,
           employee_id,
           ...hierarchyCheck.fields,
@@ -396,7 +411,7 @@ export default function EmployeeMasterPersonalForm({
         try {
           const { syncEmployeeHierarchyToIndusOne } = await import('../../../lib/employeeHierarchySync');
           await syncEmployeeHierarchyToIndusOne(supabase, {
-            employeeCode: formData.employee_code,
+            employeeCode: saveForm.employee_code,
             l1ManagerCode: hierarchyCheck.fields.l1_manager_code,
             l2ManagerCode: hierarchyCheck.fields.l2_manager_code,
           });
@@ -404,7 +419,8 @@ export default function EmployeeMasterPersonalForm({
           console.warn('[hierarchy-sync] Indus One sync after employee update:', syncErr?.message || syncErr);
         }
         const saved = updatedRow || { ...employee, ...payload };
-        await saveAttendanceFlagsFor(saved.employee_code || formData.employee_code);
+        setIdentityEditing(false);
+        await saveAttendanceFlagsFor(saved.employee_code || saveForm.employee_code);
         syncScopeDraftBankFromMaster(saved.id || employee.id, {
           account_no: saved.bank_account_no,
           ifsc: saved.ifsc_code,
@@ -420,11 +436,11 @@ export default function EmployeeMasterPersonalForm({
         const employee_id = resolveEmployeeIdForSave(
           employees,
           employment_type,
-          formData.employee_id,
+          saveForm.employee_id,
         );
         const idCheck = validateEmployeeIdentifiers(employees, {
           employee_id,
-          employee_code: formData.employee_code,
+          employee_code: saveForm.employee_code,
         });
         if (!idCheck.ok) {
           toast.warning(idCheck.message);
@@ -432,7 +448,7 @@ export default function EmployeeMasterPersonalForm({
         }
 
         const payload = {
-          ...buildEmployeeMasterPayload(formData, userEmail),
+          ...buildEmployeeMasterPayload(saveForm, userEmail),
           employment_type,
           employee_id,
           ...hierarchyCheck.fields,
@@ -457,14 +473,14 @@ export default function EmployeeMasterPersonalForm({
         try {
           const { syncEmployeeHierarchyToIndusOne } = await import('../../../lib/employeeHierarchySync');
           await syncEmployeeHierarchyToIndusOne(supabase, {
-            employeeCode: formData.employee_code,
+            employeeCode: saveForm.employee_code,
             l1ManagerCode: hierarchyCheck.fields.l1_manager_code,
             l2ManagerCode: hierarchyCheck.fields.l2_manager_code,
           });
         } catch (syncErr) {
           console.warn('[hierarchy-sync] Indus One sync after employee create:', syncErr?.message || syncErr);
         }
-        await saveAttendanceFlagsFor(insertedRow?.employee_code || formData.employee_code);
+        await saveAttendanceFlagsFor(insertedRow?.employee_code || saveForm.employee_code);
         toast.success('Employee added.');
         if (insertedRow?.id) {
           syncScopeDraftBankFromMaster(insertedRow.id, {
@@ -492,6 +508,17 @@ export default function EmployeeMasterPersonalForm({
   };
 
   const editingEmployee = employee;
+  const identityLocked = Boolean(employee?.id) && !identityEditing;
+  const lockIdentity = () => {
+    if (!employee?.id) return;
+    setFormData((prev) => ({
+      ...prev,
+      employee_id: employee.employee_id || '',
+      employee_code: employee.employee_code || '',
+      full_name: employee.full_name || '',
+    }));
+    setIdentityEditing(false);
+  };
   const isPage = variant === 'page';
   const submitLabel = editingEmployee
     ? isPage
@@ -513,7 +540,28 @@ export default function EmployeeMasterPersonalForm({
     <form onSubmit={handleSubmit} className={`${isPage ? 'p-4' : ''} space-y-3`}>
       {/* Identity & role */}
       <section className={section}>
-        <h3 className={sectionTitle}>Identity &amp; role</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className={sectionTitle}>Identity &amp; role</h3>
+          {employee?.id ? (
+            identityEditing ? (
+              <button
+                type="button"
+                onClick={lockIdentity}
+                className="h-8 px-2.5 text-xs font-medium text-gray-700 bg-gray-100 rounded-md hover:bg-gray-200"
+              >
+                Lock code and name
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIdentityEditing(true)}
+                className="h-8 px-2.5 text-xs font-medium text-blue-700 bg-blue-50 rounded-md hover:bg-blue-100"
+              >
+                Edit code and name
+              </button>
+            )
+          ) : null}
+        </div>
         <div className={grid4}>
           <div>
             <label className={lbl}>Employment type *</label>
@@ -537,23 +585,44 @@ export default function EmployeeMasterPersonalForm({
           </div>
           <div>
             <label className={lbl}>Machine ID</label>
-            <input
-              type="text"
-              value={formData.employee_id}
-              onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })}
-              className={`${ctrl} font-mono`}
-            />
+            <div className="relative">
+              <input
+                type="text"
+                value={formData.employee_id}
+                readOnly={identityLocked}
+                onChange={(e) => {
+                  if (identityLocked) return;
+                  setFormData({ ...formData, employee_id: e.target.value });
+                }}
+                className={`${identityLocked ? ctrlMuted : ctrl} font-mono ${identityLocked ? 'pr-8' : ''}`}
+                aria-readonly={identityLocked}
+              />
+              {identityLocked ? (
+                <Lock className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden />
+              ) : null}
+            </div>
           </div>
           <div>
             <label className={lbl}>Employee code</label>
-            <input
-              type="text"
-              value={formData.employee_code}
-              onChange={(e) => setFormData({ ...formData, employee_code: e.target.value })}
-              className={ctrl}
-              placeholder="Optional HR code"
-            />
-            {employee?.id &&
+            <div className="relative">
+              <input
+                type="text"
+                value={formData.employee_code}
+                readOnly={identityLocked}
+                onChange={(e) => {
+                  if (identityLocked) return;
+                  setFormData({ ...formData, employee_code: e.target.value });
+                }}
+                className={`${identityLocked ? ctrlMuted : ctrl} ${identityLocked ? 'pr-8' : ''}`}
+                placeholder={identityLocked ? '' : 'Optional HR code'}
+                aria-readonly={identityLocked}
+              />
+              {identityLocked ? (
+                <Lock className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden />
+              ) : null}
+            </div>
+            {identityEditing &&
+            employee?.id &&
             String(employee.employee_code || '').trim() &&
             String(formData.employee_code || '').trim() !== String(employee.employee_code || '').trim() ? (
               <p className="mt-1 text-xs text-amber-700">
@@ -584,13 +653,23 @@ export default function EmployeeMasterPersonalForm({
           </div>
           <div className="sm:col-span-2">
             <label className={lbl}>Employee name *</label>
-            <input
-              type="text"
-              value={formData.full_name}
-              onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
-              className={ctrl}
-              required
-            />
+            <div className="relative">
+              <input
+                type="text"
+                value={formData.full_name}
+                readOnly={identityLocked}
+                onChange={(e) => {
+                  if (identityLocked) return;
+                  setFormData({ ...formData, full_name: e.target.value });
+                }}
+                className={`${identityLocked ? ctrlMuted : ctrl} ${identityLocked ? 'pr-8' : ''}`}
+                required
+                aria-readonly={identityLocked}
+              />
+              {identityLocked ? (
+                <Lock className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden />
+              ) : null}
+            </div>
           </div>
           <div>
             <label className={lbl}>Designation *</label>

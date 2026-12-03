@@ -72,6 +72,7 @@ import {
   collectEmployeeMasterHeaderFields,
   isFullEmployeeMasterSheet,
   EMPLOYEE_MASTER_SHEET_FIELDS,
+  EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE,
 } from './employeeMaster/employeeMasterSheetImport';
 import { Modal } from '../../components/erpUi';
 import { confirmDialog, promptDialog } from "../../lib/dialog";
@@ -729,11 +730,6 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
           patch[key] = nextVal;
         }
       }
-      // Fill empty name from sheet when profile has no name
-      if (sheetName && !String(emp.full_name || '').trim()) {
-        patch.full_name = sheetName;
-      }
-
       if (!Object.keys(patch).length) {
         unchanged += 1;
         continue;
@@ -1024,6 +1020,7 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
         if (!u?.employeeId || !u.patch || !Object.keys(u.patch).length) continue;
         const existing = (employees || []).find((e) => e.id === u.employeeId);
         const patch = { ...u.patch };
+        for (const key of EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE) delete patch[key];
 
         if (patch.educational_qualification != null) {
           patch.qualification = patch.educational_qualification;
