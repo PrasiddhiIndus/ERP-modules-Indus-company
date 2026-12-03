@@ -16,8 +16,9 @@ export function siteAllowsCustomizedDutyHours(site) {
 }
 
 /**
- * Parse a free-form duty value from an attendance cell (e.g. "0.5", "0.75", "4", "8").
+ * Parse a free-form duty value from an attendance cell (e.g. "0.5", "0.75", "4", "8", "4.1").
  * Letter codes never parse as custom duty.
+ * Stored values may be day fractions (≤ 1) or duty hours (> 1).
  */
 export function parseCustomDutyValue(code) {
   const raw = String(code ?? "").trim();
@@ -41,6 +42,32 @@ export function isCustomDutyCode(code, site) {
 }
 
 /**
+ * Convert a custom-duty cell value into attendance-day credit.
+ *
+ * Convention (Customized Duty Hours sites):
+ * - value ≤ 1  → already a day fraction (0.5, 0.75, 0.51, …)
+ * - value > 1  → duty hours ÷ site duty_hours (8 or 12)
+ *
+ * Example (8 h shift): 4.1 hours → 4.1 / 8 = 0.51 day (not 4.1 days).
+ */
+export function customDutyToDayCredit(codeOrNumber, site) {
+  const value = parseCustomDutyValue(codeOrNumber);
+  if (value == null) return null;
+  if (value <= 1) return value;
+  const dutyHours = getSiteDutyHours(site);
+  if (dutyHours <= 0) return null;
+  return roundDutyTotal(value / dutyHours);
+}
+
+/** Hours represented by a custom-duty cell (for display). Day fractions convert back via site hours. */
+export function customDutyToHours(codeOrNumber, site) {
+  const value = parseCustomDutyValue(codeOrNumber);
+  if (value == null) return null;
+  if (value > 1) return value;
+  return roundDutyTotal(value * getSiteDutyHours(site));
+}
+
+/**
  * Site Master NH/PH day factor. Blank/invalid → default 1; 0 is kept as 0.
  */
 export function resolveNhPhFactor(raw, fallback = 1) {
@@ -56,8 +83,8 @@ export function getDutyContribution(code, site, dateString) {
   const nh = dateString ? isNhPhDay(site, dateString) : false;
   const presentFactor = nh ? resolveNhPhFactor(site?.nh_ph_present) : 1;
   if (siteAllowsCustomizedDutyHours(site)) {
-    const custom = parseCustomDutyValue(code);
-    if (custom != null) return roundDutyTotal(custom * presentFactor);
+    const dayCredit = customDutyToDayCredit(code, site);
+    if (dayCredit != null) return roundDutyTotal(dayCredit * presentFactor);
   }
   const normalized = (code || "").trim().toUpperCase();
   if (normalized === "P" || normalized === "A" || normalized === "B" || normalized === "C" || normalized === "G") {
@@ -341,17 +368,19 @@ export function computeEmployeeTotals(employee, visibleDays, getRecord, site) {
 
     const rawCode = String(record.att_code || "").trim();
     const code = rawCode.toUpperCase();
-    const customDuty = siteAllowsCustomizedDutyHours(site) ? parseCustomDutyValue(rawCode) : null;
+    const customDutyDays = siteAllowsCustomizedDutyHours(site)
+      ? customDutyToDayCredit(rawCode, site)
+      : null;
     const nh = isNhPhDay(site, dayInfo.dateString);
     // On NH/PH calendar dates, Site Master factors replace the default day value (1 / 0.5).
     const presentFactor = nh ? resolveNhPhFactor(site?.nh_ph_present) : 1;
     const leaveFactor = nh ? resolveNhPhFactor(site?.nh_ph_leave) : 1;
     const weekoffFactor = nh ? resolveNhPhFactor(site?.nh_ph_weekoff) : 1;
 
-    if (nh && (code || customDuty != null)) {
+    if (nh && (code || customDutyDays != null)) {
       let weightage = 0;
-      if (customDuty != null) {
-        weightage = customDuty * presentFactor;
+      if (customDutyDays != null) {
+        weightage = customDutyDays * presentFactor;
       } else if (code === "P" || code === "A" || code === "B" || code === "C" || code === "G") {
         weightage = presentFactor;
       } else if (code === "HD") {
@@ -366,8 +395,8 @@ export function computeEmployeeTotals(employee, visibleDays, getRecord, site) {
       totalNH_PH += weightage;
     }
 
-    if (customDuty != null) {
-      totalPresent += customDuty * presentFactor;
+    if (customDutyDays != null) {
+      totalPresent += customDutyDays * presentFactor;
     } else if (code === "P" || code === "A" || code === "B" || code === "C" || code === "G") {
       totalPresent += presentFactor;
     } else if (code === "HD") {
@@ -412,10 +441,10 @@ export function computeEmployeeTotals(employee, visibleDays, getRecord, site) {
 export function categorizeAttendanceRecord(record, siteConfig) {
   const raw = String(record?.att_code || "").trim();
   if (siteAllowsCustomizedDutyHours(siteConfig)) {
-    const custom = parseCustomDutyValue(raw);
-    if (custom != null) {
-      if (custom <= 0) return "other";
-      if (custom < 1) return "half";
+    const days = customDutyToDayCredit(raw, siteConfig);
+    if (days != null) {
+      if (days <= 0) return "other";
+      if (days < 1) return "half";
       return "present";
     }
   }
