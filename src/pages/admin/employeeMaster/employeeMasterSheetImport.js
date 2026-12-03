@@ -11,6 +11,16 @@ import {
   isEmployeeIdTaken,
 } from "../../../utils/employeeMasterReminders";
 import { normalizeAttendanceEmpCode } from "../../../lib/attendanceDaily";
+import { PF_SHEET_DEPARTMENT_LABELS } from "../../../lib/employeeMasterDepartmentRestore";
+
+function departmentForNewEmployee(sheetValue) {
+  const raw = String(sheetValue ?? "").trim();
+  if (!raw) return "Other";
+  const key = raw.toLowerCase().replace(/\s+/g, " ");
+  // PF payroll groupings (Staff / Director / Factory…) are not ERP departments.
+  if (PF_SHEET_DEPARTMENT_LABELS.has(key)) return "Other";
+  return raw;
+}
 
 /**
  * Sheet columns — same order/headers as Export Excel (round-trip safe).
@@ -69,6 +79,12 @@ export const EMPLOYEE_MASTER_IMPORT_COMPUTED_FIELDS = new Set([
   "ifspl_experience",
   "years_of_experience",
 ]);
+
+/**
+ * On update of an existing employee, these fields keep the current Employee Master
+ * value — the sheet must not overwrite them (e.g. PF “Staff” labels ≠ ERP department).
+ */
+export const EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE = new Set(["department"]);
 
 export const EMPLOYEE_MASTER_IMPORT_LABELS = {
   employee_id: "Machine ID",
@@ -477,6 +493,8 @@ export function buildEmployeeMasterImportPreview(rawRows, employees) {
       for (const field of EMPLOYEE_MASTER_SHEET_FIELDS) {
         if (field === "employee_code") continue;
         if (EMPLOYEE_MASTER_IMPORT_COMPUTED_FIELDS.has(field)) continue;
+        // Keep existing department (and any other preserve fields) — never overwrite from sheet.
+        if (EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE.has(field)) continue;
         if (blankImportVal(out[field])) continue;
         const nextVal = coerceImportValue(field, out[field]);
         if (nextVal == null || nextVal === "") continue;
@@ -514,7 +532,7 @@ export function buildEmployeeMasterImportPreview(rawRows, employees) {
     const employment_type = normalizeEmploymentType(out.employment_type || out.employee_id);
     const fullName = cellText(out.full_name) || `Unknown (${empCode})`;
     const designation = cellText(out.designation) || "Other";
-    const department = cellText(out.department) || "Other";
+    const department = departmentForNewEmployee(out.department);
     const doj = parseExcelDateValue(out.date_of_joining) || todayYmd;
     const prevExp =
       out.other_experience === "" || out.other_experience == null
