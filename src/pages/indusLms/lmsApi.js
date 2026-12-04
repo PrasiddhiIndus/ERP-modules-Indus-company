@@ -23,6 +23,7 @@ export const lmsAdmin = {
     }),
   duplicateCourse: (courseId) =>
     lmsFetch(`/api/lms/admin/courses/${courseId}/duplicate`, { method: 'POST' }),
+  deleteCourse: (courseId) => lmsFetch(`/api/lms/admin/courses/${courseId}`, { method: 'DELETE' }),
   createLesson: (courseId, body) =>
     lmsFetch(`/api/lms/admin/courses/${courseId}/lessons`, {
       method: 'POST',

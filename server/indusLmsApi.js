@@ -421,6 +421,20 @@ export function registerIndusLmsRoutes(
     }
   });
 
+  app.delete('/api/lms/admin/courses/:courseId', requireAuth, requireIndusLmsAdmin, async (req, res) => {
+    try {
+      const client = db();
+      const courseId = req.params.courseId;
+      const { data, error } = await lms(client).from('courses').delete().eq('id', courseId).select('id').maybeSingle();
+      if (error) throw httpError(500, error.message);
+      if (!data) throw httpError(404, 'Course not found.');
+      await writeAudit(client, req.user.id, 'delete', 'course', courseId, {});
+      res.json({ ok: true });
+    } catch (err) {
+      sendError(res, err, 'admin-delete-course');
+    }
+  });
+
   app.post('/api/lms/admin/courses/:courseId/duplicate', requireAuth, requireIndusLmsAdmin, async (req, res) => {
     try {
       const client = db();
