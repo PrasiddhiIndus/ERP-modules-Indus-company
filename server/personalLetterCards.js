@@ -213,7 +213,8 @@ function isSameMonthDay(dateStr, ref) {
 }
 
 function isActiveEmployee(e) {
-  return String(e?.status || '').trim().toLowerCase() !== 'inactive';
+  // 'Onboarding' rows are selected candidates who have not joined yet.
+  return !/^(inactive|onboarding)/i.test(String(e?.status || '').trim());
 }
 
 function employeesWithBirthdayToday(employees, refDate) {

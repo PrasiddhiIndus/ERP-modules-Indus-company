@@ -5,6 +5,7 @@ import { formatDateDdMmYyyy } from "../../../utils/dateDisplay";
 import { toast } from "../../../lib/toast";
 import {
   employeeDocumentStatusMeta,
+  employeeHasRecruitmentRecord,
   getEmployeeDocumentFileUrl,
   listEmployeeDocumentSenders,
   listEmployeeDocuments,
@@ -204,7 +205,7 @@ function UploadModal({ open, employeeId, document, onClose, onDone }) {
   );
 }
 
-function DocumentChecklist({ employeeId, documents, onChanged }) {
+function DocumentChecklist({ employeeId, documents, onChanged, filedElsewhere }) {
   const [upload, setUpload] = useState(null);
   const [rejecting, setRejecting] = useState(null);
   const [reason, setReason] = useState("");
@@ -242,7 +243,9 @@ function DocumentChecklist({ employeeId, documents, onChanged }) {
     <>
       <ul className="divide-y divide-divider rounded-lg border border-border">
         {documents.map((d) => {
-          const meta = employeeDocumentStatusMeta(d.status);
+          // Uploaded earlier as a plain joining paper: it is not missing, it only needs a look.
+          const elsewhere = d.status === "pending" ? filedElsewhere?.get(d.docKey) : null;
+          const meta = employeeDocumentStatusMeta(elsewhere ? "submitted" : d.status);
           return (
             <li key={d.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
               <span className="min-w-0 flex-1">
@@ -252,7 +255,9 @@ function DocumentChecklist({ employeeId, documents, onChanged }) {
                 <span className="block text-[11px] text-ink-muted">
                   {d.submittedOn
                     ? `Submitted ${formatDateDdMmYyyy(d.submittedOn)}${d.submittedVia === "employee_link" ? " by employee" : ""}`
-                    : "Not uploaded"}
+                    : elsewhere
+                      ? "Uploaded under Other joining papers. Upload it here to verify it"
+                      : "Not uploaded"}
                   {d.reviewedBy ? ` · reviewed by ${d.reviewedBy}` : ""}
                 </span>
                 {d.status === "rejected" && d.remarks ? <span className="block text-[11px] text-critical">{d.remarks}</span> : null}
@@ -261,8 +266,8 @@ function DocumentChecklist({ employeeId, documents, onChanged }) {
               <button
                 type="button"
                 className="h-7 rounded-lg border border-border px-2.5 text-[11px] font-medium hover:bg-row-hover disabled:opacity-50"
-                disabled={!d.file || openingId === d.id}
-                onClick={() => openFile(d)}
+                disabled={(!d.file && !elsewhere) || openingId === d.id}
+                onClick={() => (elsewhere ? elsewhere.open() : openFile(d))}
               >
                 {openingId === d.id ? "Opening…" : "View"}
               </button>
@@ -361,7 +366,12 @@ function DocumentChecklist({ employeeId, documents, onChanged }) {
   );
 }
 
-export default function EmployeeMasterDocumentsPanel({ employee }) {
+/**
+ * `showPolicies` false leaves out the assigned-policies card (Onboarding has its own).
+ * `filedElsewhere`: Map of document key → { open } for files stored outside the checklist.
+ * `onChanged` runs after an upload or review.
+ */
+export default function EmployeeMasterDocumentsPanel({ employee, showPolicies = true, filedElsewhere, onChanged }) {
   const employeeId = employee?.id;
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -378,7 +388,17 @@ export default function EmployeeMasterDocumentsPanel({ employee }) {
     setLoading(true);
     setError("");
     try {
-      setDocs(await listEmployeeDocuments(employeeId));
+      let list = await listEmployeeDocuments(employeeId);
+      // Bring in anything this person already uploaded as a candidate.
+      if ((!list.length || list.some((d) => !d.file)) && (await employeeHasRecruitmentRecord(employeeId))) {
+        try {
+          const { inserted } = await seedEmployeeDocuments(employeeId);
+          if (inserted) list = await listEmployeeDocuments(employeeId);
+        } catch (seedErr) {
+          console.warn("[employee-documents] recruitment documents not checked:", seedErr?.message || seedErr);
+        }
+      }
+      setDocs(list);
     } catch (err) {
       console.error(err);
       setError(err.message || "Could not load documents.");
@@ -394,13 +414,19 @@ export default function EmployeeMasterDocumentsPanel({ employee }) {
 
   const summary = useMemo(() => {
     const required = docs.filter((d) => d.required);
+    const uploadedElsewhere = docs.filter((d) => d.status === "pending" && filedElsewhere?.has(d.docKey)).length;
     return {
       verified: required.filter((d) => d.status === "verified").length,
       total: required.length,
-      review: docs.filter((d) => ["submitted", "under_review"].includes(d.status)).length,
-      pending: docs.filter((d) => d.status === "pending").length,
+      review: docs.filter((d) => ["submitted", "under_review"].includes(d.status)).length + uploadedElsewhere,
+      pending: docs.filter((d) => d.status === "pending").length - uploadedElsewhere,
     };
-  }, [docs]);
+  }, [docs, filedElsewhere]);
+
+  const handleChanged = useCallback(() => {
+    load();
+    onChanged?.();
+  }, [load, onChanged]);
 
   const startCollection = async () => {
     setSeeding(true);
@@ -458,12 +484,17 @@ export default function EmployeeMasterDocumentsPanel({ employee }) {
               {summary.review ? ` · ${summary.review} need review` : ""}
               {summary.pending ? ` · ${summary.pending} awaiting upload` : ""}
             </p>
-            <DocumentChecklist employeeId={employeeId} documents={docs} onChanged={load} />
+            <DocumentChecklist
+              employeeId={employeeId}
+              documents={docs}
+              onChanged={handleChanged}
+              filedElsewhere={filedElsewhere}
+            />
           </div>
         )}
       </SectionCard>
 
-      <EmployeeAssignedPoliciesPanel employeeId={employeeId} />
+      {showPolicies ? <EmployeeAssignedPoliciesPanel employeeId={employeeId} /> : null}
 
       <SendUploadLinkModal open={sendOpen} employee={employee} onClose={() => setSendOpen(false)} onSent={load} />
     </div>

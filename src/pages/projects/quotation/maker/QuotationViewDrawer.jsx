@@ -25,7 +25,7 @@ import './quotationMaker.css';
 /** "Details" tab — the Offer Database sheet columns, in sheet order. */
 const DETAIL_ROWS = [
   ['offer_no', 'Offer No'],
-  ['offer_date', 'Date', 'date'],
+  ['offer_date', 'Offer Date', 'date'],
   ['client_name', 'Client Name'],
   ['location', 'Location'],
   ['contact_person', 'Contact Person'],

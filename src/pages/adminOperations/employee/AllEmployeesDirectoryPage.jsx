@@ -79,7 +79,10 @@ function buildSearchOr(columns, q) {
 
 async function fetchSummaryCounts() {
   const [{ count: inHouseCount, error: inHouseError }, { count: siteCount, error: siteError }] = await Promise.all([
-    supabase.from("admin_ifsp_employee_master").select("id", { count: "exact", head: true }),
+    supabase
+      .from("admin_ifsp_employee_master")
+      .select("id", { count: "exact", head: true })
+      .not("status", "ilike", "onboarding%"),
     supabase.from("people").select("id", { count: "exact", head: true }),
   ]);
   if (inHouseError) throw inHouseError;

@@ -248,7 +248,18 @@ export function registerAdminEmployeeDocumentsRoutes(app, deps) {
       const employeeMasterId = Number(req.body?.employeeMasterId);
       const objectKey = String(req.body?.objectKey || '').trim();
       if (!Number.isFinite(employeeMasterId) || !objectKey) throw httpError(400, 'File reference is required.');
-      assertEmployeeObjectKey(employeeMasterId, objectKey);
+      if (objectKey.startsWith('admin-recruitment/') && !objectKey.includes('..')) {
+        // Uploaded during recruitment: allowed only while this employee's checklist points to that exact file.
+        const { data: linked, error: linkedError } = await userClient(req)
+          .from('admin_employee_master_documents')
+          .select('id')
+          .eq('employee_master_id', employeeMasterId)
+          .eq('file->>objectKey', objectKey)
+          .limit(1);
+        if (linkedError || !linked?.length) throw httpError(403, 'Invalid file reference.');
+      } else {
+        assertEmployeeObjectKey(employeeMasterId, objectKey);
+      }
       const url = await presign(objectKey, req.body?.fileName, Boolean(req.body?.download));
       res.json({ url });
     } catch (err) {

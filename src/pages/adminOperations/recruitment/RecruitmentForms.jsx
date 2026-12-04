@@ -4,16 +4,21 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, ExternalLink, Link2, Upload, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { toast } from "../../../lib/toast";
 import { CALL_OUTCOMES, EMPLOYMENT_TYPES, SCREENING_RESULTS, TEMPLATE_PLACEHOLDERS, candidateStatusMeta, documentStatusMeta } from "./recruitmentConfig";
 import { EMPLOYMENT_TYPE_OPTIONS } from "../../../utils/employeeMasterReminders";
 import {
+  RECRUITMENT_DATA_EVENT,
   attachSignedOffer,
   convertToEmployee,
   createCandidate,
   generateAppointment,
   generateOffer,
+  getConversionStatus,
+  getOnboardingEmploymentType,
   getSettings,
+  joinAndConvert,
   listRequisitions,
   listTemplates,
   logScreening,
@@ -527,84 +532,31 @@ export function OfferResponseModal({ open, offer, onClose, onRecorded }) {
 // ---------------------------------------------------------------------------
 // Appointment letter
 // ---------------------------------------------------------------------------
-export function AppointmentModal({ open, candidate, skipOffer = false, onClose, onGenerated }) {
-  const [joiningDate, setJoiningDate] = useState("");
+/** The letter of a converted employee. Position, location and joining date are read from Employee Master. */
+export function AppointmentModal({ open, candidate, onClose, onGenerated }) {
   const [reportingTo, setReportingTo] = useState("");
   const [terms, setTerms] = useState("");
-  const [designation, setDesignation] = useState("");
-  const [department, setDepartment] = useState("");
-  const [location, setLocation] = useState("");
-  const [employmentType, setEmploymentType] = useState("Permanent");
+  const candidateId = candidate?.id;
   useEffect(() => {
     if (open) {
-      setJoiningDate(String(candidate?.expectedJoining || "").slice(0, 10));
       setReportingTo("");
-      setTerms(skipOffer ? candidate?.terms || "" : "");
-      setDesignation(candidate?.designation || "");
-      setDepartment(candidate?.department || "");
-      setLocation(candidate?.site || "");
-      setEmploymentType(candidate?.employmentType || "Permanent");
+      setTerms("");
     }
-  }, [open, candidate, skipOffer]);
-  const ctcMonthly = candidate?.expectedSalary ?? null;
-  const canSubmit = Boolean(joiningDate) && (!skipOffer || (Boolean(designation.trim()) && Number(ctcMonthly) > 0));
+  }, [open, candidateId]);
   return (
     <ActionModal
       open={open}
       title={`Appointment letter · ${candidate?.name || ""}`}
-      description={
-        skipOffer
-          ? "The offer letter is skipped. Salary comes from the CTC calculator. Joining date can be in the past and is used on the letter and in the email."
-          : "Salary, position and location are taken from the accepted offer. After generate you can email the PDF the same way as an offer letter."
-      }
+      description="Position, location and joining date are taken from Employee Master, salary from Recruitment. You can email the letter in the next step."
       onClose={onClose}
       submitLabel="Generate letter"
-      canSubmit={canSubmit}
       onSubmit={async () => {
-        const payload = { joiningDate, reportingTo, terms };
-        if (skipOffer) {
-          payload.designation = designation;
-          payload.department = department;
-          payload.location = location;
-          payload.employmentType = employmentType;
-        }
-        const appt = await generateAppointment(candidate.id, payload);
-        toast.success("Appointment letter generated", "Choose From and send the PDF by email.");
+        const appt = await generateAppointment(candidate.id, { reportingTo, terms });
+        toast.success("Appointment letter generated", "Choose From and send the letter by email.");
         onClose();
         onGenerated?.(appt);
       }}
     >
-      {skipOffer ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Position *">
-            <input className={inputClass} value={designation} onChange={(e) => setDesignation(e.target.value)} />
-          </Field>
-          <Field label="Department">
-            <input className={inputClass} value={department} onChange={(e) => setDepartment(e.target.value)} />
-          </Field>
-          <Field label="Location">
-            <input className={inputClass} value={location} onChange={(e) => setLocation(e.target.value)} />
-          </Field>
-          <Field label="Employment type">
-            <select className={inputClass} value={employmentType} onChange={(e) => setEmploymentType(e.target.value)}>
-              {(EMPLOYMENT_TYPES.includes(employmentType) ? EMPLOYMENT_TYPES : [employmentType, ...EMPLOYMENT_TYPES]).map((t) => (
-                <option key={t}>{t}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Monthly CTC (from calculator)" className="sm:col-span-2">
-            <p className="rounded-md border border-border bg-surface-sunken px-3 py-2 text-sm tabular-nums text-ink">
-              {ctcMonthly != null && Number(ctcMonthly) > 0
-                ? `₹${Number(ctcMonthly).toLocaleString("en-IN")}`
-                : "Not saved — open CTC calculator on the candidate page and save first."}
-            </p>
-          </Field>
-        </div>
-      ) : null}
-      <Field label="Joining date *">
-        <input type="date" className={inputClass} value={joiningDate} onChange={(e) => setJoiningDate(e.target.value)} />
-        <p className="mt-1 text-[10px] text-ink-muted">Past dates are allowed. This date is printed on the letter and included when you send it.</p>
-      </Field>
       <Field label="Reporting to">
         <EmployeeNameSuggest
           value={reportingTo}
@@ -640,7 +592,7 @@ export function UploadModal({ open, kind, offer, appointment, candidateId, docum
     <ActionModal
       open={open}
       title={titles[kind] || "Upload"}
-      description={kind === "appointment_signed" ? "Recording the signed letter starts document collection." : undefined}
+      description={kind === "appointment_signed" && appointment?.candidateStage !== "employee_created" ? "Recording the signed letter starts document collection." : undefined}
       onClose={onClose}
       submitLabel="Upload"
       canSubmit={Boolean(file)}
@@ -812,6 +764,11 @@ export function MarkJoinedModal({ open, candidate, onClose }) {
               undefined
           );
         } else if (conv?.status === "duplicate") toast.success("Marked joined", "A matching employee exists — review it under Employee Conversion.");
+        else if (conv?.status === "incomplete")
+          toast.success(
+            "Marked joined",
+            `Complete in Onboarding before creating the employee: ${conv.missing.map((m) => m.label).join(", ")}.`
+          );
         else if (conv?.status === "failed") toast.success("Marked joined", "Employee creation needs attention under Employee Conversion.");
         else toast.success("Marked joined");
         onClose();
@@ -830,36 +787,114 @@ export function MarkJoinedModal({ open, candidate, onClose }) {
 // ---------------------------------------------------------------------------
 // Employee conversion
 // ---------------------------------------------------------------------------
-export function ConvertModal({ open, candidate, onClose, onConverted }) {
+/**
+ * Date of joining + conversion. From Selected (`skipOffer`) the offer letter is recorded as skipped in the same step.
+ * Nothing is half done: until the employee exists the candidate keeps their stage, and repeating the action is safe.
+ */
+export function ConvertModal({ open, candidate, skipOffer = false, joiningDate: initialDate = "", onClose, onConverted }) {
+  const [joiningDate, setJoiningDate] = useState("");
   const [code, setCode] = useState("");
   const [employmentType, setEmploymentType] = useState("");
   const [matches, setMatches] = useState(null);
   const [linkId, setLinkId] = useState(null);
+  const [missing, setMissing] = useState([]);
+  const [checking, setChecking] = useState(false);
+  const [employee, setEmployee] = useState(null);
+  const versionRef = useRef(null);
+  const candidateId = candidate?.id;
+  const candidateVersion = candidate?.version;
+  const employeeMasterId = candidate?.employeeMasterId;
+  const joined = candidate?.stage === "joined";
+  const ctcMonthly = Number(candidate?.expectedSalary) || 0;
+  // The record is reloaded while the form is open (it may have just been saved): keep what was typed.
   useEffect(() => {
-    if (open) {
-      setCode("");
-      setEmploymentType("");
-      setMatches(null);
-      setLinkId(null);
-    }
-  }, [open]);
+    if (!open) return;
+    setJoiningDate(String(initialDate || candidate?.expectedJoining || "").slice(0, 10));
+    setCode("");
+    setEmploymentType("");
+    setMatches(null);
+    setLinkId(null);
+    setMissing([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the form opens for a candidate
+  }, [open, candidateId]);
+  useEffect(() => {
+    versionRef.current = candidateVersion ?? null;
+  }, [open, candidateVersion]);
+  // The list behind this form may be old: ask again whether this person is already an employee.
+  useEffect(() => {
+    setEmployee(null);
+    if (!open || !candidateId) return undefined;
+    let cancelled = false;
+    setChecking(true);
+    getConversionStatus(candidateId)
+      .then((found) => {
+        if (!cancelled) setEmployee(found.get(candidateId) || null);
+      })
+      .finally(() => {
+        if (!cancelled) setChecking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, candidateId]);
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+    getOnboardingEmploymentType(employeeMasterId).then((type) => {
+      if (!cancelled && type) setEmploymentType((prev) => prev || type);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, employeeMasterId]);
+  const ready = !checking && (joined || Boolean(joiningDate)) && (!skipOffer || ctcMonthly > 0);
+  if (employee) {
+    const code = employee.employeeCode || employee.employeeId;
+    const done = () => {
+      onClose();
+      // The list that still offered the conversion is out of date.
+      window.dispatchEvent(new CustomEvent(RECRUITMENT_DATA_EVENT));
+    };
+    return (
+      <ActionModal open={open} title={`Converted · ${candidate?.name || ""}`} onClose={done} submitLabel="Close" onSubmit={done}>
+        <p className="flex items-center gap-1.5 text-xs text-ink">
+          <Check className="h-3.5 w-3.5 shrink-0 text-success" />
+          <span>
+            Already in Employee Master{code ? <> as <span className="font-mono font-medium">{code}</span></> : null}. There is nothing to convert.
+          </span>
+        </p>
+        {employee.employeeMasterId ? (
+          <Link to={`/app/admin/employee/master/${employee.employeeMasterId}`} className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline">
+            <ExternalLink className="h-3 w-3" /> Open in Employee Master
+          </Link>
+        ) : null}
+      </ActionModal>
+    );
+  }
   return (
     <ActionModal
       open={open}
-      title={`Create employee · ${candidate?.name || ""}`}
-      description="Creates the Employee Master record from the recruitment details. Existing employees are never changed."
+      title={`Convert to Employee Master · ${candidate?.name || ""}`}
+      description={
+        skipOffer
+          ? "The offer letter is recorded as skipped. The appointment letter is generated after conversion."
+          : "Activates this person's onboarding record in Employee Master. The appointment letter is generated after conversion."
+      }
       onClose={onClose}
-      submitLabel={matches ? (linkId ? "Link to selected employee" : "Select an employee") : "Create employee"}
-      canSubmit={matches ? Boolean(linkId) : Boolean(employmentType)}
+      submitLabel={matches ? (linkId ? "Link to selected employee" : "Select an employee") : "Convert to Employee Master"}
+      canSubmit={matches ? Boolean(linkId) : ready && Boolean(employmentType)}
       onSubmit={async () => {
-        const out = await convertToEmployee(
-          candidate.id,
-          matches
-            ? { linkEmployeeId: linkId }
-            : { employeeCode: code.trim(), employmentType }
-        );
+        const options = matches ? { linkEmployeeId: linkId } : { employeeCode: code.trim(), employmentType };
+        const out = joined
+          ? await convertToEmployee(candidate.id, options)
+          : await joinAndConvert(candidate.id, joiningDate, options, versionRef.current);
+        if (out?.candidateVersion != null) versionRef.current = out.candidateVersion;
         if (out?.status === "duplicate") {
           setMatches(out.matches || []);
+          return;
+        }
+        if (out?.status === "incomplete") {
+          setMissing(out.missing || []);
           return;
         }
         const ctc = out?.ctcAttach;
@@ -875,7 +910,7 @@ export function ConvertModal({ open, candidate, onClose, onConverted }) {
           ctcHint = ctc.message || "CTC could not be saved — add it in Salary Admin";
         }
         toast.success(
-          out?.linked ? "Linked to existing employee" : "Employee created",
+          out?.alreadyConverted ? "Already in Employee Master" : out?.linked ? "Linked to existing employee" : "Converted to Employee Master",
           [codeHint, ctcHint].filter(Boolean).join(" · ") || undefined
         );
         onConverted?.(out);
@@ -884,6 +919,37 @@ export function ConvertModal({ open, candidate, onClose, onConverted }) {
     >
       {!matches ? (
         <div className="space-y-3">
+          {missing.length ? (
+            <div role="alert" className="rounded-md border border-warning-border bg-warning-soft px-2 py-1.5 text-[11px] text-ink">
+              <p className="flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" />
+                Not converted yet. The date of joining is saved. Still needed: {missing.map((m) => m.label).join(", ")}.
+              </p>
+              <Link
+                to={`/app/admin/employee/onboarding?candidate=${candidate.id}`}
+                className="mt-1 inline-block font-medium text-accent hover:underline"
+              >
+                Complete in Onboarding
+              </Link>
+            </div>
+          ) : null}
+          {skipOffer && ctcMonthly <= 0 ? (
+            <p role="alert" className="rounded-md border border-warning-border bg-warning-soft px-2 py-1.5 text-[11px] text-ink">
+              Save the monthly CTC with the CTC calculator first. It is needed for the appointment letter and salary.
+            </p>
+          ) : null}
+          {joined ? (
+            <p className="text-xs text-ink-secondary">
+              Joined on <span className="font-medium text-ink">{fmtDate(candidate.actualJoining)}</span>
+            </p>
+          ) : (
+            <Field label="Date of joining *">
+              <input type="date" className={inputClass} value={joiningDate} onChange={(e) => setJoiningDate(e.target.value)} required />
+              {joiningDate > todayIso() ? (
+                <p className="mt-1 text-[11px] text-ink-muted">This date is in the future. The employee becomes active in Employee Master as soon as you convert.</p>
+              ) : null}
+            </Field>
+          )}
           <Field label="Employment type *">
             <select
               className={inputClass}
@@ -907,7 +973,7 @@ export function ConvertModal({ open, candidate, onClose, onConverted }) {
         <div className="space-y-2">
           <p className="flex items-center gap-1.5 rounded-md border border-warning-border bg-warning-soft px-2 py-1.5 text-[11px] text-ink">
             <AlertTriangle className="h-3.5 w-3.5 text-warning" />
-            An active employee already has this mobile number or email. Link this candidate to that employee instead of creating a duplicate.
+            This person may already be in Employee Master. Link them to that employee instead of creating a duplicate. If it is someone else, say so in Onboarding.
           </p>
           {matches.map((m) => (
             <label key={m.id} className={`flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-xs ${linkId === m.id ? "border-accent bg-accent-soft" : "border-border"}`}>

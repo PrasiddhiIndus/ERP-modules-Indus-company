@@ -11,6 +11,7 @@ import {
   validateEmployeeIdentifiers,
   computeIfsplExperienceYears,
   computeTotalExperienceYears,
+  isOnboardingStatus,
 } from '../../../utils/employeeMasterReminders';
 import {
   isActiveEmployeeRow,
@@ -270,7 +271,9 @@ export default function EmployeeMasterPersonalForm({
   const bloodGroups = BLOOD_GROUPS;
   const religions = RELIGIONS;
   const maritalStatuses = MARITAL_STATUSES;
-  const statusOptions = STATUS_OPTIONS;
+  // Recruitment moves an onboarding record on, so its status is shown but not editable here.
+  const onboarding = isOnboardingStatus(employee?.status);
+  const statusOptions = onboarding ? [employee.status] : STATUS_OPTIONS;
 
   const formIfsplExperiencePreview = computeIfsplExperienceYears(formData.date_of_joining);
   const formTotalExperiencePreview = computeTotalExperienceYears(
@@ -571,6 +574,7 @@ export default function EmployeeMasterPersonalForm({
               className={ctrl}
               required
             >
+              {formData.employment_type ? null : <option value="">Select employment type</option>}
               {EMPLOYMENT_TYPE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
@@ -642,7 +646,8 @@ export default function EmployeeMasterPersonalForm({
                 }
                 setFormData({ ...formData, status: nextStatus });
               }}
-              className={ctrl}
+              disabled={onboarding}
+              className={onboarding ? ctrlMuted : ctrl}
             >
               {statusOptions.map((status) => (
                 <option key={status} value={status}>
@@ -650,6 +655,9 @@ export default function EmployeeMasterPersonalForm({
                 </option>
               ))}
             </select>
+            {onboarding ? (
+              <p className="mt-0.5 text-[11px] text-gray-500">Changes when the candidate joins in Recruitment.</p>
+            ) : null}
           </div>
           <div className="sm:col-span-2">
             <label className={lbl}>Employee name *</label>

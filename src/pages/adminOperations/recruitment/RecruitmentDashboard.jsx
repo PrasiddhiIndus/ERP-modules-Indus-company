@@ -25,7 +25,8 @@ function DashboardBody({ data, navigate }) {
     { key: "evaluate", count: data.interviewsToEvaluate, label: "attended interviews to evaluate", to: "interviews" },
     { key: "offers", count: data.offersPending, label: "offers awaiting the candidate's response", to: "offers" },
     { key: "documents", count: data.documentsToReview, label: "uploaded documents to review", to: "documents" },
-    { key: "convert", count: data.readyToConvert, label: "joined candidates to convert to employees", to: "conversion" },
+    { key: "convert", count: data.readyToConvert, label: "candidates to convert to Employee Master", to: "conversion" },
+    { key: "letters", count: data.lettersDue, label: "converted employees without a signed appointment letter", to: "conversion?tab=letters" },
   ].filter((a) => a.count > 0);
 
   return (
