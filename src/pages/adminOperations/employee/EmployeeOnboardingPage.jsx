@@ -1,10 +1,11 @@
-/** Onboarding — new Employee Master joiners; assign Policies & Terms from here. */
+/** Onboarding — selected candidates and new joiners: employee details, joining documents, Policies & Terms. */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   RefreshCw,
   ScrollText,
   Upload,
@@ -55,12 +56,29 @@ import {
 } from "../../../lib/adminJoiningR2";
 import {
   fetchEmployeeKycDocumentCountsByEmployee,
-  getEmployeeDocumentFileUrl,
-  listEmployeeDocuments,
 } from "../../../lib/adminEmployeeDocuments";
 import { confirmDialog } from "../../../lib/dialog";
+import { isOnboardingStatus } from "../../../utils/employeeMasterReminders";
+import {
+  ACTIVATION_FIELDS,
+  ONBOARDING_STATUS,
+  candidateDocumentStatuses,
+  draftNextStep,
+  fetchOnboardingOverview,
+  legacyDocChecklistKey,
+  linkOnboardingEmployee,
+  markNotSamePerson,
+  missingActivationFields,
+  summariseDocuments,
+  syncOnboardingCandidate,
+} from "../../../lib/employeeOnboarding";
+import EmployeeMasterDocumentsPanel from "../../admin/employeeMaster/EmployeeMasterDocumentsPanel";
+import { documentStatusMeta, stageMeta } from "../recruitment/recruitmentConfig";
+import OnboardingDetailsForm from "./OnboardingDetailsForm";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+/** Checklist documents are uploaded on the checklist; this list is only for papers that are not on it. */
+const OTHER_JOINING_DOC_KINDS = JOINING_DOC_KINDS.filter((kind) => ["appointment", "other"].includes(kind.value));
 const JOINING_ACCEPT = ".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp";
 
 function newDocumentId() {
@@ -68,7 +86,8 @@ function newDocumentId() {
   return `00000000-0000-4000-8000-${Date.now().toString(16).padStart(12, "0").slice(-12)}`;
 }
 const WINDOW_OPTIONS = [
-  { value: "all", label: "All active employees" },
+  { value: "all", label: "Candidates and employees" },
+  { value: "recruitment", label: "Not joined yet" },
   { value: "90", label: "Joined in last 90 days" },
   { value: "180", label: "Joined in last 180 days" },
   { value: "365", label: "Joined in last 12 months" },
@@ -77,6 +96,7 @@ const WINDOW_OPTIONS = [
 const SELECT_FIELDS = [
   "id",
   "employee_code",
+  "employee_id",
   "full_name",
   "department",
   "designation",
@@ -139,13 +159,36 @@ function daysSince(iso) {
   return Math.max(0, Math.round((today.getTime() - start.getTime()) / 86400000));
 }
 
+/** A person from Recruitment who is not an employee yet: the record is completed here and activated there. */
+function evaluateDraft(row, docsAssigned, joiningDocsCount) {
+  const { documents, candidate } = row;
+  const step = draftNextStep({ employee: row, candidate, documents });
+  const missingRequired = missingActivationFields(row);
+  const profilePct = (ACTIVATION_FIELDS.length - missingRequired.length) / ACTIVATION_FIELDS.length;
+  const docsPct = documents?.total ? documents.verified / documents.total : 0;
+  return {
+    missingRequired,
+    missingOptional: OPTIONAL_CHECKS.filter((item) => !hasValue(row[item.key])),
+    pct: Math.round(profilePct * 70 + docsPct * 15 + (docsAssigned > 0 ? 15 : 0)),
+    stage: step.stage,
+    ready: false,
+    profileReady: missingRequired.length === 0,
+    docsAssigned,
+    joiningDocsCount,
+    pendingLabel: step.label,
+  };
+}
+
 function evaluateOnboarding(row, docsAssigned = 0, joiningDocsCount = 0) {
+  if (isOnboardingStatus(row.status)) return evaluateDraft(row, docsAssigned, joiningDocsCount);
   const missingRequired = REQUIRED_CHECKS.filter((item) => !hasValue(row[item.key]));
   const missingOptional = OPTIONAL_CHECKS.filter((item) => !hasValue(row[item.key]));
   const requiredDone = REQUIRED_CHECKS.length - missingRequired.length;
   const profilePct = Math.round((requiredDone / REQUIRED_CHECKS.length) * 100);
   const policiesOk = docsAssigned > 0;
-  const joiningOk = joiningDocsCount > 0;
+  // People who came through Recruitment have a tracked checklist; for others one uploaded paper is enough.
+  const tracked = Boolean(row.candidate && row.documents?.total);
+  const joiningOk = tracked ? row.documents.complete : joiningDocsCount > 0;
   // Profile 70% + joining docs 15% + policies 15%
   const pct = Math.min(
     100,
@@ -180,7 +223,13 @@ function evaluateOnboarding(row, docsAssigned = 0, joiningDocsCount = 0) {
         .map((item) => item.label)
         .join(", ") + (missingRequired.length > 2 ? ` +${missingRequired.length - 2}` : "");
   } else if (!joiningOk) {
-    pendingLabel = "Upload joining documents";
+    pendingLabel = !tracked
+      ? "Upload joining documents"
+      : row.documents.missing.length
+        ? "Collect joining documents"
+        : row.documents.rejected.length
+          ? "Replace rejected documents"
+          : "Verify joining documents";
   } else if (!policiesOk) {
     pendingLabel = "Assign policies / terms";
   }
@@ -205,6 +254,37 @@ function stageSeverity(stage, ready) {
   return "warning";
 }
 
+/** Selected candidates whose Employee Master record could not be created automatically. */
+function candidateOnlyRow(candidate, documentTypes) {
+  const documentStatuses = candidateDocumentStatuses(candidate);
+  return {
+    id: `candidate-${candidate.candidateId}`,
+    candidateOnly: true,
+    candidate,
+    full_name: candidate.name,
+    employee_code: "",
+    department: candidate.department,
+    designation: candidate.designation,
+    date_of_joining: candidate.joiningDate,
+    status: ONBOARDING_STATUS,
+    documents: candidate.documents ? summariseDocuments(documentTypes, documentStatuses) : null,
+    documentStatuses,
+    missingRequired: [],
+    missingOptional: [],
+    pct: 0,
+    stage: candidate.issue?.matches?.length ? "Check match" : "Not started",
+    ready: false,
+    docsAssigned: 0,
+    joiningDocsCount: documentStatuses.size,
+    pendingLabel: candidate.issue?.summary || "Create the Employee Master record",
+    days_since_joining: null,
+  };
+}
+
+function candidatePath(id) {
+  return `/app/admin/recruitment/candidates/${id}`;
+}
+
 function employeeMasterPath(id) {
   return `/app/admin/employee/master/${id}`;
 }
@@ -220,6 +300,8 @@ export function EmployeeOnboardingPage() {
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(null);
+  const [overview, setOverview] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [assignedDocs, setAssignedDocs] = useState([]);
   const [docsLoading, setDocsLoading] = useState(false);
@@ -228,7 +310,7 @@ export function EmployeeOnboardingPage() {
   const [joiningUnavailable, setJoiningUnavailable] = useState(false);
   const [joiningUploadOpen, setJoiningUploadOpen] = useState(false);
   const [joiningForm, setJoiningForm] = useState({
-    docKind: "aadhaar",
+    docKind: "appointment",
     title: "",
     file: null,
   });
@@ -247,11 +329,11 @@ export function EmployeeOnboardingPage() {
       let query = supabase
         .from("admin_ifsp_employee_master")
         .select(SELECT_FIELDS)
-        .eq("status", "Active")
+        .in("status", windowDays === "recruitment" ? [ONBOARDING_STATUS] : ["Active", ONBOARDING_STATUS])
         .order("date_of_joining", { ascending: false, nullsFirst: true })
         .order("full_name", { ascending: true });
 
-      if (windowDays !== "all") {
+      if (!["all", "recruitment"].includes(windowDays)) {
         const cutoff = isoDaysAgo(windowDays);
         query = query.or(`date_of_joining.gte.${cutoff},date_of_joining.is.null`);
       }
@@ -260,6 +342,14 @@ export function EmployeeOnboardingPage() {
       if (fetchError) throw fetchError;
 
       const list = data || [];
+      let nextOverview = null;
+      try {
+        nextOverview = await fetchOnboardingOverview();
+      } catch (overviewErr) {
+        console.error(overviewErr);
+        setError("Recruitment details could not be loaded. Refresh to try again.");
+      }
+      setOverview(nextOverview);
       let counts = new Map();
       let joiningCounts = new Map();
       let kycCounts = new Map();
@@ -287,14 +377,36 @@ export function EmployeeOnboardingPage() {
       const mapped = list.map((row) => {
         const docsAssigned = counts.get(String(row.id)) || 0;
         const idKey = String(row.id);
-        const joiningDocsCount = (joiningCounts.get(idKey) || 0) + (kycCounts.get(idKey) || 0);
-        return {
+        const documentStatuses = nextOverview?.documentsByEmployee.get(idKey);
+        const joiningDocsCount = Math.max(
+          (joiningCounts.get(idKey) || 0) + (kycCounts.get(idKey) || 0),
+          documentStatuses?.size || 0
+        );
+        const withRecruitment = {
           ...row,
-          ...evaluateOnboarding(row, docsAssigned, joiningDocsCount),
-          days_since_joining: daysSince(row.date_of_joining),
+          candidate: nextOverview?.candidateByEmployee.get(idKey) || null,
+          documents: nextOverview ? summariseDocuments(nextOverview.documentTypes, documentStatuses) : null,
+        };
+        return {
+          ...withRecruitment,
+          ...evaluateOnboarding(withRecruitment, docsAssigned, joiningDocsCount),
+          days_since_joining: isOnboardingStatus(row.status) ? null : daysSince(row.date_of_joining),
         };
       });
-      setRows(mapped);
+      const notStarted = (nextOverview?.candidates || [])
+        .filter((c) => c.employeeMasterId == null)
+        .map((c) => candidateOnlyRow(c, nextOverview.documentTypes));
+      const next = [...notStarted, ...mapped];
+      setRows(next);
+      // Keep the open person in step with what was just loaded.
+      setSelected((prev) => {
+        if (!prev) return prev;
+        return (
+          next.find((r) => r.id === prev.id) ||
+          (prev.candidate && next.find((r) => r.candidate?.candidateId === prev.candidate.candidateId)) ||
+          null
+        );
+      });
     } catch (err) {
       console.error(err);
       setError(err?.message || "Could not load joiners.");
@@ -307,6 +419,19 @@ export function EmployeeOnboardingPage() {
   useEffect(() => {
     loadJoiners();
   }, [loadJoiners]);
+
+  // Links from Recruitment and Employee Master open one person directly.
+  const linkedCandidate = searchParams.get("candidate");
+  const linkedEmployee = searchParams.get("employee");
+  useEffect(() => {
+    if (loading || (!linkedCandidate && !linkedEmployee)) return;
+    const row = rows.find((r) =>
+      linkedCandidate ? r.candidate?.candidateId === linkedCandidate : String(r.id) === linkedEmployee
+    );
+    if (row) setSelected(row);
+    else if (rows.length) toast.warning("This person is not in Onboarding yet, or has already been closed.");
+    setSearchParams({}, { replace: true });
+  }, [loading, rows, linkedCandidate, linkedEmployee, setSearchParams]);
 
   const loadEmployeeDocs = useCallback(async (employeeId) => {
     if (!employeeId) {
@@ -338,35 +463,15 @@ export function EmployeeOnboardingPage() {
         if (isMissingJoiningTableError(err)) setJoiningUnavailable(true);
       }
 
-      let kycMapped = [];
-      try {
-        const kycDocs = await listEmployeeDocuments(employeeId);
-        kycMapped = (kycDocs || [])
-          .filter((doc) => doc?.file)
-          .map((doc) => ({
-            id: `kyc-${doc.id}`,
-            source: "employee_master_kyc",
-            title: doc.docLabel || doc.docKey || "Document",
-            doc_kind: doc.docKey,
-            file_name: doc.file?.fileName || null,
-            object_key: doc.file?.objectKey || null,
-            kycEmployeeMasterId: employeeId,
-            kycFile: doc.file,
-          }));
-      } catch (kycErr) {
-        console.error(kycErr);
-        kycMapped = [];
-      }
-
-      setJoiningDocs([...kycMapped, ...(legacy || [])]);
+      setJoiningDocs(legacy || []);
     } finally {
       setJoiningLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (selected?.id) loadEmployeeDocs(selected.id);
-  }, [selected?.id, loadEmployeeDocs]);
+    loadEmployeeDocs(selected?.candidateOnly ? null : selected?.id);
+  }, [selected?.id, selected?.candidateOnly, loadEmployeeDocs]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -376,7 +481,7 @@ export function EmployeeOnboardingPage() {
       if (progressFilter === "needs-docs" && row.docsAssigned > 0 && row.joiningDocsCount > 0) return false;
       if (progressFilter === "needs-joining" && row.joiningDocsCount > 0) return false;
       if (!q) return true;
-      const hay = [row.full_name, row.employee_code, row.department, row.designation, row.stage, row.pendingLabel]
+      const hay = [row.full_name, row.employee_code, row.candidate?.candidateNo, row.department, row.designation, row.stage, row.pendingLabel]
         .map((v) => String(v || "").toLowerCase())
         .join(" ");
       return hay.includes(q);
@@ -397,10 +502,34 @@ export function EmployeeOnboardingPage() {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
 
+  const notJoinedCount = rows.filter((row) => isOnboardingStatus(row.status)).length;
   const incompleteCount = rows.filter((row) => !row.ready).length;
   const readyCount = rows.filter((row) => row.ready).length;
   const needsDocsCount = rows.filter((row) => row.docsAssigned === 0).length;
   const needsJoiningCount = rows.filter((row) => row.joiningDocsCount === 0).length;
+
+  const filedElsewhere = useMemo(
+    () => new Map(joiningDocs.map((doc) => [legacyDocChecklistKey(doc.doc_kind), { open: () => handleOpenJoiningFile(doc) }])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [joiningDocs]
+  );
+
+  const runCandidateAction = async (action, done) => {
+    if (!selected?.candidate || saving) return;
+    setSaving(true);
+    try {
+      const out = await action(selected.candidate.candidateId);
+      if (out?.status === "duplicate") toast.warning("This person may already be in Employee Master. Check the match below.");
+      else if (out?.status === "linked") toast.success("Linked to the existing employee.");
+      else if (out?.status === "needs_joining_date") toast.warning("Set the expected joining date in Recruitment first.");
+      else toast.success(done);
+      await loadJoiners();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const columns = useMemo(
     () => [
@@ -409,7 +538,17 @@ export function EmployeeOnboardingPage() {
         label: "Joiner",
         headerClassName: COL_NAME,
         cellClassName: COL_NAME,
-        render: (row) => <span className="font-medium text-gray-900">{row.full_name || "—"}</span>,
+        render: (row) => (
+          <span className="font-medium text-gray-900">
+            {row.full_name || "—"}
+            {row.candidate ? (
+              <span className="block text-[10px] font-normal text-gray-500">
+                {row.candidate.candidateNo} ·{" "}
+                {isOnboardingStatus(row.status) ? stageMeta(row.candidate.stage).label : "In Employee Master"}
+              </span>
+            ) : null}
+          </span>
+        ),
       },
       {
         key: "employee_code",
@@ -427,7 +566,7 @@ export function EmployeeOnboardingPage() {
       },
       {
         key: "date_of_joining",
-        label: "Joined",
+        label: "Joining",
         headerClassName: COL_DATE,
         cellClassName: COL_DATE,
         render: (row) => (
@@ -435,6 +574,8 @@ export function EmployeeOnboardingPage() {
             {formatDateDdMmYyyy(row.date_of_joining) || "—"}
             {row.days_since_joining != null ? (
               <span className="block text-[10px] text-gray-500">{row.days_since_joining}d ago</span>
+            ) : isOnboardingStatus(row.status) && row.date_of_joining && row.candidate?.stage !== "joined" ? (
+              <span className="block text-[10px] text-gray-500">expected</span>
             ) : null}
           </span>
         ),
@@ -451,7 +592,14 @@ export function EmployeeOnboardingPage() {
         label: "Joining docs",
         headerClassName: "min-w-[100px]",
         cellClassName: "min-w-[100px]",
-        render: (row) => (
+        render: (row) => row.candidate && row.documents?.total ? (
+          <span className={row.documents.complete ? "text-emerald-700 tabular-nums" : "text-amber-800 font-medium tabular-nums"}>
+            {row.documents.verified}/{row.documents.total} verified
+            {row.documents.toReview.length ? (
+              <span className="block text-[10px] font-normal text-gray-500">{row.documents.toReview.length} to review</span>
+            ) : null}
+          </span>
+        ) : (
           <span
             className={
               row.joiningDocsCount > 0 ? "text-emerald-700 tabular-nums" : "text-amber-800 font-medium tabular-nums"
@@ -580,7 +728,7 @@ export function EmployeeOnboardingPage() {
   };
 
   const openJoiningUpload = () => {
-    const kind = JOINING_DOC_KINDS[0];
+    const kind = OTHER_JOINING_DOC_KINDS[0];
     setJoiningForm({
       docKind: kind.value,
       title: kind.label,
@@ -642,19 +790,14 @@ export function EmployeeOnboardingPage() {
   };
 
   const handleOpenJoiningFile = async (doc) => {
-    if (!doc?.object_key && !doc?.kycFile) {
+    if (!doc?.object_key) {
       toast.warning("No file is attached yet.");
       return;
     }
     setOpeningJoiningId(doc.id);
     try {
-      if (doc.source === "employee_master_kyc") {
-        const url = await getEmployeeDocumentFileUrl(doc.kycEmployeeMasterId || selected?.id, doc.kycFile);
-        window.open(url, "_blank", "noopener,noreferrer");
-      } else {
-        const url = await presignJoiningR2Get(doc.object_key, { fileName: doc.file_name });
-        window.open(url, "_blank", "noopener,noreferrer");
-      }
+      const url = await presignJoiningR2Get(doc.object_key, { fileName: doc.file_name });
+      window.open(url, "_blank", "noopener,noreferrer");
     } catch (err) {
       console.error(err);
       toast.error(err?.message || "Could not open the file.");
@@ -665,10 +808,6 @@ export function EmployeeOnboardingPage() {
 
   const handleDeleteJoining = async (doc) => {
     if (!doc || !selected) return;
-    if (doc.source === "employee_master_kyc") {
-      toast.warning("Manage this document from Employee Master.");
-      return;
-    }
     const ok = await confirmDialog({ title: "Remove document", message: `Remove “${doc.title}”?`, confirmLabel: "Remove", tone: "danger" });
     if (!ok) return;
     setSaving(true);
@@ -706,7 +845,7 @@ export function EmployeeOnboardingPage() {
         <div className="flex-1 min-w-0">
           <PageTaskHeader
             title="Onboarding"
-            subtitle="New employees from Employee Master appear here. Open a person to upload joining documents and assign Policies & Terms."
+            subtitle="Candidates who accepted an offer and new employees. Open a person to complete details, joining documents and Policies & Terms."
           >
             <Link
               to="/app/admin/employee/master"
@@ -740,9 +879,11 @@ export function EmployeeOnboardingPage() {
             </button>
           </PageTaskHeader>
           <CollapsibleHelp label="how this works">
-            Add someone in Employee Master (Active) and they show on this list. Click the row to review profile gaps,
-            upload their joining documents (Aadhaar, PAN, etc.), and assign company Policies &amp; Terms. Onboarding is
-            complete when profile essentials, joining docs, and at least one policy/terms assignment are done. For
+            When a candidate accepts an offer in Recruitment, their Employee Master record is created here with status
+            Onboarding and everything already collected filled in. Complete the remaining details and documents; changes
+            show in Recruitment too. Convert to Employee Master in Recruitment then activates the same record, and the
+            appointment letter follows there. People
+            added directly in Employee Master also appear. Onboarding is complete when profile essentials, joining docs, and at least one policy/terms assignment are done. For
             appointment, confirmation, and other HR letters — including probation reviews — use{" "}
             <Link to="/app/admin/employee/official-letters" className="font-medium text-accent hover:underline">
               Official Letters
@@ -761,7 +902,7 @@ export function EmployeeOnboardingPage() {
       ) : null}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-        <KpiTile label="On list" value={String(rows.length)} tone="border-indigo-100" />
+        <KpiTile label="On list" value={String(rows.length)} tone="border-indigo-100" sub={`${notJoinedCount} not joined yet`} />
         <KpiTile label="Setup incomplete" value={String(incompleteCount)} tone="border-amber-100" />
         <KpiTile
           label="Need joining docs"
@@ -852,7 +993,7 @@ export function EmployeeOnboardingPage() {
             <p className="text-sm font-medium text-gray-700">No matching joiners</p>
             <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
               {rows.length === 0
-                ? "Add an Active employee in Employee Master and they will appear here for onboarding."
+                ? "Candidates who accept an offer and employees added in Employee Master appear here."
                 : "Try adjusting search or progress filters."}
             </p>
           </div>
@@ -912,10 +1053,57 @@ export function EmployeeOnboardingPage() {
         {selected ? (
           <div className="space-y-4 text-xs">
             <p className="text-[11px] text-gray-500 -mt-1 pb-2 border-b border-gray-100">
-              {selected.employee_code || "—"} · {selected.department || "—"}
+              {selected.employee_code || selected.candidate?.candidateNo || "—"} · {selected.department || "—"}
             </p>
+            {selected.candidate ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50/40 px-3 py-2">
+                <span className="text-[11px] text-gray-700">
+                  From Recruitment · {stageMeta(selected.candidate.stage).label}
+                  {selected.candidate.requisitionNo ? ` · ${selected.candidate.requisitionNo}` : ""}
+                </span>
+                <Link
+                  to={candidatePath(selected.candidate.candidateId)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+                >
+                  <ExternalLink className="h-3 w-3" /> Open candidate
+                </Link>
+              </div>
+            ) : null}
+            {selected.candidateOnly || (isOnboardingStatus(selected.status) && selected.candidate?.issue) ? (
+              <RecruitmentIssue
+                candidate={selected.candidate}
+                started={!selected.candidateOnly}
+                canSync={overview?.canSync}
+                canLink={overview?.canLink}
+                busy={saving}
+                onSync={() => runCandidateAction(syncOnboardingCandidate, "Onboarding record is up to date.")}
+                onNotSame={async (match) => {
+                  const ok = await confirmDialog({
+                    title: "Different person",
+                    message: `${match.name} (${match.employeeCode || match.employeeId}) is not ${selected.full_name}? A separate onboarding record will be kept for this candidate.`,
+                    confirmLabel: "Different person",
+                  });
+                  if (ok) runCandidateAction((id) => markNotSamePerson(id, match.id), "Saved. This candidate has their own record.");
+                }}
+                onLink={async (match) => {
+                  const ok = await confirmDialog({
+                    title: "Link to existing employee",
+                    message: `Link ${selected.full_name} to ${match.name} (${match.employeeCode || match.employeeId})? No new employee record will be created, the employee's details stay as they are, and the candidate is marked as converted in Recruitment.`,
+                    confirmLabel: "Link",
+                  });
+                  if (ok) {
+                    runCandidateAction((id) => linkOnboardingEmployee(id, match.id), "Linked to the existing employee.");
+                  }
+                }}
+              />
+            ) : null}
+            {selected.candidate && !isOnboardingStatus(selected.status) ? (
+              <p className="rounded-lg border border-emerald-100 bg-emerald-50/60 px-3 py-2 text-[11px] text-emerald-900">
+                Linked to Employee Master: {selected.employee_code || selected.employee_id} is candidate {selected.candidate.candidateNo}.
+              </p>
+            ) : null}
             <div className="rounded-lg border border-gray-100 bg-gray-50/60 p-3 grid grid-cols-2 gap-x-3 gap-y-2.5">
-              <DetailField label="Joined" value={formatDateDdMmYyyy(selected.date_of_joining)} />
+              <DetailField label={isOnboardingStatus(selected.status) ? "Joining" : "Joined"} value={formatDateDdMmYyyy(selected.date_of_joining)} />
               <DetailField
                 label="Setup"
                 value={<StatusChip label={selected.stage} severity={stageSeverity(selected.stage, selected.ready)} />}
@@ -924,18 +1112,44 @@ export function EmployeeOnboardingPage() {
               <DetailField label="Reporting manager" value={selected.l1_manager_name || selected.l1_manager_code} />
             </div>
 
-            <ChecklistBlock title="Required before ready" items={REQUIRED_CHECKS} row={selected} />
+            {selected.candidateOnly ? (
+              <CandidateDocuments types={overview?.documentTypes} statuses={selected.documentStatuses} />
+            ) : (
+            <>
+            {isOnboardingStatus(selected.status) ? (
+              <OnboardingDetailsForm
+                employee={selected}
+                candidate={selected.candidate}
+                userEmail={user?.email}
+                onSaved={loadJoiners}
+              />
+            ) : null}
+            {isOnboardingStatus(selected.status) && selected.profileReady ? (
+              <p className="rounded-lg border border-emerald-100 bg-emerald-50/60 px-3 py-2 text-[11px] text-emerald-900">
+                Employee details are complete. Next: {selected.pendingLabel}.
+              </p>
+            ) : null}
+            <ChecklistBlock
+              title={isOnboardingStatus(selected.status) ? "Required before activation" : "Required before ready"}
+              items={isOnboardingStatus(selected.status) ? ACTIVATION_FIELDS : REQUIRED_CHECKS}
+              row={selected}
+            />
             <ChecklistBlock title="Recommended" items={OPTIONAL_CHECKS} row={selected} optional />
 
+            <EmployeeMasterDocumentsPanel
+              employee={selected}
+              showPolicies={false}
+              filedElsewhere={filedElsewhere}
+              onChanged={loadJoiners}
+            />
+
             <div className="rounded-lg border border-violet-100 bg-violet-50/40 p-3 space-y-2">
-              <p className="text-xs font-semibold text-gray-900">Joining documents</p>
-              <p className="text-[11px] text-gray-600">
-                Upload this employee’s personal joining papers (Aadhaar, PAN, bank proof, etc.).
-              </p>
+              <p className="text-xs font-semibold text-gray-900">Other joining papers</p>
+              <p className="text-[11px] text-gray-600">Papers that are not on the checklist above.</p>
               {joiningLoading ? (
                 <p className="text-[11px] text-gray-500">Loading joining documents…</p>
               ) : joiningDocs.length === 0 ? (
-                <p className="text-[11px] text-amber-800 font-medium">No joining documents uploaded yet.</p>
+                <p className="text-[11px] text-gray-500">None uploaded.</p>
               ) : (
                 <ul className="rounded-md border border-gray-200 bg-white divide-y divide-gray-100">
                   {joiningDocs.map((doc) => (
@@ -950,22 +1164,18 @@ export function EmployeeOnboardingPage() {
                         <span className="text-gray-500">
                           {" "}
                           ·{" "}
-                          {doc.source === "employee_master_kyc"
-                            ? "Employee Master"
-                            : joiningDocKindLabel(doc.doc_kind)}
+                          {joiningDocKindLabel(doc.doc_kind)}
                           {openingJoiningId === doc.id ? " · Opening…" : ""}
                         </span>
                       </button>
-                      {doc.source === "employee_master_kyc" ? null : (
-                        <button
-                          type="button"
-                          disabled={saving}
-                          onClick={() => handleDeleteJoining(doc)}
-                          className="text-[11px] text-red-600 hover:underline disabled:opacity-50 shrink-0"
-                        >
-                          Remove
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleDeleteJoining(doc)}
+                        className="text-[11px] text-red-600 hover:underline disabled:opacity-50 shrink-0"
+                      >
+                        Remove
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -977,7 +1187,7 @@ export function EmployeeOnboardingPage() {
                 className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-accent-deep w-full disabled:opacity-50"
               >
                 <Upload className="h-3.5 w-3.5" />
-                Upload joining document
+                Upload other paper
               </button>
             </div>
 
@@ -1032,6 +1242,8 @@ export function EmployeeOnboardingPage() {
             >
               Open employee record
             </Link>
+            </>
+            )}
           </div>
         ) : null}
       </Drawer>
@@ -1078,7 +1290,7 @@ export function EmployeeOnboardingPage() {
               }}
               className="w-full"
             >
-              {JOINING_DOC_KINDS.map((opt) => (
+              {OTHER_JOINING_DOC_KINDS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
                 </option>
@@ -1088,7 +1300,7 @@ export function EmployeeOnboardingPage() {
           <label className="text-[11px] text-gray-600 flex flex-col gap-0.5">
             Title
             <TinyInput
-              placeholder="e.g. Aadhaar card"
+              placeholder="e.g. Signed joining form"
               value={joiningForm.title}
               onChange={(e) => setJoiningForm((f) => ({ ...f, title: e.target.value }))}
               className="w-full"
@@ -1183,6 +1395,90 @@ export function EmployeeOnboardingPage() {
           )}
         </div>
       </Modal>
+    </div>
+  );
+}
+
+/** What was uploaded in Recruitment, while there is no employee record to hold the checklist. */
+function CandidateDocuments({ types = [], statuses }) {
+  const shown = types.filter((t) => t.required || statuses?.has(t.key));
+  if (!shown.length) return null;
+  return (
+    <div className="rounded-lg border border-gray-100 p-3 space-y-2">
+      <p className="text-xs font-semibold text-gray-900">Documents from Recruitment</p>
+      <ul className="divide-y divide-gray-100">
+        {shown.map((t) => (
+          <li key={t.key} className="flex items-center justify-between gap-2 py-1.5">
+            <span className="text-gray-800">{t.label}</span>
+            <span className="text-[11px] text-gray-600">{documentStatusMeta(statuses?.get(t.key) || "pending").label}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-[11px] text-gray-600">Open the candidate to view or review the files.</p>
+    </div>
+  );
+}
+
+function RecruitmentIssue({ candidate, started, canSync, canLink, busy, onSync, onLink, onNotSame }) {
+  const issue = candidate.issue;
+  const matches = issue?.matches || [];
+  return (
+    <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+      <p className="text-xs font-semibold text-gray-900">
+        {issue?.summary || "This candidate has no Employee Master record yet"}
+      </p>
+      {issue?.error ? <p className="text-[11px] text-gray-600">{issue.error}</p> : null}
+      {matches.length ? (
+        <ul className="divide-y divide-gray-100 rounded-md border border-gray-200 bg-white">
+          {matches.map((m) => (
+            <li key={m.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+              <span className="min-w-0 truncate">
+                <span className="font-medium text-gray-900">{m.name}</span>
+                <span className="text-gray-500"> · {[m.employeeCode || m.employeeId, m.designation, m.status].filter(Boolean).join(" · ")}</span>
+              </span>
+              {canLink ? (
+                <span className="flex shrink-0 items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onLink(m)}
+                    className="text-[11px] font-medium text-accent hover:underline disabled:opacity-50"
+                  >
+                    Same person, link
+                  </button>
+                  {m.sameContact === false ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onNotSame(m)}
+                      className="text-[11px] font-medium text-gray-600 hover:underline disabled:opacity-50"
+                    >
+                      Different person
+                    </button>
+                  ) : null}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {matches.some((m) => m.sameContact !== false) ? (
+        <p className="text-[11px] text-gray-600">
+          These records share a mobile number or email. If this is someone else, correct the mobile number or email on the wrong record, then try again.
+        </p>
+      ) : null}
+      {canSync ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onSync}
+          className="h-8 rounded-lg border border-gray-300 bg-white px-3 text-xs font-medium hover:bg-gray-50 disabled:opacity-50"
+        >
+          {busy ? "Working…" : started || issue ? "Try again" : "Create record"}
+        </button>
+      ) : (
+        <p className="text-[11px] text-gray-600">Someone with Recruitment joining or conversion access can resolve this.</p>
+      )}
     </div>
   );
 }

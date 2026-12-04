@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -27,13 +27,13 @@ import { toast } from "../../../lib/toast";
 import {
   CALL_OUTCOMES,
   CLOSE_OUTCOMES,
-  PIPELINE_STAGES,
   SCREENING_RESULTS,
   STAGE_INDEX,
   appointmentStatusMeta,
   candidateStatusMeta,
   deliveryStatusMeta,
   interviewStatusMeta,
+  offerMeta,
   offerStatusMeta,
   outcomeMeta,
   recommendationMeta,
@@ -47,12 +47,12 @@ import {
   listRequisitions,
   markJoiningNoShow,
   moveCandidateStage,
-  prepareAppointmentLetter,
   prepareOfferLetter,
   reopenCandidate,
   retryCommunication,
   setCandidateResume,
   updateCandidate,
+  updateJoining,
   isRecruitmentConflict,
   withdrawOffer,
   attachRecruitmentCtcToEmployeeMaster,
@@ -88,6 +88,8 @@ import {
   useCapabilities,
   useRecruitmentData,
 } from "./RecruitmentUi";
+import { isConvertible, journeySteps, letterAction, nextAction } from "./recruitmentFlow";
+import AppointmentLetterSection, { appointmentActions, liveAppointment } from "./AppointmentLetterSection";
 import ActivityTimeline from "./ActivityTimeline";
 import InterviewDetailDrawer from "./InterviewDetailDrawer";
 import ScheduleInterviewModal from "./ScheduleInterviewModal";
@@ -95,7 +97,6 @@ import {
   AppointmentModal,
   ConvertModal,
   DocumentChecklist,
-  JoiningDateModal,
   MarkJoinedModal,
   OfferModal,
   OfferResponseModal,
@@ -110,7 +111,8 @@ const TABS = [
   { key: "overview", label: "Overview" },
   { key: "screening", label: "Screening" },
   { key: "interviews", label: "Interviews" },
-  { key: "offers", label: "Offer & Appointment" },
+  { key: "offers", label: "Offer" },
+  { key: "appointment", label: "Appointment letter" },
   { key: "documents", label: "Documents" },
   { key: "activity", label: "Activity" },
 ];
@@ -131,31 +133,72 @@ export default function Candidate360Page() {
   );
 }
 
-function StageTracker({ stage, outcome }) {
-  const current = STAGE_INDEX[stage] ?? 0;
+function StageTracker({ candidate }) {
+  const steps = journeySteps(candidate);
   return (
     <ol className="flex min-w-max items-center" aria-label="Recruitment journey">
-      {PIPELINE_STAGES.map((s, i) => {
-        const done = i < current || (i === current && stage === "employee_created");
-        const active = i === current && !done;
-        const stopped = active && outcome;
-        return (
-          <li key={s.key} className="flex items-center" aria-current={active ? "step" : undefined}>
-            <span className="flex flex-col items-center gap-1 px-1">
-              <span
-                className={`flex h-6 w-6 items-center justify-center rounded-full border text-[10px] font-semibold ${
-                  done ? "border-success bg-success text-white" : stopped ? "border-critical bg-critical text-white" : active ? "border-accent bg-accent text-white" : "border-border bg-surface text-ink-muted"
-                }`}
-              >
-                {done ? "✓" : stopped ? "✕" : i + 1}
-              </span>
-              <span className={`whitespace-nowrap text-[10px] ${active ? "font-semibold text-ink" : "text-ink-muted"}`}>{s.label}</span>
+      {steps.map((s, i) => (
+        <li key={s.key} className="flex items-center" aria-current={s.state === "active" ? "step" : undefined}>
+          <span className="flex flex-col items-center gap-1 px-1">
+            <span
+              className={`flex h-6 w-6 items-center justify-center rounded-full border text-[10px] font-semibold ${
+                s.state === "done"
+                  ? "border-success bg-success text-white"
+                  : s.state === "stopped"
+                    ? "border-critical bg-critical text-white"
+                    : s.state === "active"
+                      ? "border-accent bg-accent text-white"
+                      : "border-border bg-surface text-ink-muted"
+              }`}
+            >
+              {s.state === "done" ? "✓" : s.state === "stopped" ? "✕" : i + 1}
             </span>
-            {i < PIPELINE_STAGES.length - 1 ? <span className={`mb-4 h-px w-6 ${i < current ? "bg-success" : "bg-border"}`} aria-hidden /> : null}
-          </li>
-        );
-      })}
+            <span className={`whitespace-nowrap text-[10px] ${s.state === "active" ? "font-semibold text-ink" : "text-ink-muted"}`}>{s.label}</span>
+          </span>
+          {i < steps.length - 1 ? <span className={`mb-4 h-px w-6 ${s.state === "done" ? "bg-success" : "bg-border"}`} aria-hidden /> : null}
+        </li>
+      ))}
     </ol>
+  );
+}
+
+/** Date of joining and conversion, from an accepted or skipped offer. */
+function JoiningConversion({ candidate: c, caps, open }) {
+  const [date, setDate] = useState(c.expectedJoining || "");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setDate(c.expectedJoining || ""), [c.id, c.expectedJoining]);
+  const changed = Boolean(date) && date !== (c.expectedJoining || "");
+  const canPlan = caps.joining && changed && date >= new Date().toLocaleDateString("en-CA");
+  return (
+    <div className="flex w-full flex-wrap items-end gap-2 rounded-md border border-border bg-surface px-3 py-2.5">
+      <Field label="Date of joining" className="w-44">
+        <input type="date" className={inputClass} value={date} onChange={(e) => setDate(e.target.value)} disabled={!caps.joining || saving} />
+      </Field>
+      {canPlan ? (
+        <button
+          type="button"
+          className={btn.secondary}
+          disabled={saving}
+          onClick={async () => {
+            setSaving(true);
+            await runAction(() => updateJoining(c.id, date, null, c.version), "Date of joining saved");
+            setSaving(false);
+          }}
+        >
+          Save date
+        </button>
+      ) : null}
+      {caps.conversion && caps.joining ? (
+        <button type="button" className={btn.primary} onClick={() => open("convert", { joiningDate: date })}>
+          <UserCheck className="h-3.5 w-3.5" /> Convert to Employee Master
+        </button>
+      ) : (
+        <p className="text-[11px] text-ink-muted">Converting needs Recruitment joining and conversion access.</p>
+      )}
+      <Link to={`/app/admin/employee/onboarding?candidate=${c.id}`} className={btn.secondary}>
+        <ExternalLink className="h-3.5 w-3.5" /> Employee details
+      </Link>
+    </div>
   );
 }
 
@@ -350,10 +393,10 @@ function ResumeModal({ open, candidate, onClose }) {
 }
 
 /** The single most relevant action for the candidate's current stage. */
-function NextStep({ data, caps, open }) {
+function NextStep({ data, caps, open, showTab }) {
   const { candidate: c, interviews, offers, appointments, screenings } = data;
   const offer = offers.find((o) => ["draft", "generated", "sent", "viewed", "accepted"].includes(o.status));
-  const appt = appointments.find((a) => ["generated", "sent", "viewed", "signed"].includes(a.status));
+  const appt = liveAppointment(appointments);
   // Reschedule keeps the old row (status=rescheduled) with its original date. Interviews are
   // ordered by scheduled_at, so that superseded row can sort above the new/attended one and
   // block "Record evaluation" / further process — ignore cancelled & rescheduled here.
@@ -431,9 +474,11 @@ function NextStep({ data, caps, open }) {
         break;
       case "selected":
         title = offer ? "Finish and generate the offer" : "Prepare the offer";
-        hint = "Or skip the offer letter and generate the appointment letter. The joining date can be in the past.";
+        hint = "Or skip the offer letter and go straight to the date of joining and conversion.";
         add("offers", offer ? "Edit & generate offer" : "Prepare offer", () => open("offer", offer || null), FilePlus2, true);
-        add("offers", "Skip offer letter & generate appointment letter", () => open("appointment", { skipOffer: true }), SkipForward);
+        if (caps.joining && caps.conversion) {
+          add("offers", "Skip offer letter", () => open("convert", { skipOffer: true }), SkipForward);
+        }
         break;
       case "offer":
         if (offer && !offer.generatedDoc) {
@@ -478,48 +523,44 @@ function NextStep({ data, caps, open }) {
         if (offer) add("offers", "Withdraw offer", () => open("withdrawOffer", offer), XCircle);
         break;
       case "offer_accepted":
-        title = "Issue the appointment letter";
-        add("offers", "Generate appointment letter", () => open("appointment"), FileSignature, true);
-        if (offer && ["accepted", "sent", "viewed", "generated"].includes(offer.status)) {
-          add("offers", "Edit & regenerate letter", () => open("offer", offer), Pencil);
-        }
+        title = nextAction(c);
+        hint = `${c.offerSkipped ? "Offer letter skipped." : "Offer accepted."} The appointment letter is generated after conversion.`;
+        if (offer && !offer.skipped) add("offers", "Edit & regenerate letter", () => open("offer", offer), Pencil);
+        add("joining", "Did not join", () => open("noShow"), UserX);
         break;
       case "appointment":
-        if (appt && !appt.generatedDoc) {
-          title = "Appointment letter document pending";
-          add("offers", "Prepare letter", () => runAction(() => prepareAppointmentLetter(appt.id), "Appointment letter ready"), FileSignature, true);
-        } else if (appt?.status === "generated") {
-          title = `Send appointment letter ${appt.letterNo}`;
-          add("offers", "Send letter", () => open("email", { templateKey: "appointment_letter", relatedId: appt.id }), Send, true);
-        } else if (appt) {
-          title = "Awaiting signed appointment letter";
-          hint = "The candidate can upload the signed copy from the secure link.";
-          add("offers", "Upload signed copy", () => open("upload", { kind: "appointment_signed", appointment: appt }), Upload, true);
-          add("offers", "Resend letter", () => open("email", { templateKey: "appointment_letter", relatedId: appt.id }), Send);
-        }
-        if (appt) add("offers", "Cancel letter", () => open("cancelAppointment", appt), XCircle);
+        title = nextAction(c);
+        hint = `Appointment letter ${appt?.letterNo || ""} is ${appointmentStatusMeta(appt?.status).label.toLowerCase()}. It can be finished before or after conversion.`;
+        if (appt) actions.push({ label: "Open appointment letter", Icon: FileSignature, onClick: () => showTab("appointment") });
         break;
       case "documents":
-        title = `Collect documents · ${c.documents.verified}/${c.documents.total} verified`;
-        hint = c.documents.toReview ? `${c.documents.toReview} waiting for review.` : "";
-        add("documents", "Request documents", () => open("email", { templateKey: "document_request" }), Send, true);
-        add("joining", "Joining date", () => open("joiningDate"), CalendarPlus);
+        title = nextAction(c);
+        hint = `Documents ${c.documents.verified}/${c.documents.total} verified${c.documents.toReview ? `, ${c.documents.toReview} waiting for review` : ""}. The rest can be completed in Employee Master after conversion.`;
+        add("documents", "Request documents", () => open("email", { templateKey: "document_request" }), Send);
         break;
       case "ready_to_join":
-        title = `Ready to join${c.expectedJoining ? ` on ${fmtDate(c.expectedJoining)}` : ""}`;
-        add("joining", "Mark joined", () => open("joined"), UserCheck, true);
-        add("joining", "Change joining date", () => open("joiningDate"), CalendarPlus);
+        title = nextAction(c);
+        hint = "Appointment letter signed and mandatory documents verified.";
+        add("joining", "Mark joined only", () => open("joined"), UserCheck);
         add("joining", "Send joining reminder", () => open("email", { templateKey: "joining_reminder" }), Send);
         add("joining", "Did not join", () => open("noShow"), UserX);
         break;
       case "joined":
-        title = "Create the employee record";
-        add("conversion", "Create employee", () => open("convert"), UserCheck, true);
+        title = "Convert to Employee Master";
+        hint = `Joined ${fmtDate(c.actualJoining)}. Mandatory employee details must be complete in Onboarding.`;
+        add("conversion", "Convert to Employee Master", () => open("convert"), UserCheck, true);
+        actions.push({ label: "Employee details", href: `/app/admin/employee/onboarding?candidate=${c.id}`, Icon: ExternalLink });
         break;
       case "employee_created":
-        title = `Employee created${c.employeeCode ? ` · ${c.employeeCode}` : ""}`;
-        hint = `Converted ${fmtDate(c.convertedAt)}${c.convertedBy ? ` by ${c.convertedBy}` : ""}. Sync recruitment CTC to Employee Master so Salary Processing can use it.`;
-        actions.push({ label: "Open in Employee Master", href: `/app/admin/employee/master/${c.employeeMasterId}`, Icon: ExternalLink, primary: true });
+        title = letterAction(appt?.status) || "All steps complete";
+        hint = `Converted to Employee Master${c.employeeCode ? ` · employee code ${c.employeeCode}` : ""}${c.convertedAt ? ` · ${fmtDate(c.convertedAt)}` : ""}${c.convertedBy ? ` by ${c.convertedBy}` : ""}.`;
+        if (caps.offers) {
+          // The rest (regenerate, cancel) is in the Appointment letter section.
+          actions.push(...appointmentActions({ candidate: c, appointments, open }).slice(0, 2).filter((a) => a.label !== "Cancel letter"));
+        }
+        if (c.employeeMasterId) {
+          actions.push({ label: "Open in Employee Master", href: `/app/admin/employee/master/${c.employeeMasterId}`, Icon: ExternalLink });
+        }
         if (c.employeeMasterId && (c.expectedSalary > 0 || c.expectedCtcBreakup)) {
           add(
             "conversion",
@@ -564,6 +605,10 @@ function NextStep({ data, caps, open }) {
 
   return (
     <div className="flex flex-wrap items-center gap-3 border-t border-divider bg-surface-sunken/50 px-4 py-3">
+      <div className="self-start border-r border-divider pr-4">
+        <p className="type-mono-caption">Current stage</p>
+        <p className="text-sm font-semibold text-ink">{candidateStatusMeta(c).label}</p>
+      </div>
       <div className="min-w-0 flex-1">
         <p className="type-mono-caption">Next step</p>
         <p className="text-sm font-semibold text-ink">{title}</p>
@@ -582,6 +627,7 @@ function NextStep({ data, caps, open }) {
           )
         )}
       </div>
+      {isConvertible(c) && c.stage !== "joined" ? <JoiningConversion candidate={c} caps={caps} open={open} /> : null}
     </div>
   );
 }
@@ -589,7 +635,8 @@ function NextStep({ data, caps, open }) {
 function Workspace({ data, onReload }) {
   const caps = useCapabilities();
   const { candidate: c, requisition, screenings, interviews, offers, appointments, documents, communications, activity } = data;
-  const [tab, setTab] = useState("overview");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(() => (TABS.some((t) => t.key === params.get("tab")) ? params.get("tab") : "overview"));
   const [activityView, setActivityView] = useState("timeline");
   const [modal, setModal] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -604,19 +651,8 @@ function Workspace({ data, onReload }) {
   };
   const close = () => setModal(null);
   const is = (name) => modal?.name === name;
-  const draftOffer = offers.find((o) => o.status === "draft");
-  const appointmentCandidate = useMemo(() => {
-    if (!modal?.payload?.skipOffer) return c;
-    return {
-      ...c,
-      designation: draftOffer?.position || c.designation,
-      department: draftOffer?.department || c.department,
-      site: draftOffer?.location || c.site,
-      employmentType: draftOffer?.employmentType || c.employmentType || "Permanent",
-      expectedJoining: draftOffer?.joiningDate || c.expectedJoining,
-      terms: draftOffer?.terms || "",
-    };
-  }, [modal?.payload?.skipOffer, c, draftOffer]);
+  // Before conversion the linked record is only an onboarding draft: CTC stays on the candidate.
+  const salaryEmployeeId = c.stage === "employee_created" ? c.employeeMasterId : null;
 
   const saveCandidateCtc = async ({ ctc, display }) => {
     if (ctc == null || !Number.isFinite(Number(ctc)) || Number(ctc) <= 0) {
@@ -637,8 +673,8 @@ function Workspace({ data, onReload }) {
         })
       );
       showRecruitmentBusy(
-        c.employeeMasterId ? "Saving CTC to Employee Master…" : "Saving candidate CTC…",
-        c.employeeMasterId
+        salaryEmployeeId ? "Saving CTC to Employee Master…" : "Saving candidate CTC…",
+        salaryEmployeeId
           ? `${c.name || "Employee"}${c.employeeCode ? ` · ${c.employeeCode}` : ""}`
           : "Used on offer letters; applied to Employee Master when the employee is created."
       );
@@ -663,8 +699,8 @@ function Workspace({ data, onReload }) {
       // When already linked/converted, push the same calculator breakup onto that Employee Master id
       // so Salary Processing / Annexure CTC see it under the employee name & code.
       let ctcAttach = null;
-      if (c.employeeMasterId) {
-        ctcAttach = await attachRecruitmentCtcToEmployeeMaster(c.id, c.employeeMasterId);
+      if (salaryEmployeeId) {
+        ctcAttach = await attachRecruitmentCtcToEmployeeMaster(c.id, salaryEmployeeId);
       }
 
       hideRecruitmentBusy();
@@ -689,7 +725,7 @@ function Workspace({ data, onReload }) {
           "CTC saved on candidate only",
           ctcAttach.message || "Could not write Employee Master CTC. Use Sync CTC or Salary Admin."
         );
-      } else if (c.employeeMasterId) {
+      } else if (salaryEmployeeId) {
         toast.success("CTC saved", `${amount} on candidate${ctcAttach?.message ? ` — ${ctcAttach.message}` : ""}`);
       } else {
         toast.success(
@@ -712,7 +748,7 @@ function Workspace({ data, onReload }) {
 
   const tabs = TABS.map((t) => ({
     ...t,
-    count: { interviews: interviews.length, offers: offers.length + appointments.length || undefined, documents: documents.length || undefined, activity: activity.length || undefined }[t.key],
+    count: { interviews: interviews.length, offers: offers.length || undefined, appointment: appointments.length || undefined, documents: documents.length || undefined, activity: activity.length || undefined }[t.key],
   }));
 
   return (
@@ -784,9 +820,9 @@ function Workspace({ data, onReload }) {
           </div>
         </div>
         <div className="overflow-x-auto border-t border-divider px-4 py-3">
-          <StageTracker stage={c.stage} outcome={c.outcome} />
+          <StageTracker candidate={c} />
         </div>
-        <NextStep data={data} caps={caps} open={open} />
+        <NextStep data={data} caps={caps} open={open} showTab={setTab} />
       </section>
 
       <section className="rounded-card border border-border bg-surface shadow-card">
@@ -813,8 +849,16 @@ function Workspace({ data, onReload }) {
                 />
               </Card>
               {STAGE_INDEX[c.stage] >= STAGE_INDEX.offer_accepted ? (
-                <Card title="Joining readiness">
+                <Card title="Joining progress">
                   <ReadinessIndicator readiness={c.readiness} />
+                  {c.live ? (
+                    <Link
+                      to={`/app/admin/employee/onboarding?candidate=${c.id}`}
+                      className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+                    >
+                      <ExternalLink className="h-3 w-3" /> Employee details in Onboarding
+                    </Link>
+                  ) : null}
                 </Card>
               ) : null}
             </div>
@@ -901,15 +945,15 @@ function Workspace({ data, onReload }) {
                           </span>
                           {o.responseNote || o.closedReason ? <span className="block text-[11px] text-ink-secondary">{o.responseNote || o.closedReason}</span> : null}
                         </span>
-                        <StatusPill meta={offerStatusMeta(o.status)} />
+                        <StatusPill meta={offerMeta(o)} />
                         <FileButton candidateId={c.id} category="offer" file={o.generatedDoc} label="Letter" />
                         {o.signedDoc ? <FileButton candidateId={c.id} category="offer" file={o.signedDoc} label="Signed copy" /> : null}
-                        {caps.offers && ["generated", "sent", "viewed", "accepted"].includes(o.status) ? (
+                        {caps.offers && !o.skipped && ["generated", "sent", "viewed", "accepted"].includes(o.status) ? (
                           <button type="button" className={btn.secondary} onClick={() => open("offer", o)}>
                             <Pencil className="h-3.5 w-3.5" /> Edit & regenerate letter
                           </button>
                         ) : null}
-                        {caps.offers && o.status === "accepted" && !o.signedDoc ? (
+                        {caps.offers && !o.skipped && o.status === "accepted" && !o.signedDoc ? (
                           <button type="button" className={btn.ghost} onClick={() => open("upload", { kind: "offer_signed", offer: o })}>
                             <Upload className="h-3.5 w-3.5" /> Signed copy
                           </button>
@@ -921,36 +965,18 @@ function Workspace({ data, onReload }) {
                   <EmptyState title="No offer yet" message="Offers are prepared once the candidate is Selected." />
                 )}
               </Card>
-              <Card title="Appointment letters">
-                {appointments.length ? (
-                  <ul className="divide-y divide-divider">
-                    {appointments.map((a) => (
-                      <li key={a.id} className="flex flex-wrap items-center gap-3 py-2.5">
-                        <span className="min-w-0 flex-1">
-                          <span className="block font-mono text-[11px] text-ink">{a.letterNo}</span>
-                          <span className="block text-[11px] text-ink-muted">
-                            Joining {fmtDate(a.joiningDate)}{a.reportingTo ? ` · reports to ${a.reportingTo}` : ""}{a.signedOn ? ` · signed ${fmtDate(a.signedOn)}` : ""}
-                          </span>
-                          {a.closedReason ? <span className="block text-[11px] text-ink-secondary">{a.closedReason}</span> : null}
-                        </span>
-                        <StatusPill meta={appointmentStatusMeta(a.status)} />
-                        <FileButton candidateId={c.id} category="appointment" file={a.generatedDoc} label="Letter" />
-                        {a.signedDoc ? <FileButton candidateId={c.id} category="appointment" file={a.signedDoc} label="Signed copy" /> : null}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <EmptyState title="No appointment letter yet" message="Appointment letters follow an accepted offer." />
-                )}
-              </Card>
             </div>
+          ) : null}
+
+          {tab === "appointment" ? (
+            <AppointmentLetterSection candidate={c} appointments={appointments} canManage={Boolean(caps.offers)} open={open} />
           ) : null}
 
           {tab === "documents" ? (
             documents.length ? (
               <DocumentChecklist candidate={c} documents={documents} canManage={Boolean(caps.documents)} />
             ) : (
-              <EmptyState title="No documents requested yet" message="The document checklist opens after the signed appointment letter is received." />
+              <EmptyState title="No documents here yet" message="Joining documents are collected with the employee details in Onboarding." />
             )
           ) : null}
 
@@ -1031,17 +1057,22 @@ function Workspace({ data, onReload }) {
       <OfferResponseModal open={is("offerResponse")} offer={modal?.payload} onClose={close} />
       <AppointmentModal
         open={is("appointment")}
-        candidate={appointmentCandidate}
-        skipOffer={Boolean(modal?.payload?.skipOffer)}
+        candidate={c}
         onClose={close}
         onGenerated={(appt) => {
           if (appt?.id) open("email", { templateKey: "appointment_letter", relatedId: appt.id });
         }}
       />
       <UploadModal open={is("upload")} kind={modal?.payload?.kind} offer={modal?.payload?.offer} appointment={modal?.payload?.appointment} candidateId={c.id} onClose={close} />
-      <JoiningDateModal open={is("joiningDate")} candidate={c} onClose={close} />
       <MarkJoinedModal open={is("joined")} candidate={c} onClose={close} />
-      <ConvertModal open={is("convert")} candidate={c} onClose={close} />
+      <ConvertModal
+        open={is("convert")}
+        candidate={c}
+        skipOffer={Boolean(modal?.payload?.skipOffer) && c.stage === "selected"}
+        joiningDate={modal?.payload?.joiningDate}
+        onClose={close}
+        onConverted={() => setTab("appointment")}
+      />
       <SendEmailModal
         open={is("email")}
         candidate={c}
@@ -1072,7 +1103,7 @@ function Workspace({ data, onReload }) {
         onClose={close}
         widthClass="max-w-5xl"
       >
-        {c.employeeMasterId ? (
+        {salaryEmployeeId ? (
           <div className="mb-3 rounded-md border border-accent-border/50 bg-accent-soft/40 px-3 py-2 text-[12px] text-ink">
             <p className="font-medium text-ink-strong">Linked Employee Master</p>
             <p className="mt-0.5 text-ink-secondary">
@@ -1080,7 +1111,7 @@ function Workspace({ data, onReload }) {
               {c.employeeCode ? ` · code ${c.employeeCode}` : ""}
               {c.employeeSystemId ? ` · id ${c.employeeSystemId}` : ""}
               {" · "}
-              master #{c.employeeMasterId}
+              master #{salaryEmployeeId}
             </p>
             <p className="mt-1 text-[11px] text-ink-muted">
               Save writes this calculator breakup onto that employee so Salary Processing can use it.
@@ -1089,7 +1120,7 @@ function Workspace({ data, onReload }) {
         ) : STAGE_INDEX[c.stage] >= STAGE_INDEX.offer_accepted ? (
           <div className="mb-3 rounded-md border border-border bg-surface-sunken/60 px-3 py-2 text-[12px] text-ink-secondary">
             Offer accepted — CTC is stored on this candidate for letters. After{" "}
-            <span className="font-medium text-ink">Create employee</span>, the same CTC is applied to
+            <span className="font-medium text-ink">Convert to Employee Master</span>, the same CTC is applied to
             Employee Master (name &amp; code) for salary.
           </div>
         ) : null}
@@ -1097,7 +1128,7 @@ function Workspace({ data, onReload }) {
           embedded
           initialCtc={c.expectedSalary ?? ""}
           saveLabel={
-            c.employeeMasterId ? "Save CTC to Employee Master" : "Save CTC"
+            salaryEmployeeId ? "Save CTC to Employee Master" : "Save CTC"
           }
           onSave={caps.candidates ? saveCandidateCtc : null}
         />

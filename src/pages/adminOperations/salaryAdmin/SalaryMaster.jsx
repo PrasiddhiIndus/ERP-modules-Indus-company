@@ -67,6 +67,7 @@ export default function SalaryMaster() {
         .select(
           "id, employee_id, employment_type, employee_code, full_name, designation, department"
         )
+        .not("status", "ilike", "onboarding%")
         .order("employee_id", { ascending: true });
 
       if (fetchError) throw fetchError;

@@ -249,9 +249,13 @@ export function registerAdminRecruitmentRoutes(app, deps) {
   }
 
   const EMPLOYEE_MASTER_LETTER_FIELDS =
-    'id, employee_code, employee_id, full_name, date_of_birth, address, personal_no, email_id, department';
+    'id, employee_code, employee_id, full_name, date_of_birth, address, personal_no, email_id, department, status';
+
+  /** A person still in onboarding: employee_id is only the candidate number, and the record belongs to one candidate. */
+  const isOnboardingRecord = (row) => /^onboarding/i.test(String(row?.status || '').trim());
 
   function masterEmployeeCode(row) {
+    if (isOnboardingRecord(row)) return String(row?.employee_code || '').trim();
     return String(row?.employee_code || row?.employee_id || '').trim();
   }
 
@@ -295,7 +299,7 @@ export function registerAdminRecruitmentRoutes(app, deps) {
           console.warn('[admin-recruitment] employee master code lookup skipped:', error.message);
           continue;
         }
-        const rows = data || [];
+        const rows = (data || []).filter((r) => !isOnboardingRecord(r));
         match =
           rows.find(
             (r) =>
@@ -323,7 +327,7 @@ export function registerAdminRecruitmentRoutes(app, deps) {
           // eslint-disable-next-line no-console
           console.warn('[admin-recruitment] employee master email lookup skipped:', error.message);
         } else {
-          rows.push(...(data || []));
+          rows.push(...(data || []).filter((r) => !isOnboardingRecord(r)));
         }
       }
       if (phone) {
@@ -336,7 +340,7 @@ export function registerAdminRecruitmentRoutes(app, deps) {
           // eslint-disable-next-line no-console
           console.warn('[admin-recruitment] employee master phone lookup skipped:', error.message);
         } else {
-          rows.push(...(data || []));
+          rows.push(...(data || []).filter((r) => !isOnboardingRecord(r)));
         }
       }
       const seen = new Set();
@@ -367,7 +371,7 @@ export function registerAdminRecruitmentRoutes(app, deps) {
         // eslint-disable-next-line no-console
         console.warn('[admin-recruitment] employee master name lookup skipped:', error.message);
       } else {
-        const rows = data || [];
+        const rows = (data || []).filter((r) => !isOnboardingRecord(r));
         match =
           rows.find((r) => String(r.full_name || '').trim().toLowerCase() === nameKey) ||
           (rows.length === 1 ? rows[0] : null);
@@ -401,10 +405,8 @@ export function registerAdminRecruitmentRoutes(app, deps) {
       // Annexure II Department — Employee Master (not appointment/offer department).
       base.department = masterDepartment;
     }
-    if (match.id && !base.employee_master_id) {
-      base.employee_master_id = match.id;
-      patch.employee_master_id = match.id;
-    }
+    // The match above may rest on a name alone, so it is never stored as the candidate's employee.
+    // Onboarding and conversion own that link.
 
     if (Object.keys(patch).length && base.id) {
       const { error: upErr } = await svc.from('admin_recruitment_candidates').update(patch).eq('id', base.id);
@@ -883,8 +885,22 @@ export function registerAdminRecruitmentRoutes(app, deps) {
       const category = String(req.body?.category || '').trim();
       const objectKey = String(req.body?.objectKey || '').trim();
       if (!isUuid(candidateId) || !FILE_CATEGORIES.has(category)) throw httpError(400, 'Invalid file request.');
-      if (!objectKey.startsWith(`${KEY_PREFIX}${candidateId}/`) || objectKey.includes('..')) throw httpError(400, 'Invalid file request.');
       const db = userClient(req);
+      if (objectKey.includes('..')) throw httpError(400, 'Invalid file request.');
+      if (!objectKey.startsWith(`${KEY_PREFIX}${candidateId}/`)) {
+        // Uploaded in Onboarding: allowed only while this candidate's checklist points to that exact file.
+        const { data: linked, error: linkedError } =
+          category === 'document' && objectKey.startsWith('admin-employee-docs/')
+            ? await db
+                .from('admin_recruitment_candidate_documents')
+                .select('id')
+                .eq('candidate_id', candidateId)
+                .eq('file->>objectKey', objectKey)
+                .limit(1)
+            : { data: [], error: null };
+        if (linkedError) throw dbError(linkedError, 'Could not open the file.');
+        if (!linked?.length) throw httpError(400, 'Invalid file request.');
+      }
       const allowed = await rpc(db, 'admin_recruitment_can_access_files', { p_candidate_id: candidateId, p_category: category, p_write: false });
       if (!allowed) throw httpError(403, 'You do not have permission to open this file.');
       const url = await presign(objectKey, req.body?.fileName, Boolean(req.body?.download));

@@ -8,6 +8,7 @@
 import { supabase } from "../../../lib/supabase";
 import { fetchApiWithAuth } from "../../../lib/apiBase";
 import { PIPELINE_STAGES, STAGE_INDEX } from "./recruitmentConfig";
+import { CONVERTIBLE_STAGES, isConvertible, isLetterDue, isSkippedOffer, withEmployee } from "./recruitmentFlow";
 import {
   CATEGORY_NEW_PROBATION,
   SCHEME_NEW,
@@ -102,19 +103,23 @@ const num = (v) => (v == null || v === "" ? null : Number(v));
 const rank = (stage) => STAGE_INDEX[stage] ?? -1;
 
 function readinessFor(c) {
-  const r = rank(c.stage);
-  const docsDone = c.docs_required_total > 0 ? c.docs_required_verified >= c.docs_required_total : r >= rank("documents");
+  const converted = c.stage === "employee_created";
   const checks = [
-    { key: "offer", label: "Offer accepted", ok: r >= rank("offer_accepted") },
-    { key: "appointment", label: "Appointment letter signed", ok: r >= rank("documents") },
-    { key: "documents", label: "Mandatory documents verified", ok: r >= rank("documents") && docsDone },
-    { key: "date", label: "Joining date set", ok: Boolean(c.expected_joining_date || c.actual_joining_date) },
+    { key: "offer", label: "Offer accepted or skipped", ok: rank(c.stage) >= rank("offer_accepted") },
+    { key: "date", label: "Date of joining set", ok: Boolean(c.expected_joining_date || c.actual_joining_date) },
+    { key: "employee", label: "Converted to Employee Master", ok: converted },
+    { key: "appointment", label: "Appointment letter signed", ok: c.appointment_status === "signed" },
   ];
+  // After conversion the document checklist is kept in Employee Master.
+  if (!converted && c.docs_required_total > 0) {
+    checks.splice(2, 0, { key: "documents", label: "Mandatory documents verified", ok: c.docs_required_verified >= c.docs_required_total });
+  }
   const done = checks.filter((x) => x.ok).length;
-  return { checks, done, total: checks.length, ready: r >= rank("ready_to_join") && done === checks.length };
+  return { checks, done, total: checks.length, ready: done === checks.length };
 }
 
-function mapCandidate(c) {
+function mapCandidate(row, offerSkipped = false, employee = null) {
+  const c = withEmployee(row, employee);
   const total = Number(c.docs_required_total || 0);
   const verified = Number(c.docs_required_verified || 0);
   return {
@@ -174,6 +179,7 @@ function mapCandidate(c) {
     nextInterviewAt: c.next_interview_at,
     offerId: c.offer_id,
     offerStatus: c.offer_status || "",
+    offerSkipped: Boolean(offerSkipped),
     offerRef: c.offer_ref || "",
     offerValidUntil: c.offer_valid_until,
     appointmentId: c.appointment_id,
@@ -268,7 +274,7 @@ function mapOffer(o) {
   const cand = o.candidate || {};
   // Offered salary is the offer row; fall back to candidate expected (recruitment-captured) if draft never saved one.
   const offeredMonthly = num(o.monthly_gross) ?? num(cand.expected_ctc);
-  return {
+  const offer = {
     id: o.id,
     candidateId: o.candidate_id,
     candidateName: cand.full_name || "",
@@ -304,6 +310,7 @@ function mapOffer(o) {
     createdOn: o.created_at,
     version: o.version,
   };
+  return { ...offer, skipped: isSkippedOffer(offer) };
 }
 
 function mapAppointment(a) {
@@ -313,7 +320,10 @@ function mapAppointment(a) {
     candidateId: a.candidate_id,
     candidateName: cand.full_name || "",
     candidateEmail: cand.email || "",
+    candidateStage: cand.stage,
     candidateLive: cand.outcome == null && cand.stage !== "employee_created",
+    // Letters of employees are still sent, signed and cancelled here.
+    candidateOpen: cand.outcome == null,
     offerId: a.offer_id,
     letterNo: a.appointment_ref,
     status: a.status,
@@ -522,7 +532,7 @@ export async function getNavBadges() {
   const [requisitions, documents, conversion] = await Promise.all([
     head(T.requisitions, (q) => q.eq("status", "pending_approval")),
     head(T.overview, (q) => q.is("outcome", null).in("stage", ["documents", "ready_to_join"]).gt("docs_to_review", 0)),
-    head(T.candidates, (q) => q.is("outcome", null).eq("stage", "joined")),
+    head(T.candidates, (q) => q.is("outcome", null).in("stage", CONVERTIBLE_STAGES)),
   ]);
   return { requisitions, documents, conversion };
 }
@@ -571,16 +581,35 @@ export async function getAdminOpsHiringSummary() {
   };
 }
 
+/**
+ * Candidates who are already in Employee Master, by candidate id: { employeeMasterId, employeeId, employeeCode }.
+ * Only for display: the conversion itself makes the same check again. Empty if the check is not available, and the
+ * recruitment stage decides what is shown.
+ */
+export async function getConversionStatus(candidateId = null) {
+  const { data, error } = await supabase.rpc("admin_recruitment_conversion_status", { p_candidate_id: candidateId });
+  if (error) {
+    console.warn("[recruitment] conversion status:", error.message || error);
+    return new Map();
+  }
+  return new Map((Array.isArray(data) ? data : []).map((e) => [e.candidateId, e]));
+}
+
 export async function listCandidates() {
-  const rows = await selectAll(T.overview, "*", (q) => q.order("last_activity_at", { ascending: false }));
-  return rows.map(mapCandidate);
+  const [rows, skipped, employees] = await Promise.all([
+    selectAll(T.overview, "*", (q) => q.order("last_activity_at", { ascending: false })),
+    selectAll(T.offers, "candidate_id", (q) => q.eq("status", "accepted").is("generated_at", null).is("generated_doc", null)),
+    getConversionStatus(),
+  ]);
+  const skippedIds = new Set(skipped.map((o) => o.candidate_id));
+  return rows.map((row) => mapCandidate(row, skippedIds.has(row.id), employees.get(row.id)));
 }
 
 export async function getCandidateWorkspace(id) {
   const { data: row, error } = await supabase.from(T.overview).select("*").eq("id", id).maybeSingle();
   if (error) throw new Error(friendly(error, "Could not load the candidate."));
   if (!row) throw new Error("Candidate not found.");
-  const [reqRes, screenings, interviews, offers, appointments, documents, comms, events, templates] = await Promise.all([
+  const [reqRes, screenings, interviews, offers, appointments, documents, comms, events, templates, employees] = await Promise.all([
     row.requisition_id ? supabase.from(T.requisitions).select("*").eq("id", row.requisition_id).maybeSingle() : Promise.resolve({ data: null }),
     selectAll(T.screenings, "*", (q) => q.eq("candidate_id", id).order("created_at", { ascending: false })),
     selectAll(T.interviews, `*, ${CANDIDATE_EMBED}`, (q) => q.eq("candidate_id", id).order("scheduled_at", { ascending: false })),
@@ -590,10 +619,12 @@ export async function getCandidateWorkspace(id) {
     selectAll(T.communications, `*, ${CANDIDATE_EMBED}`, (q) => q.eq("candidate_id", id).order("created_at", { ascending: false })),
     selectAll(T.events, "*", (q) => q.eq("candidate_id", id).order("created_at", { ascending: false })),
     selectAll(T.templates, "key, name"),
+    getConversionStatus(id),
   ]);
   const names = Object.fromEntries(templates.map((t) => [t.key, t.name]));
+  const mappedOffers = offers.map(mapOffer);
   return {
-    candidate: mapCandidate(row),
+    candidate: mapCandidate(row, mappedOffers.some((o) => o.skipped), employees.get(id)),
     requisition: reqRes?.data ? mapRequisition(reqRes.data) : null,
     screenings: screenings.map((s) => ({
       id: s.id,
@@ -606,7 +637,7 @@ export async function getCandidateWorkspace(id) {
       at: s.created_at,
     })),
     interviews: interviews.map(mapInterview),
-    offers: offers.map(mapOffer),
+    offers: mappedOffers,
     appointments: appointments.map(mapAppointment),
     documents: documents.map(mapDocument),
     communications: comms.map((m) => mapCommunication(m, names)),
@@ -733,7 +764,8 @@ export async function getDashboardSummary() {
     positions: requisitions
       .filter((r) => ["approved", "open", "filled"].includes(r.status))
       .map((r) => ({ id: r.id, label: r.designation, required: r.openings, filled: r.filled_count })),
-    readyToConvert: candidates.filter((c) => c.stage === "joined" && !c.outcome).length,
+    readyToConvert: candidates.filter(isConvertible).length,
+    lettersDue: candidates.filter(isLetterDue).length,
   };
 }
 
@@ -939,33 +971,7 @@ export async function recordOfferResponse(offerId, response, note, joiningDate, 
     { p_offer_id: offerId, p_response: response, p_note: note, p_joining_date: joiningDate || null, p_expected_version: version ?? null },
     "Could not record the response."
   );
-  // If the candidate is already linked to Employee Master, push recruitment CTC now.
-  if (String(response || "").toLowerCase() === "accepted" && offerId) {
-    try {
-      const { data: offerRow } = await supabase
-        .from(T.offers)
-        .select("candidate_id")
-        .eq("id", offerId)
-        .maybeSingle();
-      if (offerRow?.candidate_id) {
-        const { data: cand } = await supabase
-          .from(T.candidates)
-          .select("employee_master_id")
-          .eq("id", offerRow.candidate_id)
-          .maybeSingle();
-        if (cand?.employee_master_id) {
-          const ctc = await attachRecruitmentCtcToEmployeeMaster(
-            offerRow.candidate_id,
-            cand.employee_master_id
-          );
-          return { ...(out && typeof out === "object" ? out : {}), ctcAttach: ctc };
-        }
-      }
-    } catch (err) {
-      // eslint-disable-next-line no-console
-      console.warn("[recruitment] Offer-accept CTC attach skipped:", err?.message || err);
-    }
-  }
+  // Recruitment CTC reaches Employee Master when the employee is created, not on the onboarding record.
   return out;
 }
 
@@ -1088,11 +1094,15 @@ export async function attachRecruitmentCtcToEmployeeMaster(candidateId, employee
     const { data: cand, error } = await supabase
       .from(T.candidates)
       .select(
-        "id, full_name, expected_ctc, expected_ctc_breakup, actual_joining_date, expected_joining_date, date_of_birth, employee_master_id, employee_code, employee_system_id"
+        "id, full_name, expected_ctc, expected_ctc_breakup, actual_joining_date, expected_joining_date, date_of_birth, employee_master_id, employee_code, employee_system_id, stage"
       )
       .eq("id", candidateId)
       .maybeSingle();
     if (error) throw error;
+
+    if (cand && cand.stage !== "employee_created") {
+      return { status: "no_employee", message: "CTC is applied when the employee is created." };
+    }
 
     let employeeMasterId = employeeMasterIdHint ?? cand?.employee_master_id;
     let emp = null;
@@ -1198,9 +1208,10 @@ export async function attachRecruitmentCtcToEmployeeMaster(candidateId, employee
 /**
  * After convert / auto-convert on join: attach Candidates CTC to that Employee Master id.
  * Also runs for linked employees when they have no declared CTC yet (RPC skips if CTC exists).
+ * Somebody who was already converted is left as they are; "Sync CTC" on the candidate page does it on request.
  */
 async function saveConvertedEmployeeCtc(candidateId, conversion) {
-  if (!conversion || conversion.status !== "converted") return null;
+  if (!conversion || conversion.status !== "converted" || conversion.alreadyConverted) return null;
   const employeeMasterId = conversion.employeeMasterId;
   if (employeeMasterId == null) return null;
   return attachRecruitmentCtcToEmployeeMaster(candidateId, employeeMasterId);
@@ -1226,7 +1237,23 @@ export function markJoiningNoShow(candidateId, reason, version) {
   return call("admin_recruitment_mark_joining_no_show", { p_candidate_id: candidateId, p_reason: reason, p_expected_version: version ?? null }, "Could not record the no-show.");
 }
 
-/** Returns { status: 'converted', employeeMasterId, employeeCode, ... } or { status: 'duplicate', matches }. */
+/** Employment type already chosen in Onboarding, so it is not asked again. */
+export async function getOnboardingEmploymentType(employeeMasterId) {
+  if (employeeMasterId == null) return "";
+  const { data } = await supabase
+    .from("admin_ifsp_employee_master")
+    .select("employment_type")
+    .eq("id", employeeMasterId)
+    .eq("status", "Onboarding")
+    .maybeSingle();
+  return data?.employment_type || "";
+}
+
+/**
+ * Returns { status: 'converted', employeeMasterId, employeeCode, ... } (with alreadyConverted: true when the person was
+ * in Employee Master before this request and nothing was changed), { status: 'duplicate', matches }
+ * or { status: 'incomplete', missing: [{ key, label }] } while mandatory details are open in Onboarding.
+ */
 export async function convertToEmployee(candidateId, { employeeCode, linkEmployeeId, employmentType } = {}) {
   const out = await call(
     "admin_recruitment_convert_to_employee",
@@ -1237,6 +1264,30 @@ export async function convertToEmployee(candidateId, { employeeCode, linkEmploye
       p_employment_type: linkEmployeeId ? null : employmentType || null,
     },
     "Could not create the employee."
+  );
+  const ctcAttach = await saveConvertedEmployeeCtc(candidateId, out);
+  return { ...(out && typeof out === "object" ? out : {}), ctcAttach };
+}
+
+/**
+ * Saves the date of joining and converts in one step, from an accepted offer or (skipping the letter) from Selected.
+ * Same results as convertToEmployee, plus candidateVersion. When it is not converted yet the date is kept and the
+ * candidate's stage stays before joining, so it can simply be tried again.
+ */
+export async function joinAndConvert(candidateId, joiningDate, { employeeCode, linkEmployeeId, employmentType } = {}, version) {
+  const out = await call(
+    "admin_recruitment_join_and_convert",
+    {
+      p_candidate_id: candidateId,
+      p_joining_date: joiningDate || null,
+      p_payload: {
+        employeeCode: employeeCode || null,
+        linkEmployeeId: linkEmployeeId || null,
+        employmentType: linkEmployeeId ? null : employmentType || null,
+      },
+      p_expected_version: version ?? null,
+    },
+    "Could not convert the candidate."
   );
   const ctcAttach = await saveConvertedEmployeeCtc(candidateId, out);
   return { ...(out && typeof out === "object" ? out : {}), ctcAttach };

@@ -18,6 +18,7 @@ import {
   employeesWithAnniversaryToday,
   employeesWithWorkAnniversaryToday,
   computeWorkAnniversaryYears,
+  isOnboardingStatus,
 } from "../../utils/employeeMasterReminders";
 import { UI_TOKENS } from "../../theme/tokens";
 import {
@@ -103,7 +104,9 @@ function ageDays(iso) {
 }
 
 function filterActiveEmployees(rows) {
-  return (rows || []).filter((e) => String(e?.status || "").trim().toLowerCase() !== "inactive");
+  return (rows || []).filter(
+    (e) => String(e?.status || "").trim().toLowerCase() !== "inactive" && !isOnboardingStatus(e?.status)
+  );
 }
 
 function isConsultantEmploymentType(value) {
@@ -424,7 +427,7 @@ export default function AdminOpsDashboard() {
   const isActiveAttentionEmployee = useCallback(
     ({ empCode, masterId, employee } = {}) => {
       const status = String(employee?.status || "").trim().toLowerCase();
-      if (status === "inactive") return false;
+      if (status === "inactive" || isOnboardingStatus(status)) return false;
 
       const code = normalizeAttendanceEmpCode(empCode || employee?.employee_code || employee?.employee_id);
       if (code && activeEmployeeKeys.codes.has(code)) return true;

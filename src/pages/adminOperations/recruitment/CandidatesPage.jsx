@@ -10,6 +10,7 @@ import {
   STAGE_INDEX,
   candidateStatusMeta,
   interviewStatusMeta,
+  offerMeta,
   offerStatusMeta,
   outcomeMeta,
   stageMeta,
@@ -36,6 +37,7 @@ import {
   useCapabilities,
   useRecruitmentData,
 } from "./RecruitmentUi";
+import { CONVERTIBLE_STAGES, nextAction } from "./recruitmentFlow";
 import ScheduleInterviewModal from "./ScheduleInterviewModal";
 import { AddCandidateModal } from "./RecruitmentForms";
 
@@ -222,17 +224,14 @@ export default function CandidatesPage() {
     },
     {
       key: "stage",
-      label: "Status",
+      label: "Stage & next action",
       sortValue: (c) => (c.outcome ? 100 : STAGE_INDEX[c.stage]),
       render: (c) => {
-        const detail = [
-          c.interviewStatus ? `Interview: ${interviewStatusMeta(c.interviewStatus).label}` : null,
-          c.offerStatus ? `Offer: ${offerStatusMeta(c.offerStatus).label}` : null,
-        ].filter(Boolean);
+        const next = nextAction(c);
         return (
           <span className="block">
             <StatusPill meta={candidateStatusMeta(c)} />
-            {detail.length ? <span className="mt-0.5 block text-[11px] text-ink-muted">{detail.join(" · ")}</span> : null}
+            {next ? <span className="mt-0.5 block text-[11px] text-ink-secondary">Next: {next}</span> : null}
           </span>
         );
       },
@@ -391,15 +390,21 @@ function PipelineBoard({ candidates, onOpen, onMove, canMove }) {
 
   const dragged = candidates.find((c) => c.id === dragId);
   const target = dragged ? nextManualStage(dragged)?.key : null;
+  // Between an accepted offer and conversion, only show the stages somebody is in.
+  const columns = PIPELINE_STAGES.filter(
+    (s) =>
+      s.key !== "employee_created" &&
+      (s.key === "offer_accepted" || !CONVERTIBLE_STAGES.includes(s.key) || candidates.some((c) => c.stage === s.key))
+  );
 
   return (
     <div className="space-y-2">
       <p className="text-[11px] text-ink-muted">
-        Drag a card to its next step (Screening, Shortlisted or Selected). Interviews, offers, letters and joining move candidates automatically.
+        Drag a card to its next step (Screening, Shortlisted or Selected). Interviews, offers and conversion move candidates automatically.
       </p>
       <div className="overflow-x-auto pb-2">
         <div className="flex min-w-max gap-3">
-          {PIPELINE_STAGES.filter((s) => s.key !== "employee_created").map((stage) => {
+          {columns.map((stage) => {
             const items = candidates.filter((c) => c.stage === stage.key);
             const droppable = canMove && target === stage.key;
             const isOver = overStage === stage.key && droppable;
@@ -446,8 +451,9 @@ function PipelineBoard({ candidates, onOpen, onMove, canMove }) {
                           </button>
                           <div className="mt-2 flex flex-wrap items-center gap-1">
                             {c.interviewStatus ? <StatusPill meta={interviewStatusMeta(c.interviewStatus)} size="xs" /> : null}
-                            {c.offerStatus ? <StatusPill meta={offerStatusMeta(c.offerStatus)} size="xs" /> : null}
+                            {c.offerStatus ? <StatusPill meta={offerMeta({ status: c.offerStatus, skipped: c.offerSkipped })} size="xs" /> : null}
                           </div>
+                          <p className="mt-1.5 text-[11px] text-ink-secondary">Next: {nextAction(c)}</p>
                           <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-ink-muted">
                             <span className="truncate">{c.source}</span>
                             <span className="shrink-0">{fmtRelative(c.lastActivityAt)}</span>

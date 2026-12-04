@@ -14,6 +14,7 @@ import {
   employmentTypeLabel,
   computeIfsplExperienceYears,
   computeTotalExperienceYears,
+  isOnboardingStatus,
 } from '../../utils/employeeMasterReminders';
 import {
   isActiveEmployeeRow,
@@ -44,6 +45,7 @@ import {
   Calendar,
   MapPin,
   User,
+  UserPlus,
   Phone,
   Mail,
   Building,
@@ -165,7 +167,8 @@ const td = `${tdBase} whitespace-nowrap max-w-[200px] truncate`;
 const tdCenter = `${tdBase} text-center tabular-nums whitespace-nowrap`;
 const tdDate = `${tdBase} text-center whitespace-nowrap tabular-nums`;
 const filterInputClass =
-  'w-full h-10 px-3 text-sm border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-transparent';
+  'h-10 px-2.5 text-sm border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-transparent';
+const filterSelectClass = `${filterInputClass} w-auto max-w-full flex-none appearance-auto`;
 
 function compareEmployeeSortField(a, b, field, direction) {
   const asc = direction === 'asc';
@@ -220,7 +223,37 @@ function computeAgeFromDob(dateOfBirth) {
   return age >= 0 ? age : null;
 }
 
-const CREATED_RECENT_DAYS = 30;
+const DOJ_MONTH_OPTIONS = [
+  { value: "All", label: "Any" },
+  { value: "1", label: "January" },
+  { value: "2", label: "February" },
+  { value: "3", label: "March" },
+  { value: "4", label: "April" },
+  { value: "5", label: "May" },
+  { value: "6", label: "June" },
+  { value: "7", label: "July" },
+  { value: "8", label: "August" },
+  { value: "9", label: "September" },
+  { value: "10", label: "October" },
+  { value: "11", label: "November" },
+  { value: "12", label: "December" },
+];
+
+/** Parse DOJ into local calendar month (1–12) and year, or null if missing/invalid. */
+function parseDojParts(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return null;
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) {
+    const year = Number(iso[1]);
+    const month = Number(iso[2]);
+    if (!Number.isFinite(year) || month < 1 || month > 12) return null;
+    return { year, month };
+  }
+  const d = new Date(text);
+  if (Number.isNaN(d.getTime())) return null;
+  return { year: d.getFullYear(), month: d.getMonth() + 1 };
+}
 
 const IfspEmployeeMaster = ({ embedded = false }) => {
   const navigate = useNavigate();
@@ -230,7 +263,8 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
   const [showForm, setShowForm] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [createdFilter, setCreatedFilter] = useState('All');
+  const [dojMonthFilter, setDojMonthFilter] = useState('All');
+  const [dojYearFilter, setDojYearFilter] = useState('All');
   const [departmentFilter, setDepartmentFilter] = useState(readStoredDepartmentFilter);
   const [designationFilter, setDesignationFilter] = useState('All');
   const [employmentTypeFilter, setEmploymentTypeFilter] = useState('All');
@@ -380,6 +414,17 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
       if (!seen.has(key)) seen.set(key, value);
     });
     return Array.from(seen.values());
+  }, [employees]);
+
+  /** Distinct DOJ years from employee records (newest first). */
+  const dojYearsFromData = useMemo(() => {
+    const years = new Set();
+    (employees || []).forEach((row) => {
+      if (!isInHouseEmployeeType(row)) return;
+      const parts = parseDojParts(row?.date_of_joining);
+      if (parts?.year) years.add(parts.year);
+    });
+    return Array.from(years).sort((a, b) => b - a);
   }, [employees]);
 
   const statusCounts = useMemo(() => {
@@ -1443,6 +1488,7 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
     switch (status) {
       case 'Active': return 'bg-green-100 text-green-800';
       case 'Inactive': return 'bg-red-100 text-red-800';
+      case 'Onboarding': return 'bg-amber-100 text-amber-800';
       default: return 'bg-gray-100 text-gray-800';
     }
   };
@@ -1450,7 +1496,9 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
   const getStatusIcon = (status) => {
     switch (status) {
       case 'Active': return <CheckCircle className="h-4 w-4" />;
-      case 'Inactive': return <XCircle className="h-4 w-4" />;
+      case 'Inactive':
+      case 'Onboarding Cancelled': return <XCircle className="h-4 w-4" />;
+      case 'Onboarding': return <UserPlus className="h-4 w-4" />;
       default: return <CheckCircle className="h-4 w-4" />;
     }
   };
@@ -1528,9 +1576,11 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
       if (!matchesStatus) return false;
     }
 
-    if (createdFilter === 'Last30') {
-      const created = Date.parse(employee.created_at || '');
-      if (!Number.isFinite(created) || created < Date.now() - CREATED_RECENT_DAYS * 86400000) return false;
+    if (dojMonthFilter !== 'All' || dojYearFilter !== 'All') {
+      const doj = parseDojParts(employee.date_of_joining);
+      if (!doj) return false;
+      if (dojMonthFilter !== 'All' && doj.month !== Number(dojMonthFilter)) return false;
+      if (dojYearFilter !== 'All' && doj.year !== Number(dojYearFilter)) return false;
     }
 
     const st = searchTerm.trim().toLowerCase();
@@ -1559,7 +1609,8 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
   }), [
     employees,
     searchTerm,
-    createdFilter,
+    dojMonthFilter,
+    dojYearFilter,
     departmentFilter,
     designationFilter,
     employmentTypeFilter,
@@ -1689,19 +1740,20 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
         <div className="px-4 py-3 border-b border-gray-100">
           <p className="text-sm font-semibold text-gray-900">Filters</p>
         </div>
-        <div className="p-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-3 items-center">
-            <div className="relative sm:col-span-2">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4 pointer-events-none" />
+        <div className="p-3 sm:p-4">
+          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap lg:min-w-0">
+            <div className="relative w-full min-w-0 basis-full sm:basis-auto sm:w-[13.5rem] sm:flex-none lg:w-[12.5rem]">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 h-3.5 w-3.5 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search name, machine ID, employee code…"
+                placeholder="Search…"
                 value={searchTerm}
                 onChange={(e) => {
                   setSearchTerm(e.target.value);
                   setCurrentPage(1);
                 }}
-                className={`${filterInputClass} pl-9`}
+                className={`${filterInputClass} w-full pl-8`}
+                aria-label="Search employees"
               />
             </div>
             <select
@@ -1710,10 +1762,10 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
                 setEmploymentTypeFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className={filterInputClass}
+              className={`${filterSelectClass} w-full sm:w-[8.75rem]`}
               aria-label="Employment type"
             >
-              <option value="All">All employment types</option>
+              <option value="All">All types</option>
               {EMPLOYMENT_TYPE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
@@ -1724,9 +1776,10 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
                 setDepartmentFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className={filterInputClass}
+              className={`${filterSelectClass} w-full sm:w-[8.5rem]`}
+              aria-label="Department"
             >
-              <option value="All">All Departments</option>
+              <option value="All">All depts</option>
               {departmentsFromData.map((dept) => (
                 <option key={dept} value={dept}>{dept}</option>
               ))}
@@ -1737,9 +1790,10 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
                 setDesignationFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className={filterInputClass}
+              className={`${filterSelectClass} w-full sm:w-[8.5rem]`}
+              aria-label="Designation"
             >
-              <option value="All">All Designations</option>
+              <option value="All">All roles</option>
               {designationsFromData.map((d) => (
                 <option key={d} value={d}>{d}</option>
               ))}
@@ -1750,38 +1804,72 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
                 setStatusFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              className={filterInputClass}
+              className={`${filterSelectClass} w-full sm:w-[7.75rem]`}
               aria-label="Status"
             >
-              <option value="All">All Status ({statusCounts.all})</option>
+              <option value="All">All ({statusCounts.all})</option>
               {statusesFromData.map((s) => (
                 <option key={s} value={s}>{s} ({statusCounts[s.toLowerCase()] || 0})</option>
               ))}
             </select>
-            <select
-              value={createdFilter}
-              onChange={(e) => {
-                setCreatedFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className={filterInputClass}
-              aria-label="Created"
+
+            {/* Compact DOJ month/year group — same row height as sibling filters */}
+            <div
+              className="inline-flex h-10 w-full min-w-0 flex-none items-stretch overflow-hidden rounded-lg border border-gray-300 bg-white sm:w-auto"
+              role="group"
+              aria-label="Date of joining"
             >
-              <option value="All">Created: any time</option>
-              <option value="Last30">Created in last {CREATED_RECENT_DAYS} days</option>
-            </select>
+              <span className="inline-flex shrink-0 items-center border-r border-gray-200 bg-gray-50 px-2.5 text-xs font-semibold text-gray-600">
+                DOJ
+              </span>
+              <label className="inline-flex min-w-0 flex-1 items-center gap-1 border-r border-gray-200 px-1.5 sm:flex-none">
+                <span className="shrink-0 text-xs font-medium text-gray-500">Month</span>
+                <select
+                  value={dojMonthFilter}
+                  onChange={(e) => {
+                    setDojMonthFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="h-full min-w-[5.25rem] max-w-[7rem] flex-1 border-0 bg-transparent py-0 pl-0 pr-5 text-sm text-gray-900 focus:outline-none focus:ring-0 sm:flex-none"
+                  aria-label="Date of joining month"
+                >
+                  {DOJ_MONTH_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="inline-flex min-w-0 flex-1 items-center gap-1 px-1.5 sm:flex-none">
+                <span className="shrink-0 text-xs font-medium text-gray-500">Year</span>
+                <select
+                  value={dojYearFilter}
+                  onChange={(e) => {
+                    setDojYearFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="h-full min-w-[4rem] max-w-[5.25rem] flex-1 border-0 bg-transparent py-0 pl-0 pr-5 text-sm text-gray-900 focus:outline-none focus:ring-0 sm:flex-none"
+                  aria-label="Date of joining year"
+                >
+                  <option value="All">Any</option>
+                  {dojYearsFromData.map((year) => (
+                    <option key={year} value={String(year)}>{year}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
             <button
               type="button"
               onClick={() => {
                 setSearchTerm('');
-                setCreatedFilter('All');
+                setDojMonthFilter('All');
+                setDojYearFilter('All');
                 setDepartmentFilter('All');
                 setDesignationFilter('All');
                 setEmploymentTypeFilter('All');
                 setStatusFilter('Active');
                 setCurrentPage(1);
               }}
-              className="h-10 bg-gray-600 text-white px-3 rounded-lg hover:bg-gray-700 flex items-center justify-center gap-2 text-sm"
+              className="h-10 w-full sm:w-auto flex-none bg-gray-600 text-white px-3 rounded-lg hover:bg-gray-700 flex items-center justify-center gap-2 text-sm"
             >
               <Filter className="h-4 w-4" />
               <span>Reset</span>
@@ -1962,14 +2050,28 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
                         >
                           <History className="h-4 w-4" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleStatusChange(employee.id, employee.status === 'Active' ? 'Inactive' : 'Active', 'Status changed')}
-                          className={employee.status === 'Active' ? 'text-red-600 hover:text-red-900' : 'text-green-600 hover:text-green-900'}
-                          title={employee.status === 'Active' ? 'Deactivate' : 'Activate'}
-                        >
-                          {employee.status === 'Active' ? <XCircle className="h-4 w-4" /> : <CheckCircle className="h-4 w-4" />}
-                        </button>
+                        {isOnboardingStatus(employee.status) ? (
+                          employee.status === 'Onboarding' ? (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/app/admin/employee/onboarding?employee=${employee.id}`)}
+                              className="text-amber-700 hover:text-amber-900"
+                              title="Open in Onboarding"
+                              aria-label={`Open ${employee.full_name || 'employee'} in Onboarding`}
+                            >
+                              <UserPlus className="h-4 w-4" />
+                            </button>
+                          ) : null
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleStatusChange(employee.id, employee.status === 'Active' ? 'Inactive' : 'Active', 'Status changed')}
+                            className={employee.status === 'Active' ? 'text-red-600 hover:text-red-900' : 'text-green-600 hover:text-green-900'}
+                            title={employee.status === 'Active' ? 'Deactivate' : 'Activate'}
+                          >
+                            {employee.status === 'Active' ? <XCircle className="h-4 w-4" /> : <CheckCircle className="h-4 w-4" />}
+                          </button>
+                        )}
                         <button type="button" onClick={() => handleDelete(employee.id)} className="text-red-600 hover:text-red-900" title="Delete">
                           <Trash2 className="h-4 w-4" />
                         </button>

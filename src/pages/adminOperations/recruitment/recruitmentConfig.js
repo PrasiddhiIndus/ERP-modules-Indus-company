@@ -37,7 +37,7 @@ export const RECRUITMENT_NAV = [
     members: [
       { section: "documents", label: "Documents" },
       { section: "joining", label: "Joining" },
-      { section: "conversion", label: "Convert to employee" },
+      { section: "conversion", label: "Employee conversion" },
     ],
   },
   {
@@ -290,6 +290,15 @@ export const ACTIVITY_TYPES = {
   document_rejected: { label: "Document rejected", tone: "critical" },
   joining_planned: { label: "Joining date planned", tone: "info" },
   joining_no_show: { label: "Did not join", tone: "critical" },
+  onboarding_started: { label: "Onboarding started", tone: "accent" },
+  onboarding_resumed: { label: "Onboarding resumed", tone: "info" },
+  onboarding_synced: { label: "Onboarding up to date", tone: "success" },
+  onboarding_cancelled: { label: "Onboarding stopped", tone: "neutral" },
+  onboarding_linked: { label: "Linked to employee", tone: "success" },
+  onboarding_not_same_person: { label: "Different person confirmed", tone: "neutral" },
+  onboarding_needs_review: { label: "Onboarding needs review", tone: "warning" },
+  onboarding_needs_joining_date: { label: "Joining date needed", tone: "warning" },
+  onboarding_sync_failed: { label: "Onboarding needs attention", tone: "critical" },
   employee_created: { label: "Employee created", tone: "success" },
   employee_linked: { label: "Linked to employee", tone: "success" },
   conversion_failed: { label: "Conversion needs attention", tone: "critical" },
@@ -316,6 +325,8 @@ export const stageMeta = (key) => lookup(PIPELINE_STAGES, key);
 export const outcomeMeta = (key) => lookup(CANDIDATE_OUTCOMES, key);
 export const interviewStatusMeta = (key) => lookup(INTERVIEW_STATUSES, key);
 export const offerStatusMeta = (key) => lookup(OFFER_STATUSES, key);
+/** An offer whose letter was skipped is stored as accepted; show what happened. */
+export const offerMeta = (offer) => (offer?.skipped ? { key: "skipped", label: "Skipped", tone: "neutral" } : offerStatusMeta(offer?.status));
 export const appointmentStatusMeta = (key) => lookup(APPOINTMENT_STATUSES, key);
 export const documentStatusMeta = (key) => lookup(DOCUMENT_STATUSES, key);
 export const requisitionStatusMeta = (key) => lookup(REQUISITION_STATUSES, key);
@@ -325,4 +336,11 @@ export const recommendationMeta = (key) => lookup(INTERVIEW_RECOMMENDATIONS, key
 export const modeLabel = (key) => lookup(INTERVIEW_MODES, key).label;
 
 /** Candidate status pill: a closed outcome wins over the stage it stopped at. */
-export const candidateStatusMeta = (c) => (c?.outcome ? outcomeMeta(c.outcome) : stageMeta(c?.stage));
+export const candidateStatusMeta = (c) => {
+  if (c?.outcome) return outcomeMeta(c.outcome);
+  if (c?.stage === "employee_created") {
+    return { ...stageMeta(c.stage), label: ["Converted", c.employeeCode].filter(Boolean).join(" · ") };
+  }
+  if (c?.offerSkipped && c.stage === "offer_accepted") return { ...stageMeta(c.stage), label: "Offer Skipped" };
+  return stageMeta(c?.stage);
+};

@@ -335,7 +335,7 @@ export function ProgressBar({ value, total, tone = "accent", showLabel = true })
 export function ReadinessIndicator({ readiness, compact = false }) {
   if (!readiness) return null;
   const tone = readiness.ready ? "success" : readiness.done >= readiness.total - 1 ? "warning" : "critical";
-  const label = readiness.ready ? "Ready to join" : `${readiness.total - readiness.done} item${readiness.total - readiness.done === 1 ? "" : "s"} pending`;
+  const label = readiness.ready ? "Complete" : `${readiness.total - readiness.done} item${readiness.total - readiness.done === 1 ? "" : "s"} pending`;
   const checks = [...(readiness.checks || [])].sort((a, b) => Number(b.ok) - Number(a.ok));
   if (compact) {
     return (

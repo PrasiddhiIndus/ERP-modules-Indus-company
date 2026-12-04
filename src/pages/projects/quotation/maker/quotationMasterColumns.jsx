@@ -4,8 +4,10 @@ import { formatDisplayDate, orderQuarterLabel } from '../quotationConstants';
 import StatusBadge from '../StatusBadge';
 import { QUOTATION_TYPES, formatMoneyIn, normalizeType } from './quotationMakerModel';
 
-/** Quotation Master columns, in the agreed order (SR No is added in front). */
+/** Quotation Master columns, in the agreed sheet order (SR No is added in front). */
 export const MASTER_COLUMNS = [
+  { key: 'offer_no', label: 'Offer No', width: 'min-w-[200px]', maxW: 'max-w-[280px]', clamp: true, nowrap: true },
+  { key: 'offer_date', label: 'Offer Date', type: 'date', width: 'min-w-[120px]', nowrap: true },
   { key: 'client_name', label: 'Client Name', width: 'min-w-[220px]', maxW: 'max-w-[280px]', clamp: true, strong: true },
   { key: 'location', label: 'Location', width: 'min-w-[140px]', maxW: 'max-w-[200px]', clamp: true },
   { key: 'contact_person', label: 'Contact Person', width: 'min-w-[150px]', maxW: 'max-w-[200px]', clamp: true },
@@ -24,10 +26,12 @@ export const MASTER_COLUMNS = [
 ];
 
 /**
- * Quotation Master grid: primary columns stay first (same order as before);
+ * Quotation Master grid: Offer No + Date restored with the primary set;
  * remaining Master fields follow and are reached by horizontal scroll.
  */
 export const GRID_PRIMARY_COLUMNS = [
+  { key: 'offer_no', label: 'Offer No', width: 'min-w-[200px]', nowrap: true },
+  { key: 'offer_date', label: 'Offer Date', type: 'date', width: 'min-w-[120px]', nowrap: true },
   { key: 'client_name', label: 'Client Name', width: 'min-w-[220px]', strong: true },
   { key: 'offer_status', label: 'Offer Status', type: 'status', width: 'min-w-[200px]' },
   { key: 'quoted_rate', label: 'Order Value', type: 'money', width: 'min-w-[148px]', nowrap: true },
@@ -36,7 +40,7 @@ export const GRID_PRIMARY_COLUMNS = [
 
 const GRID_PRIMARY_KEYS = new Set(GRID_PRIMARY_COLUMNS.map((c) => c.key));
 
-/** Extra Master columns after the primary four (horizontal scroll). */
+/** Extra Master columns after the primary set (horizontal scroll). */
 export const GRID_EXTRA_COLUMNS = MASTER_COLUMNS.filter((c) => !GRID_PRIMARY_KEYS.has(c.key)).map((c) => ({
   ...c,
   // Prefer wrapping over hard clip so scrolled cells stay readable.
@@ -49,12 +53,8 @@ export const GRID_COLUMNS = [...GRID_PRIMARY_COLUMNS, ...GRID_EXTRA_COLUMNS];
 export const EDITABLE_DETAIL_KEYS = ['offer_status', 'remark'];
 /** Last Follow-up Date is stamped automatically to today on every remark / details save. */
 
-/** Fields editable from "Edit details" (sheet order; Quarter is derived). */
-export const DETAIL_FIELDS = [
-  { key: 'offer_no', label: 'Offer No' },
-  { key: 'offer_date', label: 'Date', type: 'date' },
-  ...MASTER_COLUMNS.filter((c) => c.type !== 'computed'),
-];
+/** Fields shown in "Edit details" (sheet order; Quarter is derived / omitted here). */
+export const DETAIL_FIELDS = MASTER_COLUMNS.filter((c) => c.type !== 'computed');
 
 export function cellValue(row, key) {
   switch (key) {

@@ -120,18 +120,27 @@ describe('2. Order Lost (Quotation Dashboard)', () => {
 describe('3 & 4. Master grid columns and Order Status Date label', () => {
   it('grid keeps primary columns first, then remaining Master fields for horizontal scroll', () => {
     expect(GRID_PRIMARY_COLUMNS.map((c) => c.label)).toEqual([
+      'Offer No',
+      'Offer Date',
       'Client Name',
       'Offer Status',
       'Order Value',
       'Last Follow-up Date',
     ]);
-    expect(GRID_COLUMNS.slice(0, 4).map((c) => c.label)).toEqual(GRID_PRIMARY_COLUMNS.map((c) => c.label));
+    expect(GRID_COLUMNS.slice(0, GRID_PRIMARY_COLUMNS.length).map((c) => c.label)).toEqual(
+      GRID_PRIMARY_COLUMNS.map((c) => c.label)
+    );
     const primaryKeys = new Set(GRID_PRIMARY_COLUMNS.map((c) => c.key));
-    const extraKeys = GRID_COLUMNS.slice(4).map((c) => c.key);
+    const extraKeys = GRID_COLUMNS.slice(GRID_PRIMARY_COLUMNS.length).map((c) => c.key);
     expect(extraKeys.length).toBeGreaterThan(0);
     expect(extraKeys.every((k) => !primaryKeys.has(k))).toBe(true);
     expect(new Set(GRID_COLUMNS.map((c) => c.key)).size).toBe(GRID_COLUMNS.length);
     expect(MASTER_COLUMNS.every((c) => GRID_COLUMNS.some((g) => g.key === c.key))).toBe(true);
+    expect(MASTER_COLUMNS.map((c) => c.key).slice(0, 2)).toEqual(['offer_no', 'offer_date']);
+    expect(cellValue({ offer_no: 'IFSPL/P/SRE/ABC/11-1/26-27' }, 'offer_no')).toBe(
+      'IFSPL/P/SRE/ABC/11-1/26-27'
+    );
+    expect(cellValue({ offer_date: '2026-11-13' }, 'offer_date')).toBe('2026-11-13');
     expect(cellValue({ quoted_rate: null, grand_total: 1500 }, 'quoted_rate')).toBe(1500);
   });
 
