@@ -67,7 +67,18 @@ export default function JoiningPage() {
       key: "documents",
       label: "Documents",
       sortValue: (c) => (c.documents.total ? c.documents.verified / c.documents.total : 0),
-      render: (c) => (c.documents.total ? <div className="w-28"><ProgressBar value={c.documents.verified} total={c.documents.total} tone={c.documents.pending ? "warning" : "success"} /></div> : <span className="text-ink-muted">—</span>),
+      render: (c) =>
+        c.documents.total ? (
+          <div className="w-28">
+            <ProgressBar
+              value={c.documents.verified}
+              total={c.documents.total}
+              tone={c.documents.verified >= c.documents.total ? "success" : "warning"}
+            />
+          </div>
+        ) : (
+          <span className="text-ink-muted">—</span>
+        ),
     },
     { key: "stage", label: "Current stage", sortValue: (c) => STAGE_INDEX[c.stage], render: (c) => <StatusPill meta={candidateStatusMeta(c)} /> },
     { key: "appointmentStatus", label: "Appointment letter", render: (c) => (c.appointmentStatus ? <StatusPill meta={appointmentStatusMeta(c.appointmentStatus)} /> : "—") },

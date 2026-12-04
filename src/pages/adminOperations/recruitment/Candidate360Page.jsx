@@ -535,7 +535,11 @@ function NextStep({ data, caps, open, showTab }) {
         break;
       case "documents":
         title = nextAction(c);
-        hint = `Documents ${c.documents.verified}/${c.documents.total} verified${c.documents.toReview ? `, ${c.documents.toReview} waiting for review` : ""}. The rest can be completed in Employee Master after conversion.`;
+        hint = `Documents ${c.documents.verified}/${c.documents.total} verified${
+          c.documents.requiredTotal
+            ? ` (${c.documents.requiredVerified}/${c.documents.requiredTotal} mandatory)`
+            : ""
+        }${c.documents.toReview ? `, ${c.documents.toReview} waiting for review` : ""}. The rest can be completed in Employee Master after conversion.`;
         add("documents", "Request documents", () => open("email", { templateKey: "document_request" }), Send);
         break;
       case "ready_to_join":

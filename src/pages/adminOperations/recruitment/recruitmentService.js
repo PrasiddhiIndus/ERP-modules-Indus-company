@@ -111,17 +111,76 @@ function readinessFor(c) {
     { key: "appointment", label: "Appointment letter signed", ok: c.appointment_status === "signed" },
   ];
   // After conversion the document checklist is kept in Employee Master.
-  if (!converted && c.docs_required_total > 0) {
-    checks.splice(2, 0, { key: "documents", label: "Mandatory documents verified", ok: c.docs_required_verified >= c.docs_required_total });
+  const requiredTotal = Number(c.docs_required_total || 0);
+  const requiredVerified = Number(c.docs_required_verified || 0);
+  if (!converted && requiredTotal > 0) {
+    checks.splice(2, 0, {
+      key: "documents",
+      label: "Mandatory documents verified",
+      ok: requiredVerified >= requiredTotal,
+    });
   }
   const done = checks.filter((x) => x.ok).length;
   return { checks, done, total: checks.length, ready: done === checks.length };
 }
 
+/**
+ * Count checklist rows from the same document records the UI lists.
+ * Dedupes by id so pagination / joins cannot inflate totals.
+ */
+export function summarizeDocuments(docs = []) {
+  const seen = new Set();
+  const unique = [];
+  for (const d of docs || []) {
+    if (!d?.id || seen.has(d.id)) continue;
+    seen.add(d.id);
+    unique.push(d);
+  }
+  const byStatus = (status) => unique.filter((d) => d.status === status).length;
+  const required = unique.filter((d) => d.required);
+  const verified = byStatus("verified");
+  const total = unique.length;
+  return {
+    docs: unique,
+    total,
+    verified,
+    pending: byStatus("pending"),
+    submitted: byStatus("submitted"),
+    underReview: byStatus("under_review"),
+    rejected: byStatus("rejected"),
+    toReview: unique.filter((d) => ["submitted", "under_review"].includes(d.status)).length,
+    requiredTotal: required.length,
+    requiredVerified: required.filter((d) => d.status === "verified").length,
+    requiredComplete: required.length > 0 && required.every((d) => d.status === "verified"),
+  };
+}
+
+function documentsSummaryFromOverview(c) {
+  const requiredTotal = Number(c.docs_required_total || 0);
+  const requiredVerified = Number(c.docs_required_verified || 0);
+  const total = Number(c.docs_total || 0);
+  // Prefer full-checklist verified count; fall back for DBs without the new overview columns.
+  const verified =
+    c.docs_verified != null ? Number(c.docs_verified) : requiredVerified;
+  const pending =
+    c.docs_pending != null ? Number(c.docs_pending) : Math.max(0, total - verified);
+  return {
+    total,
+    verified,
+    pending,
+    submitted: Number(c.docs_submitted || 0),
+    underReview: Number(c.docs_under_review || 0),
+    rejected: Number(c.docs_rejected || 0),
+    toReview: Number(c.docs_to_review || 0),
+    requiredTotal,
+    requiredVerified,
+    requiredComplete: requiredTotal > 0 && requiredVerified >= requiredTotal,
+  };
+}
+
 function mapCandidate(row, offerSkipped = false, employee = null) {
   const c = withEmployee(row, employee);
-  const total = Number(c.docs_required_total || 0);
-  const verified = Number(c.docs_required_verified || 0);
+  const documents = documentsSummaryFromOverview(c);
   return {
     id: c.id,
     candidateNo: c.candidate_no,
@@ -185,7 +244,7 @@ function mapCandidate(row, offerSkipped = false, employee = null) {
     appointmentId: c.appointment_id,
     appointmentStatus: c.appointment_status || "",
     appointmentRef: c.appointment_ref || "",
-    documents: { total, verified, pending: Math.max(0, total - verified), toReview: Number(c.docs_to_review || 0) },
+    documents,
     readiness: readinessFor(c),
     version: c.version,
   };
@@ -623,8 +682,12 @@ export async function getCandidateWorkspace(id) {
   ]);
   const names = Object.fromEntries(templates.map((t) => [t.key, t.name]));
   const mappedOffers = offers.map(mapOffer);
+  const mappedDocuments = documents.map(mapDocument);
+  const candidate = mapCandidate(row, mappedOffers.some((o) => o.skipped), employees.get(id));
+  // Prefer live checklist rows over overview aggregates so Documents tab list and totals match.
+  candidate.documents = summarizeDocuments(mappedDocuments);
   return {
-    candidate: mapCandidate(row, mappedOffers.some((o) => o.skipped), employees.get(id)),
+    candidate,
     requisition: reqRes?.data ? mapRequisition(reqRes.data) : null,
     screenings: screenings.map((s) => ({
       id: s.id,
@@ -639,7 +702,7 @@ export async function getCandidateWorkspace(id) {
     interviews: interviews.map(mapInterview),
     offers: mappedOffers,
     appointments: appointments.map(mapAppointment),
-    documents: documents.map(mapDocument),
+    documents: mappedDocuments,
     communications: comms.map((m) => mapCommunication(m, names)),
     activity: events.map(mapEvent),
   };
@@ -658,7 +721,11 @@ export async function listAppointments() {
 }
 
 export async function listDocuments() {
-  return (await selectAll(T.documents, `*, ${CANDIDATE_EMBED}`)).map(mapDocument);
+  return (
+    await selectAll(T.documents, `*, ${CANDIDATE_EMBED}`, (q) =>
+      q.order("candidate_id").order("label")
+    )
+  ).map(mapDocument);
 }
 
 export async function listTemplates() {
