@@ -119,6 +119,16 @@ export async function fetchEmployeeKycDocumentCountsByEmployee(employeeMasterIds
   return counts;
 }
 
+/** True when this employee came through Recruitment (as far as the signed-in user may see). */
+export async function employeeHasRecruitmentRecord(employeeMasterId) {
+  const { data, error } = await supabase
+    .from('admin_recruitment_candidates')
+    .select('id')
+    .eq('employee_master_id', Number(employeeMasterId))
+    .limit(1);
+  return !error && Boolean(data?.length);
+}
+
 export async function seedEmployeeDocuments(employeeMasterId) {
   return api(
     '/api/admin-employee-documents/seed',

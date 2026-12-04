@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { FileSignature, Pencil, Send, Upload, UserRound, XCircle } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { FileSignature, Pencil, Send, Upload, UserCheck, UserRound, XCircle } from "lucide-react";
 import { Drawer } from "../../../components/erpUi";
 import { toast } from "../../../lib/toast";
-import { APPOINTMENT_STATUSES, OFFER_STATUSES, appointmentStatusMeta, offerStatusMeta } from "./recruitmentConfig";
+import { APPOINTMENT_STATUSES, OFFER_STATUSES, appointmentStatusMeta, offerMeta } from "./recruitmentConfig";
 import { cancelAppointment, listAppointments, listOffers, prepareAppointmentLetter, prepareOfferLetter, withdrawOffer } from "./recruitmentService";
 import {
   AsyncBoundary,
@@ -32,13 +32,13 @@ async function loadLetters() {
   return { offers, appointments };
 }
 
-/** Accepted offers that do not yet have a live appointment letter. */
+/** Employees converted from Recruitment who do not have a live appointment letter yet. */
 function pendingAppointmentRows(offers = [], appointments = []) {
   const hasLiveAppt = new Set(
     appointments.filter((a) => a.status !== "cancelled").map((a) => a.candidateId)
   );
   return offers
-    .filter((o) => o.status === "accepted" && o.candidateLive && !hasLiveAppt.has(o.candidateId))
+    .filter((o) => o.status === "accepted" && o.candidateStage === "employee_created" && !hasLiveAppt.has(o.candidateId))
     .map((o) => ({
       id: `ready:${o.id}`,
       readyOfferId: o.id,
@@ -47,6 +47,7 @@ function pendingAppointmentRows(offers = [], appointments = []) {
       candidateName: o.candidateName,
       candidateEmail: o.candidateEmail,
       candidateLive: o.candidateLive,
+      candidateOpen: true,
       letterNo: "",
       status: "ready",
       position: o.position,
@@ -71,11 +72,12 @@ function pendingAppointmentRows(offers = [], appointments = []) {
 }
 
 const KINDS = {
-  offer: { statuses: OFFER_STATUSES, meta: offerStatusMeta, numberKey: "offerNo", numberLabel: "Offer no.", title: "Offer", category: "offer" },
-  appointment: { statuses: APPOINTMENT_STATUSES, meta: appointmentStatusMeta, numberKey: "letterNo", numberLabel: "Letter no.", title: "Appointment letter", category: "appointment" },
+  offer: { statuses: OFFER_STATUSES, meta: offerMeta, numberKey: "offerNo", numberLabel: "Offer no.", title: "Offer", category: "offer" },
+  appointment: { statuses: APPOINTMENT_STATUSES, meta: (a) => appointmentStatusMeta(a?.status), numberKey: "letterNo", numberLabel: "Letter no.", title: "Appointment letter", category: "appointment" },
 };
 
 export default function OffersPage() {
+  const navigate = useNavigate();
   const caps = useCapabilities();
   const { data, loading, error, reload } = useRecruitmentData(loadLetters);
   const [kindKey, setKindKey] = useState("offer");
@@ -88,14 +90,10 @@ export default function OffersPage() {
   const offers = data?.offers || [];
   const appointments = data?.appointments || [];
   const readyRows = useMemo(() => pendingAppointmentRows(offers, appointments), [offers, appointments]);
-  const candidateHasAppointment = useMemo(() => {
-    const set = new Set(appointments.filter((a) => a.status !== "cancelled").map((a) => a.candidateId));
-    return (candidateId) => set.has(candidateId);
-  }, [appointments]);
 
   const rows = useMemo(() => {
     if (kindKey === "offer") return offers;
-    // Appointment letters tab: show ready-to-generate accepted offers + existing letters.
+    // Appointment letters tab: converted employees without a letter first, then every letter.
     return [...readyRows, ...appointments];
   }, [kindKey, offers, appointments, readyRows]);
 
@@ -112,7 +110,7 @@ export default function OffersPage() {
 
   const open = rows.find((r) => r.id === openId) || null;
   const close = () => setModal(null);
-  const canAct = caps.offers && open?.candidateLive;
+  const canAct = caps.offers && (kindKey === "offer" ? open?.candidateLive : open?.candidateOpen);
 
   const appointmentCandidate =
     modal?.name === "appointment" && modal?.candidate
@@ -121,7 +119,6 @@ export default function OffersPage() {
         ? {
             id: open.candidateId,
             name: open.candidateName,
-            expectedJoining: open.joiningDate || "",
           }
         : null;
 
@@ -132,7 +129,6 @@ export default function OffersPage() {
         id: row.candidateId,
         name: row.candidateName,
         email: row.candidateEmail || "",
-        expectedJoining: row.joiningDate || "",
       },
     });
   };
@@ -147,7 +143,7 @@ export default function OffersPage() {
     { key: "sentOn", label: "Sent", render: (r) => (r.pendingAppointment ? <span className="text-ink-muted">—</span> : fmtDate(r.sentOn)) },
     { key: "viewedOn", label: "Viewed", render: (r) => (r.pendingAppointment ? <span className="text-ink-muted">—</span> : r.viewedOn ? <span className="text-success">{fmtDate(r.viewedOn)}</span> : <span className="text-ink-muted">No</span>) },
     { key: "signedOn", label: "Signed", render: (r) => (r.pendingAppointment ? <span className="text-ink-muted">—</span> : r.signedDoc ? <span className="text-success">{fmtDate(r.signedOn)}</span> : <span className="text-ink-muted">—</span>) },
-    { key: "status", label: "Status", render: (r) => <StatusPill meta={kind.meta(r.status)} /> },
+    { key: "status", label: "Status", render: (r) => <StatusPill meta={kind.meta(r)} /> },
   ];
 
   return (
@@ -170,7 +166,7 @@ export default function OffersPage() {
         <div className={kindKey === "appointment" && readyRows.length ? "px-4 pt-3" : ""}>
           {kindKey === "appointment" && readyRows.length ? (
             <p className="rounded-md border border-success-border bg-success-soft px-3 py-2 text-[11px] text-success">
-              {readyRows.length} accepted offer{readyRows.length === 1 ? "" : "s"} ready for an appointment letter. Open a row and choose Generate letter.
+              {readyRows.length} converted employee{readyRows.length === 1 ? "" : "s"} ready for an appointment letter. Open a row and choose Generate appointment letter.
             </p>
           ) : null}
         </div>
@@ -199,7 +195,7 @@ export default function OffersPage() {
               emptyMessage={
                 kindKey === "offer"
                   ? "Offers are prepared from the candidate's profile once they are Selected."
-                  : "When a candidate accepts an offer, they appear here so you can generate the appointment letter."
+                  : "Candidates appear here after they are converted to Employee Master."
               }
             />
           </AsyncBoundary>
@@ -210,7 +206,7 @@ export default function OffersPage() {
         {open ? (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-2">
-              <StatusPill meta={kind.meta(open.status)} />
+              <StatusPill meta={kind.meta(open)} />
               <span className="font-mono text-[11px] text-ink-muted">{open[kind.numberKey] || (open.pendingAppointment ? "Not generated yet" : "Draft")}</span>
             </div>
             {open.closedReason || open.responseNote ? <p className="rounded-md bg-surface-sunken px-3 py-2 text-[11px] text-ink-secondary">{open.closedReason || open.responseNote}</p> : null}
@@ -241,7 +237,7 @@ export default function OffersPage() {
               <div className="flex flex-wrap gap-2 border-t border-divider pt-4">
                 {kindKey === "offer" ? (
                   <>
-                    {open.status !== "draft" && !open.generatedDoc && ["generated", "sent", "viewed", "accepted"].includes(open.status) ? (
+                    {!open.skipped && open.status !== "draft" && !open.generatedDoc && ["generated", "sent", "viewed", "accepted"].includes(open.status) ? (
                       <button
                         type="button"
                         className={btn.primary}
@@ -250,7 +246,7 @@ export default function OffersPage() {
                         <FileSignature className="h-3.5 w-3.5" /> Prepare letter
                       </button>
                     ) : null}
-                    {["generated", "sent", "viewed", "accepted"].includes(open.status) ? (
+                    {!open.skipped && ["generated", "sent", "viewed", "accepted"].includes(open.status) ? (
                       <button type="button" className={btn.secondary} onClick={() => setModal({ name: "revise" })}>
                         <Pencil className="h-3.5 w-3.5" /> Edit & regenerate letter
                       </button>
@@ -276,12 +272,12 @@ export default function OffersPage() {
                         Record response
                       </button>
                     ) : null}
-                    {open.status === "accepted" && !candidateHasAppointment(open.candidateId) ? (
-                      <button type="button" className={btn.primary} onClick={() => openAppointmentModal(open)}>
-                        <FileSignature className="h-3.5 w-3.5" /> Generate appointment letter
-                      </button>
+                    {open.status === "accepted" ? (
+                      <Link to={`../candidates/${open.candidateId}`} className={btn.primary}>
+                        <UserCheck className="h-3.5 w-3.5" /> {open.candidateStage === "employee_created" ? "Converted · open candidate" : "Joining date & conversion"}
+                      </Link>
                     ) : null}
-                    {open.status === "accepted" && !open.signedDoc ? (
+                    {!open.skipped && open.status === "accepted" && !open.signedDoc ? (
                       <button type="button" className={btn.secondary} onClick={() => setModal({ name: "upload", kind: "offer_signed" })}>
                         <Upload className="h-3.5 w-3.5" /> Upload signed copy
                       </button>
@@ -420,16 +416,8 @@ export default function OffersPage() {
             offer={open}
             onClose={close}
             onRecorded={(response) => {
-              if (response !== "accepted") return;
-              setKindKey("appointment");
-              setStatus("ready");
-              setOpenId(`ready:${open.id}`);
-              openAppointmentModal({
-                candidateId: open.candidateId,
-                candidateName: open.candidateName,
-                candidateEmail: open.candidateEmail,
-                joiningDate: open.joiningDate,
-              });
+              // Date of joining and conversion come next, on the candidate's page.
+              if (response === "accepted") navigate(`../candidates/${open.candidateId}`);
             }}
           />
           <UploadModal

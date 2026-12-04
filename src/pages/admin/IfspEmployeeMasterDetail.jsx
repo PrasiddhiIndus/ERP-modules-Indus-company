@@ -30,6 +30,7 @@ import EmployeeTdsTab from "./employeeMaster/deductions/EmployeeTdsTab";
 import EmployeeForm16Tab from "./employeeMaster/deductions/EmployeeForm16Tab";
 import EmployeeLeavesTab from "./employeeMaster/EmployeeLeavesTab";
 import EmployeeToursTab from "./employeeMaster/EmployeeToursTab";
+import EmployeeAppointmentLetterCard from "./employeeMaster/EmployeeAppointmentLetterCard";
 import EmployeeMasterDocumentsPanel from "./employeeMaster/EmployeeMasterDocumentsPanel";
 import EmployeeSalaryHistoryTab from "./employeeMaster/EmployeeSalaryHistoryTab";
 import EmployeePayslipsTab from "./employeeMaster/EmployeePayslipsTab";
@@ -382,6 +383,14 @@ export default function IfspEmployeeMasterDetail() {
               .join(" · ")}
           >
             <StatusChip label={employee.status || "—"} severity={statusSeverity(employee.status)} />
+            {employee.status === "Onboarding" ? (
+              <Link
+                to={`/app/admin/employee/onboarding?employee=${employee.id}`}
+                className="inline-flex h-8 items-center rounded-lg border border-gray-300 bg-white px-3 text-xs font-medium hover:bg-gray-50"
+              >
+                Open in Onboarding
+              </Link>
+            ) : null}
           </PageTaskHeader>
 
           {salaryAdmin && salaryVariances.length > 0 ? (
@@ -614,7 +623,10 @@ export default function IfspEmployeeMasterDetail() {
             ) : null}
 
             {activeTab === "documents" ? (
-              <EmployeeMasterDocumentsPanel employee={employee} />
+              <div className="space-y-4">
+                <EmployeeAppointmentLetterCard employeeId={employee.id} />
+                <EmployeeMasterDocumentsPanel employee={employee} />
+              </div>
             ) : null}
 
             {activeTab === "fnf" ? (

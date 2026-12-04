@@ -44,9 +44,17 @@ function isSameMonthDay(dateStr, ref = new Date()) {
   return occurrence.getMonth() === ref.getMonth() && occurrence.getDate() === ref.getDate();
 }
 
+/**
+ * Employee Master records of selected candidates who have not joined ('Onboarding', 'Onboarding Cancelled').
+ * Recruitment creates them and turns them into employees; they are never counted as staff.
+ */
+export function isOnboardingStatus(status) {
+  return /^onboarding/i.test(String(status || "").trim());
+}
+
 /** @param {Array<object>} employees */
 function isActiveEmployee(e) {
-  return String(e?.status || "").trim().toLowerCase() !== "inactive";
+  return String(e?.status || "").trim().toLowerCase() !== "inactive" && !isOnboardingStatus(e?.status);
 }
 
 function birthdayReminderEnabled(e) {

@@ -130,7 +130,7 @@ function PortalBody({ token, data, onChange }) {
 
       {data.offer ? <OfferSection token={token} offer={data.offer} closed={data.closed} letterHref={letterHref} onChange={onChange} /> : null}
       {data.appointment ? <AppointmentSection token={token} appointment={data.appointment} closed={data.closed} letterHref={letterHref} onChange={onChange} /> : null}
-      {Array.isArray(data.documents) ? <DocumentsSection token={token} documents={data.documents} open={data.documentsOpen} onChange={onChange} /> : null}
+      {Array.isArray(data.documents) ? <DocumentsSection token={token} documents={data.documents} open={data.documentsOpen} moved={data.documentsMoved} onChange={onChange} /> : null}
     </>
   );
 }
@@ -295,12 +295,16 @@ function AppointmentSection({ token, appointment, closed, letterHref, onChange }
   );
 }
 
-function DocumentsSection({ token, documents, open, onChange }) {
+function DocumentsSection({ token, documents, open, moved, onChange }) {
   const { busy, message, upload } = useUpload(token, onChange);
   return (
     <Card title="Joining documents">
       <div className="space-y-3">
-        {!open ? <p className="text-xs text-ink-muted">Document uploads will open once your appointment letter is signed.</p> : null}
+        {!open ? (
+          <p className="text-xs text-ink-muted">
+            {moved ? "Uploads on this link are closed. HR will contact you for any remaining documents." : "Document uploads will open once your appointment letter is signed."}
+          </p>
+        ) : null}
         {documents.length ? (
           <ul className="divide-y divide-divider">
             {documents.map((d) => {

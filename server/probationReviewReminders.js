@@ -19,7 +19,7 @@ const SEND_AFTER_IST_HOUR = 10;
 const PROBATION_MONTHS = 6;
 const LOG_TABLE = 'admin_probation_review_reminders';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const INACTIVE_STATUSES = new Set(['inactive', 'left']);
+const INACTIVE_STATUSES = new Set(['inactive', 'left', 'onboarding', 'onboarding cancelled']);
 const PROBATION_TYPES = new Set(['probation', 'probahtion']);
 
 function istNow(now = new Date()) {

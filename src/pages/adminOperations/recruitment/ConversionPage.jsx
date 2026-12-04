@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { ExternalLink, UserPlus } from "lucide-react";
-import { conversionStatusMeta } from "./recruitmentConfig";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { ExternalLink, FileSignature, UserPlus } from "lucide-react";
+import { STAGE_INDEX, appointmentStatusMeta, candidateStatusMeta } from "./recruitmentConfig";
+import { isConvertible, isLetterDue, nextAction } from "./recruitmentFlow";
 import { listCandidates } from "./recruitmentService";
 import { AsyncBoundary, Avatar, DataTable, SearchBox, StatusPill, Tabs, btn, fmtDate, searchClass, toolbarClass, useCapabilities, useRecruitmentData } from "./RecruitmentUi";
 import { ConvertModal } from "./RecruitmentForms";
@@ -14,18 +15,24 @@ export default function ConversionPage() {
   const navigate = useNavigate();
   const caps = useCapabilities();
   const { data, loading, error, reload } = useRecruitmentData(listCandidates);
-  const [tab, setTab] = useState("pending");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(params.get("tab") === "letters" ? "letters" : "pending");
   const [search, setSearch] = useState("");
-  const [convertFor, setConvertFor] = useState(null);
+  const [convertId, setConvertId] = useState(null);
 
-  const pending = useMemo(() => (data || []).filter((c) => !c.outcome && c.stage === "joined"), [data]);
-  const converted = useMemo(() => (data || []).filter((c) => c.stage === "employee_created"), [data]);
+  const groups = useMemo(() => {
+    const all = data || [];
+    return {
+      pending: all.filter(isConvertible),
+      letters: all.filter(isLetterDue),
+      converted: all.filter((c) => c.stage === "employee_created"),
+    };
+  }, [data]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const base = tab === "pending" ? pending : tab === "converted" ? converted : [...pending, ...converted];
-    return base.filter((c) => !q || [c.name, c.employeeCode, c.designation, c.site].join(" ").toLowerCase().includes(q));
-  }, [tab, search, pending, converted]);
+    return groups[tab].filter((c) => !q || [c.name, c.employeeCode, c.designation, c.site].join(" ").toLowerCase().includes(q));
+  }, [tab, search, groups]);
 
   const columns = [
     {
@@ -41,28 +48,34 @@ export default function ConversionPage() {
     { key: "employeeCode", label: "Employee code", render: (c) => <span className="font-mono text-[11px]">{c.employeeCode || "—"}</span> },
     { key: "designation", label: "Position" },
     { key: "site", label: "Site" },
-    { key: "actualJoining", label: "Actual joining", render: (c) => fmtDate(c.actualJoining) },
+    { key: "joining", label: "Date of joining", sortValue: (c) => c.actualJoining || c.expectedJoining || "", render: (c) => fmtDate(c.actualJoining || c.expectedJoining) },
     { key: "convertedAt", label: "Converted", render: (c) => (c.convertedAt ? `${fmtDate(c.convertedAt)}${c.convertedBy ? ` · ${c.convertedBy}` : ""}` : "—") },
-    { key: "conversionStatus", label: "Status", render: (c) => <StatusPill meta={conversionStatusMeta(c.conversionStatus)} /> },
+    { key: "stage", label: "Current stage", sortValue: (c) => STAGE_INDEX[c.stage], render: (c) => <StatusPill meta={candidateStatusMeta(c)} /> },
+    { key: "appointmentStatus", label: "Appointment letter", render: (c) => (c.appointmentStatus ? <StatusPill meta={appointmentStatusMeta(c.appointmentStatus)} /> : "—") },
+    { key: "nextAction", label: "Next action", sortValue: nextAction, render: (c) => nextAction(c) || <span className="text-ink-muted">Complete</span> },
     {
       key: "actions",
       label: "Actions",
       sortable: false,
       render: (c) =>
-        c.conversionStatus === "converted" ? (
+        tab === "letters" ? (
+          <Link to={`../candidates/${c.id}?tab=appointment`} onClick={(e) => e.stopPropagation()} className={btn.primary}>
+            <FileSignature className="h-3.5 w-3.5" /> Appointment letter
+          </Link>
+        ) : c.conversionStatus === "converted" ? (
           <Link to={employeeMasterPath(c)} onClick={(e) => e.stopPropagation()} className={btn.secondary}>
             <ExternalLink className="h-3.5 w-3.5" /> Open employee
           </Link>
-        ) : caps.conversion ? (
+        ) : caps.conversion && (caps.joining || c.stage === "joined") ? (
           <button
             type="button"
             className={btn.primary}
             onClick={(e) => {
               e.stopPropagation();
-              setConvertFor(c);
+              setConvertId(c.id);
             }}
           >
-            <UserPlus className="h-3.5 w-3.5" /> Create employee
+            <UserPlus className="h-3.5 w-3.5" /> Convert
           </button>
         ) : null,
     },
@@ -77,8 +90,9 @@ export default function ConversionPage() {
             value={tab}
             onChange={setTab}
             tabs={[
-              { key: "pending", label: "Ready to convert", count: pending.length },
-              { key: "converted", label: "Converted", count: converted.length },
+              { key: "pending", label: "Ready to convert", count: groups.pending.length },
+              { key: "letters", label: "Appointment letter due", count: groups.letters.length },
+              { key: "converted", label: "Converted", count: groups.converted.length },
             ]}
           />
         </div>
@@ -92,15 +106,15 @@ export default function ConversionPage() {
               columns={columns}
               rows={rows}
               onRowClick={(c) => navigate(`../candidates/${c.id}`)}
-              initialSort={{ key: "actualJoining", dir: "desc" }}
+              initialSort={{ key: "joining", dir: "desc" }}
               emptyTitle={tab === "pending" ? "Everyone is converted" : "No candidates"}
-              emptyMessage="Candidates appear here once they are marked as joined."
+              emptyMessage="Candidates appear here once their offer is accepted or skipped."
             />
           </AsyncBoundary>
         </div>
       </div>
 
-      <ConvertModal open={Boolean(convertFor)} candidate={convertFor} onClose={() => setConvertFor(null)} />
+      <ConvertModal open={Boolean(convertId)} candidate={(data || []).find((c) => c.id === convertId) || null} onClose={() => setConvertId(null)} />
     </div>
   );
 }

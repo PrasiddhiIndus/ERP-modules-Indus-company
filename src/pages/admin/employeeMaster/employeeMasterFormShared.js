@@ -1,6 +1,7 @@
 import {
   normalizeEmploymentType,
   inferEmploymentTypeFromEmployeeId,
+  isOnboardingStatus,
   computeIfsplExperienceYears,
   computeTotalExperienceYears,
 } from '../../../utils/employeeMasterReminders';
@@ -127,9 +128,13 @@ export function employeeToFormData(employee, departments = []) {
   if (!employee) return emptyEmployeeMasterForm();
   return {
     employee_id: employee.employee_id || '',
-    employment_type: normalizeEmploymentType(
-      employee.employment_type || inferEmploymentTypeFromEmployeeId(employee.employee_id),
-    ),
+    // Not chosen yet on an onboarding record: do not assume Permanent.
+    employment_type:
+      isOnboardingStatus(employee.status) && !employee.employment_type
+        ? ''
+        : normalizeEmploymentType(
+            employee.employment_type || inferEmploymentTypeFromEmployeeId(employee.employee_id),
+          ),
     employee_code: employee.employee_code || '',
     timestamp: employee.timestamp || '',
     full_name: employee.full_name || '',
