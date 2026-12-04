@@ -71,7 +71,7 @@ export const DOMESTIC_COST_COLUMNS = [
 /**
  * International Procurement — Rate Workout (IMPORT COST + SUPPLY COST).
  * Blue = input, yellow = formula, green = key totals, purple = per unit rate.
- * Formulas match Cost_Sheet_Columns_and_Formulas.pdf / Rate Workout sheet (AM = AL × V Clearance).
+ * Formulas match the Rate Workout sheet. Total without GST is rate to be quoted × item quantity.
  */
 export const INTERNATIONAL_COST_COLUMNS = [
   // —— IMPORT COST ——
@@ -221,7 +221,7 @@ function computeDomestic(getVal) {
  * AI = (AF + AH) / D (per unit rate)
  * AK = AI × incentive %
  * AL = AI + AK (rate to be quoted)
- * AM = AL × V (rate × Clearance Charge — sheet formula)
+ * AM = AL × item quantity (total amount without GST)
  * AO = AM × GST %
  * AP = AM + AO
  * Each formula cell is ROUND(..., 2) so displayed AL/AM/AO add up to AP (no 0.01 drift).
@@ -266,8 +266,8 @@ function computeInternational(getVal) {
   const incentiveAmount = round2(pctOf(perUnitRate, getVal('incentive_pct')));
   // AL = AI + AK
   const rateToQuote = round2(perUnitRate + incentiveAmount);
-  // AM = AL × V (Clearance Charge) — Rate Workout sheet formula
-  const totalWithoutGst = round2(rateToQuote * clearance);
+  // Total amount without GST = rate to be quoted × item quantity
+  const totalWithoutGst = round2(rateToQuote * qty);
   // AO = AM × AN%
   const gstAmount = round2(pctOf(totalWithoutGst, getVal('gst_pct')));
   // AP = AM + AO
