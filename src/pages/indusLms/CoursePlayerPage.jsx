@@ -11,8 +11,16 @@ import {
 import { lmsLearner } from './lmsApi';
 import { presignLmsR2Get } from './lmsR2';
 import { MY_LEARNING } from './lmsAccess';
+import LearningPlayerPage from './LearningPlayerPage';
+import { isStudioCourseId } from './lmsStudioStore';
 
 export default function CoursePlayerPage() {
+  const { courseId } = useParams();
+  if (isStudioCourseId(courseId)) return <LearningPlayerPage />;
+  return <ApiCoursePlayerPage />;
+}
+
+function ApiCoursePlayerPage() {
   const { courseId } = useParams();
   const navigate = useNavigate();
   const [data, setData] = useState(null);
