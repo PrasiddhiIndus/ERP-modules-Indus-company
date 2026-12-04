@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { PrimaryButton, SectionCard } from "../../../components/erpUi";
 import { CrSecondaryButton } from "./components/CrShared";
@@ -33,6 +34,7 @@ export default function ConferenceRoomsDashboardPage() {
   } = useConferenceRooms();
   const [calMode, setCalMode] = useState("day");
   const [calDate, setCalDate] = useState(today);
+  const [roomFilter, setRoomFilter] = useState("all");
   const [detailId, setDetailId] = useState(null);
   const [cancelId, setCancelId] = useState(null);
   const [extendId, setExtendId] = useState(null);
@@ -48,11 +50,12 @@ export default function ConferenceRoomsDashboardPage() {
         .filter(
           (x) =>
             x.st === BOOKING_STATUS.OK &&
+            (roomFilter === "all" || x.room === roomFilter) &&
             (x.date > today || (x.date === today && toMinutes(x.start) > nowMins))
         )
         .sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`))
         .slice(0, 4),
-    [bookings, today, nowMins]
+    [bookings, today, nowMins, roomFilter]
   );
 
   const calLabel =
@@ -61,12 +64,18 @@ export default function ConferenceRoomsDashboardPage() {
       : `${formatDayLabel(weekStartMonday(calDate))} – ${formatDayLabel(addDays(weekStartMonday(calDate), 6))}`;
 
   const firstName = identity?.display_name?.split(" ")[0] || "there";
+  const step = calMode === "week" ? 7 : 1;
+
+  const openDayView = (d) => {
+    setCalDate(d);
+    setCalMode("day");
+  };
 
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2.5">
         <div>
-          <h2 className="text-[22px] font-semibold tracking-tight text-ink lg:text-2xl">
+          <h2 className="text-[20px] font-semibold tracking-tight text-ink lg:text-[22px]">
             Welcome, {firstName}
           </h2>
           <p className="type-meta text-ink-secondary">
@@ -92,84 +101,148 @@ export default function ConferenceRoomsDashboardPage() {
 
       <RoomAvailabilityStrip />
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.5fr_1fr]">
-        <SectionCard
-          title="Room calendar"
-          right={
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg bg-surface-sunken p-0.5">
-                {["day", "week"].map((m) => (
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1.65fr)_minmax(280px,1fr)]">
+        <SectionCard title="Room calendar">
+          <div className="mb-3 flex flex-col gap-2 border-b border-border pb-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                className="inline-flex rounded-lg border border-border bg-surface-sunken p-0.5"
+                role="group"
+                aria-label="Calendar view"
+              >
+                {[
+                  { id: "day", label: "Day" },
+                  { id: "week", label: "Week" },
+                ].map((m) => (
                   <button
-                    key={m}
+                    key={m.id}
                     type="button"
-                    onClick={() => setCalMode(m)}
-                    className={`rounded-md px-3 py-1 text-[12.5px] font-medium capitalize ${
-                      calMode === m
+                    onClick={() => setCalMode(m.id)}
+                    className={`rounded-md px-2.5 py-1 text-[12px] font-semibold ${
+                      calMode === m.id
                         ? "bg-surface text-ink shadow-sm"
-                        : "text-ink-muted"
+                        : "text-ink-muted hover:text-ink"
                     }`}
                   >
-                    {m}
+                    {m.label}
                   </button>
                 ))}
               </div>
+
+              <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface">
+                <CrSecondaryButton
+                  className="h-7 border-0 px-1.5 shadow-none"
+                  aria-label="Previous"
+                  onClick={() => setCalDate(addDays(calDate, -step))}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </CrSecondaryButton>
+                <span className="min-w-[132px] px-1 text-center text-[12.5px] font-semibold tabular-nums text-ink sm:min-w-[158px]">
+                  {calLabel}
+                </span>
+                <CrSecondaryButton
+                  className="h-7 border-0 px-1.5 shadow-none"
+                  aria-label="Next"
+                  onClick={() => setCalDate(addDays(calDate, step))}
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </CrSecondaryButton>
+              </div>
+
               <CrSecondaryButton
-                className="px-2"
-                aria-label="Previous"
-                onClick={() => setCalDate(addDays(calDate, calMode === "week" ? -7 : -1))}
+                className="h-7 px-2 text-[12px]"
+                onClick={() => setCalDate(today)}
+                disabled={calDate === today}
               >
-                ‹
+                Today
               </CrSecondaryButton>
-              <span className="min-w-[150px] text-center text-[13px] font-semibold text-ink">
-                {calLabel}
-              </span>
-              <CrSecondaryButton
-                className="px-2"
-                aria-label="Next"
-                onClick={() => setCalDate(addDays(calDate, calMode === "week" ? 7 : 1))}
-              >
-                ›
-              </CrSecondaryButton>
-              <CrSecondaryButton onClick={() => setCalDate(today)}>Today</CrSecondaryButton>
             </div>
-          }
-        >
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-[12px] text-ink-muted">
+                <span className="font-medium">Room</span>
+                <select
+                  className="h-7 max-w-[200px] rounded-control border border-border bg-surface px-2 text-[12.5px] font-medium text-ink"
+                  value={roomFilter}
+                  onChange={(e) => setRoomFilter(e.target.value)}
+                  aria-label="Filter by room"
+                >
+                  <option value="all">All rooms</option>
+                  {rooms.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {roomFilter !== "all" ? (
+                <button
+                  type="button"
+                  className="text-[11.5px] font-medium text-accent hover:underline"
+                  onClick={() => setRoomFilter("all")}
+                >
+                  Clear filter
+                </button>
+              ) : null}
+            </div>
+          </div>
+
           {calMode === "day" ? (
-            <DayTimeline date={calDate} onSelectBooking={setDetailId} />
+            <DayTimeline
+              date={calDate}
+              roomFilter={roomFilter}
+              onSelectBooking={setDetailId}
+            />
           ) : (
-            <WeekCalendar date={calDate} onSelectBooking={setDetailId} />
+            <WeekCalendar
+              date={calDate}
+              roomFilter={roomFilter}
+              onSelectBooking={setDetailId}
+              onSelectDate={openDayView}
+            />
           )}
         </SectionCard>
 
-        <SectionCard title={calDate === today ? "Today's agenda" : formatDayLabel(calDate)}>
-          <AgendaList date={calDate} onSelectBooking={setDetailId} />
+        <SectionCard
+          title={calDate === today ? "Today's agenda" : formatDayLabel(calDate)}
+        >
+          <AgendaList
+            date={calDate}
+            roomFilter={roomFilter}
+            onSelectBooking={setDetailId}
+          />
           {calDate === today ? (
-            <div className="mt-5">
-              <h3 className="mb-2 text-[15px] font-semibold text-ink">Upcoming</h3>
+            <div className="mt-4 border-t border-border pt-3">
+              <h3 className="mb-2 text-[13px] font-semibold text-ink">Upcoming</h3>
               {upcoming.length ? (
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   {upcoming.map((b) => (
                     <button
                       key={b.id}
                       type="button"
                       onClick={() => setDetailId(b.id)}
-                      className="w-full rounded-xl border border-border border-l-[3px] border-l-accent px-3.5 py-3 text-left hover:shadow-card"
+                      className="w-full rounded-lg border border-border border-l-[3px] border-l-accent bg-accent-soft px-3 py-2 text-left hover:shadow-card"
                     >
                       <div className="flex justify-between gap-2">
-                        <b className="font-medium text-ink">{b.title}</b>
+                        <b className="truncate text-[13px] font-semibold text-ink">{b.title}</b>
                         {helpers.isMine(b) ? (
-                          <span className="erp-badge bg-accent-soft text-accent">Yours</span>
+                          <span className="erp-badge shrink-0 border border-accent-border bg-surface text-accent">
+                            Yours
+                          </span>
                         ) : null}
                       </div>
-                      <small className="text-ink-secondary">
+                      <p className="mt-0.5 text-[12px] text-ink-secondary">
                         {formatDayLabel(b.date)} · {b.start}–{b.end} ·{" "}
                         {rooms.find((r) => r.id === b.room)?.name}
-                      </small>
+                      </p>
+                      <p className="mt-0.5 truncate text-[11.5px] text-ink-secondary">
+                        {b.organiser_display_name || "—"}
+                      </p>
                     </button>
                   ))}
                 </div>
               ) : (
-                <p className="text-[13px] text-ink-muted">Nothing scheduled ahead.</p>
+                <p className="text-[12.5px] text-ink-muted">Nothing scheduled ahead.</p>
               )}
             </div>
           ) : null}
