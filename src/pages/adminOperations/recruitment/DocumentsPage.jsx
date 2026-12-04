@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Send, UserRound } from "lucide-react";
 import { DOCUMENT_STATUSES } from "./recruitmentConfig";
-import { listDocuments } from "./recruitmentService";
+import { listDocuments, summarizeDocuments } from "./recruitmentService";
 import {
   AsyncBoundary,
   Avatar,
@@ -39,24 +39,30 @@ export default function DocumentsPage() {
   const groups = useMemo(() => {
     const map = new Map();
     docs.forEach((d) => {
+      if (!d?.id || !d.candidateId) return;
       if (!map.has(d.candidateId)) {
         map.set(d.candidateId, {
-          candidate: { id: d.candidateId, name: d.candidateName, live: d.candidateLive, stage: d.candidateStage },
+          candidate: {
+            id: d.candidateId,
+            name: d.candidateName,
+            live: d.candidateLive,
+            stage: d.candidateStage,
+          },
           docs: [],
         });
       }
-      map.get(d.candidateId).docs.push(d);
+      const bucket = map.get(d.candidateId);
+      // Guard against duplicate rows from overlapping page fetches.
+      if (bucket.docs.some((x) => x.id === d.id)) return;
+      bucket.docs.push(d);
     });
     return [...map.values()].map((g) => {
-      const required = g.docs.filter((d) => d.required);
+      const summary = summarizeDocuments(g.docs);
       return {
-        ...g,
+        candidate: g.candidate,
+        docs: summary.docs,
         collecting: g.candidate.live && ["documents", "ready_to_join"].includes(g.candidate.stage),
-        verified: required.filter((d) => d.status === "verified").length,
-        total: required.length,
-        review: g.docs.filter((d) => ["submitted", "under_review"].includes(d.status)).length,
-        pending: g.docs.filter((d) => d.status === "pending").length,
-        rejected: g.docs.filter((d) => d.status === "rejected").length,
+        ...summary,
       };
     });
   }, [docs]);
@@ -67,10 +73,11 @@ export default function DocumentsPage() {
       if (q && !g.candidate.name.toLowerCase().includes(q)) return false;
       if (filter === "history") return true;
       if (!g.collecting) return false;
-      if (filter === "review") return g.review > 0;
+      if (filter === "review") return g.toReview > 0;
       if (filter === "pending") return g.pending > 0;
       if (filter === "rejected") return g.rejected > 0;
-      if (filter === "complete") return g.verified === g.total;
+      // Mandatory checklist complete (optional rows may still be open).
+      if (filter === "complete") return g.requiredComplete;
       return true;
     });
   }, [groups, search, filter]);
@@ -79,7 +86,15 @@ export default function DocumentsPage() {
 
   const totals = useMemo(() => {
     const t = Object.fromEntries(DOCUMENT_STATUSES.map((s) => [s.key, 0]));
-    groups.filter((g) => g.collecting).forEach((g) => g.docs.forEach((d) => (t[d.status] = (t[d.status] || 0) + 1)));
+    groups
+      .filter((g) => g.collecting)
+      .forEach((g) => {
+        t.pending += g.pending;
+        t.submitted += g.submitted;
+        t.under_review += g.underReview;
+        t.verified += g.verified;
+        t.rejected += g.rejected;
+      });
     return t;
   }, [groups]);
 
@@ -96,7 +111,13 @@ export default function DocumentsPage() {
           <aside className="rounded-card border border-border bg-surface shadow-card">
             <div className="space-y-2 border-b border-divider p-3">
               <SearchBox value={search} onChange={setSearch} placeholder="Search candidate…" />
-              <SelectField label="Show" value={filter} onChange={setFilter} allLabel={null} options={FILTERS.map((f) => ({ value: f.key, label: f.label }))} />
+              <SelectField
+                label="Show"
+                value={filter}
+                onChange={setFilter}
+                allLabel={null}
+                options={FILTERS.map((f) => ({ value: f.key, label: f.label }))}
+              />
             </div>
             {visibleGroups.length ? (
               <ul className="max-h-[60vh] divide-y divide-divider overflow-y-auto" aria-label="Candidates">
@@ -113,11 +134,18 @@ export default function DocumentsPage() {
                         <Avatar name={g.candidate.name} size="sm" />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-xs font-medium text-ink">{g.candidate.name}</span>
-                          <ProgressBar value={g.verified} total={g.total} tone={g.verified === g.total ? "success" : "accent"} />
+                          <ProgressBar
+                            value={g.verified}
+                            total={g.total}
+                            tone={g.verified === g.total && g.total > 0 ? "success" : "accent"}
+                          />
                         </span>
-                        {g.review ? (
-                          <span className="rounded-full bg-warning px-1.5 text-[10px] font-semibold text-white" title="Needs review">
-                            {g.review}
+                        {g.toReview ? (
+                          <span
+                            className="rounded-full bg-warning px-1.5 text-[10px] font-semibold text-white"
+                            title="Needs review"
+                          >
+                            {g.toReview}
                           </span>
                         ) : null}
                       </button>
@@ -127,7 +155,10 @@ export default function DocumentsPage() {
               </ul>
             ) : (
               <div className="p-3">
-                <EmptyState title="No candidates" message="Document collection starts once the signed appointment letter is received." />
+                <EmptyState
+                  title="No candidates"
+                  message="Document collection starts once the signed appointment letter is received."
+                />
               </div>
             )}
           </aside>
@@ -139,7 +170,10 @@ export default function DocumentsPage() {
                   <div>
                     <h2 className="text-sm font-semibold text-ink">{selected.candidate.name}</h2>
                     <p className="text-[11px] text-ink-muted">
-                      {selected.verified} of {selected.total} required documents verified
+                      {selected.verified} of {selected.total} documents verified
+                      {selected.requiredTotal
+                        ? ` · ${selected.requiredVerified}/${selected.requiredTotal} mandatory`
+                        : ""}
                       {selected.collecting ? "" : " · collection closed"}
                     </p>
                   </div>
@@ -148,14 +182,22 @@ export default function DocumentsPage() {
                       <UserRound className="h-3.5 w-3.5" /> Candidate
                     </Link>
                     {caps.documents && selected.collecting && (selected.pending || selected.rejected) ? (
-                      <button type="button" className={btn.secondary} onClick={() => setReminderFor(selected.candidate)}>
+                      <button
+                        type="button"
+                        className={btn.secondary}
+                        onClick={() => setReminderFor(selected.candidate)}
+                      >
                         <Send className="h-3.5 w-3.5" /> Send reminder
                       </button>
                     ) : null}
                   </div>
                 </header>
                 <div className="p-4">
-                  <DocumentChecklist candidate={selected.candidate} documents={selected.docs} canManage={Boolean(caps.documents)} />
+                  <DocumentChecklist
+                    candidate={selected.candidate}
+                    documents={selected.docs}
+                    canManage={Boolean(caps.documents)}
+                  />
                 </div>
               </>
             ) : (
@@ -167,7 +209,12 @@ export default function DocumentsPage() {
         </div>
       </AsyncBoundary>
 
-      <SendEmailModal open={Boolean(reminderFor)} candidate={reminderFor} templateKey="document_reminder" onClose={() => setReminderFor(null)} />
+      <SendEmailModal
+        open={Boolean(reminderFor)}
+        candidate={reminderFor}
+        templateKey="document_reminder"
+        onClose={() => setReminderFor(null)}
+      />
     </div>
   );
 }
