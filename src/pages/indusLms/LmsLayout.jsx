@@ -35,7 +35,7 @@ export default function LmsLayout() {
           <div>
             <h1 className="type-page-title text-ink">Indus LMS</h1>
             <p className="type-meta text-ink-secondary mt-1">
-              Courses, exams, progress tracking, and certificates.
+              Create a course, teach each module, then certify with a locked exam.
             </p>
           </div>
         </div>

@@ -17,10 +17,18 @@ import { useAuth } from '../../contexts/AuthContext';
 import { canOpenLmsAdmin, LMS_BASE, MY_LEARNING } from './lmsAccess';
 import { lmsAdmin } from './lmsApi';
 import { uploadLmsFileToR2 } from './lmsR2';
+import CourseStudioPage from './CourseStudioPage';
+import { isStudioCourseId } from './lmsStudioStore';
 
 const TABS = ['Overview', 'Lessons', 'Reference docs', 'Question bank', 'Exam', 'Assign', 'Report'];
 
 export default function AdminCourseDetailPage() {
+  const { courseId } = useParams();
+  if (isStudioCourseId(courseId)) return <CourseStudioPage />;
+  return <ApiAdminCourseDetail />;
+}
+
+function ApiAdminCourseDetail() {
   const { courseId } = useParams();
   const { userProfile } = useAuth();
   const [tab, setTab] = useState('Overview');
