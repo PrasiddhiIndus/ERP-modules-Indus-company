@@ -29,7 +29,9 @@
     "payroll:check:mis": "node scripts/payrollMis/snapshot-check.mjs",
     "iev:check:oc": "node scripts/ievOc/oc-check.mjs",
     "preview": "vite preview",
-    "supabase:consolidate-migrations": "node scripts/consolidate-migrations.mjs"
+    "supabase:consolidate-migrations": "node scripts/consolidate-migrations.mjs",
+    "staging:schema": "node scripts/staging-apply-migrations.mjs",
+    "staging:users": "node scripts/staging-create-test-users.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1045.0",

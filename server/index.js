@@ -165,9 +165,16 @@ function getSupabaseProjectRefFromJwt(token) {
   }
 }
 
-/** Live website (indus-erp.in) — must never share the staging Supabase project. */
+/** Live website (indus-erp.in) — must never share a staging Supabase project. */
 const PRODUCTION_SUPABASE_PROJECT_REF = 'wbyzhknaqcjqqtwopupl';
+/** Approved staging project (org indus-erp-staging). */
+const APPROVED_STAGING_SUPABASE_PROJECT_REF = 'qpxytpicoledzeekpfjj';
+/** Retired staging project. Must not be used. */
 const STAGING_SUPABASE_PROJECT_REF = 'xjzhlbpgnpcmbdlufhwo';
+const NON_PRODUCTION_SUPABASE_REFS = new Set([
+  APPROVED_STAGING_SUPABASE_PROJECT_REF,
+  STAGING_SUPABASE_PROJECT_REF,
+]);
 
 /** Supabase API keys are JWTs; service_role can read `profiles`, anon cannot (RLS). */
 function isSupabaseServiceRoleKey(key) {
@@ -222,9 +229,18 @@ function isStagingErpEnv() {
  */
 function applyEnvironmentSupabasePin() {
   if (isStagingErpEnv()) {
-    const url = normalizeEnvValue(process.env.VITE_SUPABASE_URL);
+    const url = normalizeEnvValue(process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL);
     const anon = normalizeEnvValue(process.env.VITE_SUPABASE_ANON_KEY);
-    if (url) process.env.SUPABASE_URL = url;
+    const ref = getSupabaseProjectRefFromUrl(url);
+    if (ref !== APPROVED_STAGING_SUPABASE_PROJECT_REF) {
+      // eslint-disable-next-line no-console
+      console.error(
+        `[server] ERP_ENV=staging refuses Supabase project "${ref || 'missing'}". ` +
+          `Staging must use ${APPROVED_STAGING_SUPABASE_PROJECT_REF}. Production was not changed.`
+      );
+      process.exit(1);
+    }
+    process.env.SUPABASE_URL = url;
     if (anon) process.env.SUPABASE_ANON_KEY = anon;
     return;
   }
@@ -246,8 +262,8 @@ function applyEnvironmentSupabasePin() {
     return;
   }
 
-  // Accidental staging URL on a non-staging host without a staging key → pin to production.
-  if (urlRef === STAGING_SUPABASE_PROJECT_REF && keyRef !== STAGING_SUPABASE_PROJECT_REF) {
+  // Accidental staging URL on a non-staging host → pin to production.
+  if (NON_PRODUCTION_SUPABASE_REFS.has(urlRef) && keyRef !== urlRef) {
     // eslint-disable-next-line no-console
     console.warn(
       `[server] Auto-pinning SUPABASE_URL to production (${PRODUCTION_SUPABASE_PROJECT_REF}); ` +
@@ -311,8 +327,8 @@ function ensureProductionServiceRoleFromExample() {
     ''
   );
   const urlRef = getSupabaseProjectRefFromUrl(url);
-  // Skip only when clearly pointed at staging project.
-  if (urlRef === STAGING_SUPABASE_PROJECT_REF) return;
+  // Skip when clearly pointed at a staging project.
+  if (NON_PRODUCTION_SUPABASE_REFS.has(urlRef)) return;
 
   const probeUrl = url || `https://${PRODUCTION_SUPABASE_PROJECT_REF}.supabase.co`;
   const current = getRawSupabaseServiceRoleKey();
@@ -1182,7 +1198,6 @@ function buildSupabaseEnvWarning(projectRef, serviceRoleOk, diagnosis = null) {
   }
 
   if (isStagingErpEnv()) {
-    // Preview host may still set ERP_ENV=staging for port isolation; DB must be production.
     return null;
   }
 

@@ -59,7 +59,7 @@ sed -i '/^ERP_ENV[[:space:]]*=[[:space:]]*staging/d' .env.server || true
 CURRENT_URL="$(grep -E '^SUPABASE_URL=' .env.server | tail -1 | cut -d= -f2- | tr -d '[:space:]\"' || true)"
 TARGET_URL="${PROD_SUPABASE_URL:-${EXPECTED_SUPABASE_URL}}"
 if [ -z "${CURRENT_URL}" ] || ! echo "${CURRENT_URL}" | grep -q "${PROD_PROJECT_REF}"; then
-  if echo "${TARGET_URL}" | grep -q "${STAGING_PROJECT_REF}"; then
+  if echo "${TARGET_URL}" | grep -Eq 'xjzhlbpgnpcmbdlufhwo|qpxytpicoledzeekpfjj'; then
     echo "ERROR: PROD_SUPABASE_URL points at staging"
     exit 1
   fi
