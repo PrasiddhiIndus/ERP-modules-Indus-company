@@ -1,12 +1,11 @@
 name: Indus ERP CI/CD
 
-# Staging is a merge branch only. It has no server and no checks.
-# Developers merge into staging, then staging merges into main.
-# Lint, tests, build, and deploy run only for production (main).
+# Push to staging deploys the test site only (DigitalOcean port 3001).
+# Push to main deploys production (indus-erp.in). Production is never updated by a staging push.
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
   pull_request:
     branches: [main]
 
@@ -18,6 +17,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
 
     steps:
       - name: Checkout Code
@@ -260,3 +260,140 @@ jobs:
           PROD_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.PROD_SUPABASE_SERVICE_ROLE_KEY }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+
+  deploy-staging:
+    name: Deploy Staging
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/staging' && github.event_name == 'push'
+    environment:
+      name: staging
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Require staging secrets
+        env:
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+        run: |
+          missing=0
+          for name in STAGING_SUPABASE_URL STAGING_SUPABASE_ANON_KEY STAGING_SUPABASE_SERVICE_ROLE_KEY STAGING_DB_URL STAGING_QA_PASSWORD SERVER_HOST SERVER_USER SERVER_SSH_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "ERROR: GitHub environment secret ${name} is empty (environment: staging)"
+              missing=1
+            fi
+          done
+          case "${STAGING_SUPABASE_URL}" in
+            *wbyzhknaqcjqqtwopupl*) echo "ERROR: STAGING_SUPABASE_URL is the production project"; exit 1 ;;
+          esac
+          case "${STAGING_DB_URL}" in
+            *wbyzhknaqcjqqtwopupl*) echo "ERROR: STAGING_DB_URL is the production database"; exit 1 ;;
+          esac
+          exit "${missing}"
+
+      - name: Apply new database migrations to staging only
+        env:
+          STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          bash scripts/staging-apply-migrations.sh
+
+      - name: Create the two staging test logins
+        env:
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          STAGING_QA_PASSWORD: ${{ secrets.STAGING_QA_PASSWORD }}
+        run: node scripts/staging-seed-users.mjs
+
+      - name: Build staging frontend
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          VITE_EINVOICE_PROVIDER: backend
+          VITE_EINVOICE_API_URL: /api/billing/e-invoice
+        run: |
+          npm run build
+          test -f dist/index.html
+
+      - name: Package staging build
+        run: |
+          tar -czf dist-staging.tar.gz -C dist .
+          tar -czf staging-src.tar.gz \
+            --exclude=node_modules \
+            --exclude=dist \
+            --exclude=.git \
+            --exclude=.env \
+            --exclude=.env.server \
+            --exclude=.env.staging \
+            --exclude=.env.server.staging \
+            --exclude=dist-staging.tar.gz \
+            --exclude=staging-src.tar.gz \
+            .
+
+      - name: Copy staging build to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          source: "dist-staging.tar.gz,staging-src.tar.gz"
+          target: /tmp/indus-erp-staging-build
+
+      - name: Deploy staging site
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          port: 22
+          command_timeout: 30m
+          envs: STAGING_SUPABASE_URL,STAGING_SUPABASE_ANON_KEY,STAGING_SUPABASE_SERVICE_ROLE_KEY,STAGING_PUBLIC_URL
+          script: |
+            set -euo pipefail
+            rm -rf /tmp/indus-staging-src
+            mkdir -p /tmp/indus-staging-src
+            tar -xzf /tmp/indus-erp-staging-build/staging-src.tar.gz -C /tmp/indus-staging-src
+            export STAGING_SRC=/tmp/indus-staging-src
+            export STAGING_DIST_TAR=/tmp/indus-erp-staging-build/dist-staging.tar.gz
+            bash /tmp/indus-staging-src/scripts/deploy-staging.sh
+            rm -rf /tmp/indus-erp-staging-build /tmp/indus-staging-src
+        env:
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          STAGING_PUBLIC_URL: ${{ secrets.STAGING_PUBLIC_URL }}
+
+      - name: Check staging is live and not production
+        env:
+          STAGING_PUBLIC_URL: ${{ secrets.STAGING_PUBLIC_URL }}
+        run: |
+          URL="${STAGING_PUBLIC_URL:-http://139.59.58.167:3001}"
+          BODY="$(curl -sf --max-time 20 "${URL}/api/health")"
+          echo "${BODY}"
+          echo "${BODY}" | grep -q '"ok":true\|"ok": true'
+          if echo "${BODY}" | grep -q 'wbyzhknaqcjqqtwopupl'; then
+            echo "ERROR: staging is using the production database"
+            exit 1
+          fi
+          if echo "${BODY}" | grep -q 'xjzhlbpgnpcmbdlufhwo'; then
+            echo "ERROR: staging is using the retired database"
+            exit 1
+          fi
