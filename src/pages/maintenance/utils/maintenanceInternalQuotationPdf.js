@@ -111,7 +111,7 @@ export function resolveQuotationTermsSources(formData = {}, quotation = {}) {
     quotation?.terms_and_conditions ||
     '';
 
-  // maintenance_quotations.payment_terms is often used as costing description —
+  // maintenance.quotations.payment_terms is often used as costing description —
   // only treat it as Payment Terms when the content clearly is payment terms.
   const paymentCandidates = [formData?.payment_terms, quotation?.payment_terms];
   let extraPaymentText = '';

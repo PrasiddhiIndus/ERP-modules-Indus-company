@@ -5,6 +5,8 @@ import { Save, ArrowLeft, X } from 'lucide-react';
 import QuotationTrackerNavbar from './QuotationTrackerNavbar';
 
 import { toast } from "../../lib/toast";
+import { maintenanceTable } from '../../services/maintenanceApi';
+
 const InternalQuotationForm = () => {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -41,8 +43,7 @@ const InternalQuotationForm = () => {
       setLoading(true);
 
       // Fetch quotation with client details
-      const { data: quotationData, error: quotationError } = await supabase
-        .from('maintenance_quotations')
+      const { data: quotationData, error: quotationError } = await maintenanceTable('quotations')
         .select(`
           *,
           maintenance_clients:client_id (*),
@@ -66,8 +67,7 @@ const InternalQuotationForm = () => {
       });
 
       // Fetch costing sheet items
-      const { data: costingData, error: costingError } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data: costingData, error: costingError } = await maintenanceTable('costing_sheets')
         .select('*')
         .eq('quotation_id', id)
         .order('item_order', { ascending: true });
@@ -172,8 +172,7 @@ const InternalQuotationForm = () => {
       
       const gstAmount = finalAmount - subtotal;
 
-      const { error } = await supabase
-        .from('maintenance_quotations')
+      const { error } = await maintenanceTable('quotations')
         .update({
           subject_title: formData.subject_title,
           subject: formData.subject,

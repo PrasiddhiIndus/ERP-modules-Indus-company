@@ -26,6 +26,7 @@ import {
   stripPoEntryFieldAclMeta,
 } from '../utils/poEntryFieldPermissions';
 import { newUuid } from '../utils/newUuid';
+import { isMaintenanceObjectMissing, maintenanceTable } from './maintenanceApi';
 
 const BILLING_SCHEMA = 'billing';
 const MODULE_CONTEXT = {
@@ -61,6 +62,34 @@ function normalizePoVerticalFromDb(raw) {
 
 function table(name) {
   return supabase.schema(BILLING_SCHEMA).from(name);
+}
+
+/**
+ * Where PO/WO header rows are read and written.
+ *   'billing'     — billing.po_wo (default; every module except Maintenance).
+ *   'maintenance' — maintenance.po_wo, a live view of the M&M rows of billing.po_wo
+ *                   (migration 20261207130000). Same rows, no copy; rate categories, contacts,
+ *                   invoices and everything else stay on billing.*.
+ */
+export const PO_SOURCE_BILLING = 'billing';
+export const PO_SOURCE_MAINTENANCE = 'maintenance';
+
+/** Set once the Maintenance view is found missing, so later calls go straight to billing. */
+let maintenancePoWoUnavailable = false;
+
+/**
+ * Run a PO/WO header query against the chosen source. If the Maintenance view is not deployed
+ * (schema not exposed / migration not applied — nothing was read or written) it falls back to
+ * billing.po_wo, which holds the same rows.
+ */
+async function runPoWoQuery(poSource, build) {
+  if (poSource === PO_SOURCE_MAINTENANCE && !maintenancePoWoUnavailable) {
+    const res = await build(maintenanceTable('po_wo'));
+    if (!res?.error || !isMaintenanceObjectMissing(res.error)) return res;
+    maintenancePoWoUnavailable = true;
+    console.warn('maintenance.po_wo is not available yet — using billing.po_wo.', res.error);
+  }
+  return build(table('po_wo'));
 }
 
 function toModuleContext(moduleType) {
@@ -574,11 +603,14 @@ export async function fetchCommercialPOs(options) {
       ? options.moduleContext
       : undefined;
   void moduleContext;
+  const poSource = options && typeof options === 'object' ? options.poSource : undefined;
 
-  const { data: rows, error } = await table('po_wo')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .range(from, to);
+  const { data: rows, error } = await runPoWoQuery(poSource, (src) =>
+    src
+      .select('*')
+      .order('created_at', { ascending: false })
+      .range(from, to)
+  );
   if (error) {
     const msg = String(error.message || '').toLowerCase();
     if (msg.includes('invalid schema') && msg.includes('billing')) return [];
@@ -760,10 +792,10 @@ function isBlankPersistedText(v) {
   return v == null || String(v).trim() === '';
 }
 
-async function loadExistingPoWoRow(poId) {
+async function loadExistingPoWoRow(poId, poSource) {
   const id = String(poId || '').trim();
   if (!isUuidString(id)) return null;
-  const { data, error } = await table('po_wo').select('*').eq('id', id).maybeSingle();
+  const { data, error } = await runPoWoQuery(poSource, (src) => src.select('*').eq('id', id).maybeSingle());
   if (error) throw error;
   return data || null;
 }
@@ -1017,14 +1049,16 @@ function isMissingPoWoColumnError(err) {
 }
 
 /** Same PO number + OC already stored: update that row instead of inserting another. */
-async function findExistingPoWoId(po) {
+async function findExistingPoWoId(po, poSource) {
   const num = String(po?.poWoNumber || po?.po_wo_number || '').trim();
   const oc = String(po?.ocNumber || po?.oc_number || '').trim();
   if (!num || !oc) return null;
-  const { data, error } = await table('po_wo')
-    .select('id, oc_number, site_id, created_at')
-    .eq('po_wo_number', num)
-    .limit(30);
+  const { data, error } = await runPoWoQuery(poSource, (src) =>
+    src
+      .select('id, oc_number, site_id, created_at')
+      .eq('po_wo_number', num)
+      .limit(30)
+  );
   if (error || !data?.length) return null;
   const ocKey = oc.toLowerCase();
   const siteKey = String(po?.siteId || po?.site_id || '').trim().toLowerCase();
@@ -1127,7 +1161,7 @@ async function persistPoWoDocumentColumns(poId, docs) {
 }
 
 /** Upsert one billing.po_wo row. Retries never insert a second id. */
-async function persistPoWoRow(payload, poIdInput) {
+async function persistPoWoRow(payload, poIdInput, poSource) {
   const id = isUuidString(poIdInput)
     ? String(poIdInput).trim()
     : isUuidString(payload?.id)
@@ -1137,10 +1171,13 @@ async function persistPoWoRow(payload, poIdInput) {
   const strippedPoTypeBundle = new Set();
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const { data: saved, error: poError } = await table('po_wo')
-      .upsert(current, { onConflict: 'id' })
-      .select('id')
-      .maybeSingle();
+    const row = current;
+    const { data: saved, error: poError } = await runPoWoQuery(poSource, (src) =>
+      src
+        .upsert(row, { onConflict: 'id' })
+        .select('id')
+        .maybeSingle()
+    );
     if (!poError) return { data: saved || { id }, error: null };
 
     const msg = String(poError?.message || '');
@@ -1197,6 +1234,7 @@ async function persistPoWoRow(payload, poIdInput) {
 export async function saveCommercialPOs(list, options = {}) {
   if (!Array.isArray(list) || list.length === 0) return [];
   const forcedModuleContext = options?.moduleContext;
+  const poSource = options?.poSource;
   const idRemap = [];
   const seenIds = new Set();
   const uniqueList = [];
@@ -1218,20 +1256,20 @@ export async function saveCommercialPOs(list, options = {}) {
         : poModuleContext;
     const updateHistoryStamped = withCommercialModuleMarker(po.updateHistory, moduleType);
     const requestedId = isUuidString(po.id) ? String(po.id).trim() : newUuid();
-    const matchedId = await findExistingPoWoId(po);
+    const matchedId = await findExistingPoWoId(po, poSource);
     const poIdInput = matchedId || requestedId;
     idRemap.push({ from: String(po.id || requestedId), to: String(poIdInput) });
     let payload = buildPoWoSavePayload({ ...po, id: poIdInput }, poIdInput, moduleContext, updateHistoryStamped);
     let existingRow = null;
     if (poIdInput) {
-      existingRow = await loadExistingPoWoRow(poIdInput);
+      existingRow = await loadExistingPoWoRow(poIdInput, poSource);
       payload = preservePoWoRowOnUpdate(payload, existingRow);
       if (fieldAcl) {
         payload = applyPoEntryFieldAclToDbPayload(payload, existingRow, fieldAcl);
       }
     }
 
-    const { data: saved, error: poError } = await persistPoWoRow(payload, poIdInput);
+    const { data: saved, error: poError } = await persistPoWoRow(payload, poIdInput, poSource);
     if (poError) throw new Error(billingErrorMsg(poError, 'PO/WO save'));
     const savedPoId = saved?.id ?? po.id;
 
@@ -1411,7 +1449,7 @@ export async function saveCommercialPOs(list, options = {}) {
  * Delete one or more POs and their dependent billing rows.
  * Accepts a single PO id or an array of PO ids.
  */
-export async function deleteCommercialPOs(ids) {
+export async function deleteCommercialPOs(ids, options = {}) {
   const poIds = Array.isArray(ids) ? ids : [ids];
   const cleanPoIds = poIds
     .map((id) => (id == null ? '' : String(id).trim()))
@@ -1450,7 +1488,7 @@ export async function deleteCommercialPOs(ids) {
   const { error: contactErr } = await table('po_contact_log').delete().in('po_id', cleanPoIds);
   if (contactErr) throw contactErr;
 
-  const { error: poErr } = await table('po_wo').delete().in('id', cleanPoIds);
+  const { error: poErr } = await runPoWoQuery(options?.poSource, (src) => src.delete().in('id', cleanPoIds));
   if (poErr) throw poErr;
 }
 

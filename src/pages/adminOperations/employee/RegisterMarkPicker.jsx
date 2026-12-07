@@ -154,6 +154,7 @@ export function RegisterMarkPicker({
   onChange,
   readOnly = false,
   purplePresent = false,
+  podPresentGreen = false,
   hoverTitle,
 }) {
   const [open, setOpen] = useState(false);
@@ -166,7 +167,8 @@ export function RegisterMarkPicker({
   const buttonRef = useRef(null);
   const menuRef = useRef(null);
   const visualMark = displayMark != null && displayMark !== "" ? displayMark : value;
-  const markStyleOpts = purplePresent ? { purplePresent: true } : undefined;
+  const markStyleOpts =
+    purplePresent || podPresentGreen ? { purplePresent, podPresentGreen } : undefined;
 
   const updateMenuPos = useCallback(() => {
     const menuHeight = menuRef.current?.offsetHeight || MENU_EST_HEIGHT;

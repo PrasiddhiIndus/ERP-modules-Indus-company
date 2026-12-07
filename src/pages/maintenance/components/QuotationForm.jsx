@@ -7,6 +7,8 @@ import FormDateInput from "../../../components/FormDateInput";
 
 
 import { toast } from "../../../lib/toast";
+import { maintenanceTable } from '../../../services/maintenanceApi';
+
 const QuotationForm = ({ 
   isOpen, 
   onClose, 
@@ -131,8 +133,7 @@ const QuotationForm = ({
         return;
       }
 
-      const { data: enquiry, error } = await supabase
-        .from('maintenance_enquiries')
+      const { data: enquiry, error } = await maintenanceTable('enquiries')
         .select(`
           id, 
           enquiry_number, 
@@ -187,8 +188,7 @@ const QuotationForm = ({
   const fetchEnquiries = async () => {
     try {
       // Fetch all enquiries
-      const { data: enquiriesData } = await supabase
-        .from('maintenance_enquiries')
+      const { data: enquiriesData } = await maintenanceTable('enquiries')
         .select(`
           id, 
           enquiry_number, 
@@ -199,8 +199,7 @@ const QuotationForm = ({
         .order('created_at', { ascending: false });
 
       // Fetch all quotations to check which enquiries actually have quotations
-      const { data: quotationsData } = await supabase
-        .from('maintenance_quotations')
+      const { data: quotationsData } = await maintenanceTable('quotations')
         .select('enquiry_id')
         .not('enquiry_id', 'is', null);
 
@@ -229,8 +228,7 @@ const QuotationForm = ({
 
   const fetchClients = async () => {
     try {
-      const { data } = await supabase
-        .from('maintenance_clients')
+      const { data } = await maintenanceTable('clients')
         .select('id, client_name')
         .order('client_name');
       setClients(data || []);
@@ -275,8 +273,7 @@ const QuotationForm = ({
       } else {
         // First attempt - get ALL quotations for current year and find MAXIMUM number
         // This ensures we never reuse numbers even if quotations are deleted
-        const { data: allQuotations, error: fetchError } = await supabase
-          .from('maintenance_quotations')
+        const { data: allQuotations, error: fetchError } = await maintenanceTable('quotations')
           .select('quotation_number')
           .like('quotation_number', `QT/${currentYear}/%`);
 
@@ -308,8 +305,7 @@ const QuotationForm = ({
       }
 
       // Check if this quotation number already exists (handle race conditions)
-      const { data: existing, error: checkError } = await supabase
-        .from('maintenance_quotations')
+      const { data: existing, error: checkError } = await maintenanceTable('quotations')
         .select('id')
         .eq('quotation_number', quotationNumber)
         .maybeSingle();
@@ -345,8 +341,7 @@ const QuotationForm = ({
 
   const loadCostingSheetData = async (quotationId) => {
     try {
-      const { data, error } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data, error } = await maintenanceTable('costing_sheets')
         .select('id, costing_data, total_price, updated_at, created_at')
         .eq('quotation_id', quotationId)
         .order('updated_at', { ascending: false });
@@ -590,8 +585,7 @@ const QuotationForm = ({
 
       let result;
       if (quotation) {
-        const { data, error } = await supabase
-          .from('maintenance_quotations')
+        const { data, error } = await maintenanceTable('quotations')
           .update({
             ...submitData,
             updated_by: user.id,
@@ -617,8 +611,7 @@ const QuotationForm = ({
         
         while (insertAttempts < 5 && !insertSuccess) {
           try {
-            const { data, error } = await supabase
-              .from('maintenance_quotations')
+            const { data, error } = await maintenanceTable('quotations')
               .insert([{
                 ...submitData,
                 quotation_number: quotationNumber,
@@ -658,8 +651,7 @@ const QuotationForm = ({
 
             // Mark enquiry as converted only after successful quotation creation
             if (formData.enquiry_id) {
-              await supabase
-                .from('maintenance_enquiries')
+              await maintenanceTable('enquiries')
                 .update({ 
                   is_converted_to_quotation: true, 
                   converted_quotation_id: result.id,
@@ -729,8 +721,7 @@ const QuotationForm = ({
             // Update quotation with final amounts from costing sheet if available
             if (saveResult.grandTotal !== undefined) {
               const { data: { user } } = await supabase.auth.getUser();
-              await supabase
-                .from('maintenance_quotations')
+              await maintenanceTable('quotations')
                 .update({
                   total_amount: saveResult.netTotal || 0,
                   gst_amount: saveResult.gstAmount || 0,
@@ -761,8 +752,7 @@ const QuotationForm = ({
           
           // Since we update the existing quotation (not create new), the quotation_id stays the same
           // The revision record's quotation_id points to this same quotation
-          const { data: revisionRecord } = await supabase
-            .from('maintenance_quotation_revisions')
+          const { data: revisionRecord } = await maintenanceTable('quotation_revisions')
             .select('id, remarks')
             .eq('quotation_id', result.id)
             .eq('revision_number', revisionNumber)
@@ -770,8 +760,7 @@ const QuotationForm = ({
           
           if (revisionRecord) {
             // Update revision record with new data
-            await supabase
-              .from('maintenance_quotation_revisions')
+            await maintenanceTable('quotation_revisions')
               .update({
                 revision_date: formData.quotation_date ? formData.quotation_date : new Date().toISOString().split('T')[0],
                 remarks: formData.payment_terms || revisionRecord.remarks || '',

@@ -10,6 +10,8 @@ import FormDateInput from "../../components/FormDateInput";
 
 import { toast } from "../../lib/toast";
 import { confirmDialog } from "../../lib/dialog";
+import { maintenanceTable } from '../../services/maintenanceApi';
+
 const PurchaseOrders = () => {
   const [contracts, setContracts] = useState([]);
   const [quotations, setQuotations] = useState([]);
@@ -46,8 +48,7 @@ const PurchaseOrders = () => {
   const fetchContracts = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('maintenance_contracts')
+      const { data, error } = await maintenanceTable('contracts')
         .select(`
           *,
           maintenance_quotations:quotation_id (id, quotation_number),
@@ -67,8 +68,7 @@ const PurchaseOrders = () => {
 
   const fetchQuotations = async () => {
     try {
-      const { data } = await supabase
-        .from('maintenance_quotations')
+      const { data } = await maintenanceTable('quotations')
         .select('id, quotation_number')
         .order('created_at', { ascending: false });
       setQuotations(data || []);
@@ -79,8 +79,7 @@ const PurchaseOrders = () => {
 
   const fetchEnquiries = async () => {
     try {
-      const { data } = await supabase
-        .from('maintenance_enquiries')
+      const { data } = await maintenanceTable('enquiries')
         .select('id, enquiry_number')
         .order('created_at', { ascending: false });
       setEnquiries(data || []);
@@ -91,8 +90,7 @@ const PurchaseOrders = () => {
 
   const fetchClients = async () => {
     try {
-      const { data } = await supabase
-        .from('maintenance_clients')
+      const { data } = await maintenanceTable('clients')
         .select('id, client_name')
         .order('client_name');
       setClients(data || []);
@@ -107,8 +105,7 @@ const PurchaseOrders = () => {
       const { data: { user } } = await supabase.auth.getUser();
       
       // Generate contract number
-      const { data: latest } = await supabase
-        .from('maintenance_contracts')
+      const { data: latest } = await maintenanceTable('contracts')
         .select('contract_number')
         .order('created_at', { ascending: false })
         .limit(1)
@@ -135,8 +132,7 @@ const PurchaseOrders = () => {
 
       let contractId;
       if (editingContract) {
-        const { data, error } = await supabase
-          .from('maintenance_contracts')
+        const { data, error } = await maintenanceTable('contracts')
           .update({
             ...submitData,
             updated_by: user.id,
@@ -149,8 +145,7 @@ const PurchaseOrders = () => {
         if (error) throw error;
         contractId = data.id;
       } else {
-        const { data, error } = await supabase
-          .from('maintenance_contracts')
+        const { data, error } = await maintenanceTable('contracts')
           .insert([{
             ...submitData,
             created_by: user.id,
@@ -174,8 +169,7 @@ const PurchaseOrders = () => {
           .upload(filePath, clientMailFile);
 
         if (!uploadError) {
-          await supabase
-            .from('maintenance_contracts')
+          await maintenanceTable('contracts')
             .update({ client_mail_path: filePath })
             .eq('id', contractId);
         }
@@ -191,8 +185,7 @@ const PurchaseOrders = () => {
           .upload(filePath, poDocumentFile);
 
         if (!uploadError) {
-          await supabase
-            .from('maintenance_contracts')
+          await maintenanceTable('contracts')
             .update({ po_document_path: filePath })
             .eq('id', contractId);
         }
@@ -247,8 +240,7 @@ const PurchaseOrders = () => {
     if (!(await confirmDialog({ title: "Delete contract", message: 'Are you sure you want to delete this contract?', confirmLabel: "Delete", tone: "danger" }))) return;
 
     try {
-      const { error } = await supabase
-        .from('maintenance_contracts')
+      const { error } = await maintenanceTable('contracts')
         .delete()
         .eq('id', id);
 
