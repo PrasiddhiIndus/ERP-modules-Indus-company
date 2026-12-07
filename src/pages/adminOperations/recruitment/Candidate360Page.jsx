@@ -88,7 +88,7 @@ import {
   useCapabilities,
   useRecruitmentData,
 } from "./RecruitmentUi";
-import { isConvertible, journeySteps, letterAction, nextAction } from "./recruitmentFlow";
+import { hasOfferSignedCopy, isConvertible, journeySteps, letterAction, nextAction } from "./recruitmentFlow";
 import AppointmentLetterSection, { appointmentActions, liveAppointment } from "./AppointmentLetterSection";
 import ActivityTimeline from "./ActivityTimeline";
 import InterviewDetailDrawer from "./InterviewDetailDrawer";
@@ -950,14 +950,18 @@ function Workspace({ data, onReload }) {
                           {o.responseNote || o.closedReason ? <span className="block text-[11px] text-ink-secondary">{o.responseNote || o.closedReason}</span> : null}
                         </span>
                         <StatusPill meta={offerMeta(o)} />
-                        <FileButton candidateId={c.id} category="offer" file={o.generatedDoc} label="Letter" />
-                        {o.signedDoc ? <FileButton candidateId={c.id} category="offer" file={o.signedDoc} label="Signed copy" /> : null}
+                        {o.generatedDoc?.objectKey ? (
+                          <FileButton candidateId={c.id} category="offer" file={o.generatedDoc} label="Letter" />
+                        ) : null}
+                        {hasOfferSignedCopy(o) ? (
+                          <FileButton candidateId={c.id} category="offer" file={o.signedDoc} label="Signed copy" />
+                        ) : null}
                         {caps.offers && !o.skipped && ["generated", "sent", "viewed", "accepted"].includes(o.status) ? (
                           <button type="button" className={btn.secondary} onClick={() => open("offer", o)}>
                             <Pencil className="h-3.5 w-3.5" /> Edit & regenerate letter
                           </button>
                         ) : null}
-                        {caps.offers && !o.skipped && o.status === "accepted" && !o.signedDoc ? (
+                        {caps.offers && !o.skipped && o.status === "accepted" && !hasOfferSignedCopy(o) ? (
                           <button type="button" className={btn.ghost} onClick={() => open("upload", { kind: "offer_signed", offer: o })}>
                             <Upload className="h-3.5 w-3.5" /> Signed copy
                           </button>

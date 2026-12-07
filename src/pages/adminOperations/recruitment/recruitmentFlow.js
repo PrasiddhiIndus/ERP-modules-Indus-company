@@ -33,6 +33,17 @@ export function withEmployee(row, employee) {
 /** An accepted offer for which no letter was ever generated. */
 export const isSkippedOffer = (offer) => offer?.status === "accepted" && !offer.generatedOn && !offer.generatedDoc;
 
+/**
+ * Whether Offers UI should show the signed-offer FileButton.
+ * Skipped offers never show a signed copy (stale signed_doc is ignored).
+ * Non-skipped offers show only offer.signedDoc — never appointment files.
+ */
+export function hasOfferSignedCopy(offer) {
+  if (!offer?.signedDoc?.objectKey) return false;
+  if (offer.skipped || isSkippedOffer(offer)) return false;
+  return true;
+}
+
 /** Converted employees who still need a signed appointment letter. */
 export const isLetterDue = (c) => isConverted(c) && c.appointmentStatus !== "signed";
 

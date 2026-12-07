@@ -28,15 +28,37 @@ const NAV_ITEMS = [
   { path: '/app/maintenance/reports-analytics', icon: BarChart3, label: 'Reports & Analytics' },
 ];
 
-function isNavItemActive(pathname, item) {
+/** Normalize trailing slash so `/app/maintenance/` matches Dashboard only. */
+function normalizePath(pathname) {
+  const p = String(pathname || '');
+  if (p.length > 1 && p.endsWith('/')) return p.slice(0, -1);
+  return p;
+}
+
+function pathMatchesItem(pathname, item) {
   if (item.end) return pathname === item.path;
   return pathname === item.path || pathname.startsWith(`${item.path}/`);
+}
+
+/**
+ * Exactly one active tab: prefer the longest matching path so Dashboard
+ * (`/app/maintenance`) never stays lit alongside a nested Maintenance page.
+ */
+function resolveActivePath(pathname, items) {
+  const path = normalizePath(pathname);
+  let best = null;
+  for (const item of items) {
+    if (!pathMatchesItem(path, item)) continue;
+    if (!best || item.path.length > best.length) best = item.path;
+  }
+  return best;
 }
 
 const MaintenanceNavbar = () => {
   const location = useLocation();
   const { canSeePath } = useNavAccess();
-  const pathname = location.pathname;
+  const visibleItems = NAV_ITEMS.filter((item) => canSeePath(item.path));
+  const activePath = resolveActivePath(location.pathname, visibleItems);
 
   return (
     <div className="mb-6 rounded-b-xl border-b border-slate-200/90 bg-white shadow-sm ring-1 ring-slate-900/[0.04]">
@@ -49,9 +71,9 @@ const MaintenanceNavbar = () => {
           className="mt-module-nav flex items-center gap-1 overflow-x-auto pb-0.5 sm:gap-1.5"
           aria-label="Maintenance"
         >
-          {NAV_ITEMS.filter((item) => canSeePath(item.path)).map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
-            const isActive = isNavItemActive(pathname, item);
+            const isActive = activePath === item.path;
 
             return (
               <Link
