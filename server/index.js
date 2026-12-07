@@ -165,9 +165,16 @@ function getSupabaseProjectRefFromJwt(token) {
   }
 }
 
-/** Live website (indus-erp.in) — must never share the staging Supabase project. */
+/** Live website (indus-erp.in) — must never share a staging Supabase project. */
 const PRODUCTION_SUPABASE_PROJECT_REF = 'wbyzhknaqcjqqtwopupl';
+/** Approved staging project (org indus-erp-staging). */
+const APPROVED_STAGING_SUPABASE_PROJECT_REF = 'qpxytpicoledzeekpfjj';
+/** Retired staging project. Must not be used. */
 const STAGING_SUPABASE_PROJECT_REF = 'xjzhlbpgnpcmbdlufhwo';
+const NON_PRODUCTION_SUPABASE_REFS = new Set([
+  APPROVED_STAGING_SUPABASE_PROJECT_REF,
+  STAGING_SUPABASE_PROJECT_REF,
+]);
 
 /** Supabase API keys are JWTs; service_role can read `profiles`, anon cannot (RLS). */
 function isSupabaseServiceRoleKey(key) {
@@ -215,16 +222,25 @@ function isStagingErpEnv() {
 }
 
 /**
- * Keep production Supabase pinned on every host.
- * - If ERP_ENV=staging is still set (legacy): prefer VITE_* URL/anon when present.
- * - Default: if the service_role JWT is for production, pin SUPABASE_URL to
- *   production even when .env.server accidentally still has the retired staging URL.
+ * Production hosts stay pinned to the live Supabase project.
+ * A staging host (ERP_ENV=staging) must use its own project. It refuses the
+ * production project and the retired staging project so a test deploy cannot
+ * read or write company data.
  */
 function applyEnvironmentSupabasePin() {
   if (isStagingErpEnv()) {
-    const url = normalizeEnvValue(process.env.VITE_SUPABASE_URL);
-    const anon = normalizeEnvValue(process.env.VITE_SUPABASE_ANON_KEY);
-    if (url) process.env.SUPABASE_URL = url;
+    const url = normalizeEnvValue(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL).replace(/\/+$/, '');
+    const urlRef = getSupabaseProjectRefFromUrl(url);
+    if (!url || urlRef === PRODUCTION_SUPABASE_PROJECT_REF || urlRef === STAGING_SUPABASE_PROJECT_REF) {
+      // eslint-disable-next-line no-console
+      console.error(
+        '[server] Staging refused to start. ERP_ENV=staging must use the indus-erp-staging Supabase project, ' +
+          `not production (${PRODUCTION_SUPABASE_PROJECT_REF}) and not the retired project (${STAGING_SUPABASE_PROJECT_REF}).`
+      );
+      process.exit(1);
+    }
+    process.env.SUPABASE_URL = url;
+    const anon = normalizeEnvValue(process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY);
     if (anon) process.env.SUPABASE_ANON_KEY = anon;
     return;
   }
@@ -246,8 +262,8 @@ function applyEnvironmentSupabasePin() {
     return;
   }
 
-  // Accidental staging URL on a non-staging host without a staging key → pin to production.
-  if (urlRef === STAGING_SUPABASE_PROJECT_REF && keyRef !== STAGING_SUPABASE_PROJECT_REF) {
+  // Accidental staging URL on a non-staging host → pin to production.
+  if (NON_PRODUCTION_SUPABASE_REFS.has(urlRef) && keyRef !== urlRef) {
     // eslint-disable-next-line no-console
     console.warn(
       `[server] Auto-pinning SUPABASE_URL to production (${PRODUCTION_SUPABASE_PROJECT_REF}); ` +
@@ -311,8 +327,8 @@ function ensureProductionServiceRoleFromExample() {
     ''
   );
   const urlRef = getSupabaseProjectRefFromUrl(url);
-  // Skip only when clearly pointed at staging project.
-  if (urlRef === STAGING_SUPABASE_PROJECT_REF) return;
+  // Skip when clearly pointed at a staging project.
+  if (NON_PRODUCTION_SUPABASE_REFS.has(urlRef)) return;
 
   const probeUrl = url || `https://${PRODUCTION_SUPABASE_PROJECT_REF}.supabase.co`;
   const current = getRawSupabaseServiceRoleKey();
@@ -1182,7 +1198,9 @@ function buildSupabaseEnvWarning(projectRef, serviceRoleOk, diagnosis = null) {
   }
 
   if (isStagingErpEnv()) {
-    // Preview host may still set ERP_ENV=staging for port isolation; DB must be production.
+    if (projectRef === PRODUCTION_SUPABASE_PROJECT_REF) {
+      return 'Staging API is pointed at the production database. Point it at the staging Supabase project and restart.';
+    }
     return null;
   }
 

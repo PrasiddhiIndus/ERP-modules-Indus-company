@@ -1,6 +1,6 @@
 /**
  * Small presentational pieces shared by the Petty Cash pages so the Dashboard,
- * Overhead & Expense Master and Daily Expense Entry read as one module.
+ * Overhead & Vendor Master and Daily Expense Entry read as one module.
  * Built on the ERP theme tokens (bg-surface, border-border, text-ink-*, accent).
  */
 import React from "react";

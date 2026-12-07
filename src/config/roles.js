@@ -445,9 +445,9 @@ export const RULES_CONSOLE_SUBMODULE_KEY = "admin.rules-console";
 
 /** Admin In-house Recruitment: opt-in only — a full Admin module does not imply it. */
 export const ADMIN_RECRUITMENT_SUBMODULE_KEY = "admin.recruitment";
-/** Admin → Petty Cash (Dashboard, Overhead & Expense Master, Daily Expense Entry). Explicit-only grant. */
+/** Admin → Petty Cash (Dashboard, Overhead & Vendor Master, Daily Expense Entry). Explicit-only grant. */
 export const PETTY_CASH_SUBMODULE_KEY = "admin.petty-cash";
-/** Opt-in: add / edit / delete overhead categories (implies Petty Cash). */
+/** Opt-in: add / edit / delete overhead categories and vendors (implies Petty Cash). */
 export const PETTY_CASH_MANAGE_MASTERS_KEY = "admin.petty-cash.manage-masters";
 export const PETTY_CASH_APP_PATH = "/app/admin/petty-cash";
 
@@ -1167,7 +1167,7 @@ export const NAV_MODULE_TREE = [
         // Explicit-only: never implied by the Admin module or any role; tick it in User Management.
         optIn: true,
         tabModules: [
-          { value: PETTY_CASH_MANAGE_MASTERS_KEY, label: "Manage Overhead & Expense Masters", optIn: true },
+          { value: PETTY_CASH_MANAGE_MASTERS_KEY, label: "Manage Overhead & Vendor Masters", optIn: true },
         ],
       },
       { value: "admin.store",            label: "Store & Issue Control",       pathPrefix: "/app/admin/store" },

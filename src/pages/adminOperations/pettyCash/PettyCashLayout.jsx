@@ -18,14 +18,14 @@ const TABS = [
     label: "Daily Expense Entry",
     icon: Receipt,
     title: "Daily Expense Entry",
-    subtitle: "Record petty cash expenses against an overhead, with free-text category and optional receipts.",
+    subtitle: "Record petty cash expenses against an overhead and vendor, with free-text category and optional receipts.",
   },
   {
     to: `${PETTY_CASH_APP_PATH}/masters`,
-    label: "Overhead & Expense Master",
+    label: "Overhead & Vendor Master",
     icon: Layers,
-    title: "Overhead & Expense Master",
-    subtitle: "Manage overhead categories used when recording daily petty cash expenses.",
+    title: "Overhead & Vendor Master",
+    subtitle: "Manage overhead categories and vendors used on daily petty cash expenses.",
   },
 ];
 
