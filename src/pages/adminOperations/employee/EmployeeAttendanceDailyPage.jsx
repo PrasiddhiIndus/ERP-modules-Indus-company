@@ -1931,7 +1931,12 @@ export function EmployeeAttendanceDailyPage() {
               { punchIn: punchInfo?.punchIn, punchOut: punchInfo?.punchOut },
               { employeeCode: row.empCode, department: row.department, onDate: cellDate }
             );
-          const markStyleOpts = purplePresent ? { purplePresent: true } : undefined;
+          const markSource = String(manualMarkSources[row.empCode]?.[day] || "").trim().toLowerCase();
+          const lwpRegularised = markSource === "lwp_regularisation";
+          const markStyleOpts = {
+            ...(purplePresent ? { purplePresent: true } : null),
+            ...(lwpRegularised ? { lwpRegularised: true } : null),
+          };
           const skyBluePunchTitle = purplePresent
             ? [
                 punchInfo?.punchIn ? `In: ${punchInfo.punchIn}` : null,
@@ -1950,7 +1955,11 @@ export function EmployeeAttendanceDailyPage() {
                   .filter(Boolean)
                   .join(" · ")
               : undefined;
-          const cellHoverTitle = hasComment ? comment : combinedTitle || skyBluePunchTitle;
+          const regularisedTitle = lwpRegularised
+            ? `Regularised LWP → ${registerMarkDisplayValue(displayMark) || displayMark || "leave"}`
+            : null;
+          const cellHoverTitle =
+            hasComment ? comment : regularisedTitle || combinedTitle || skyBluePunchTitle;
           const cellInner = (
             <div
               style={registerMarkCellInlineStyle(displayMark, markStyleOpts)}
@@ -1962,6 +1971,7 @@ export function EmployeeAttendanceDailyPage() {
                 displayMark={displayMark}
                 readOnly={cellLocked}
                 purplePresent={purplePresent}
+                lwpRegularised={lwpRegularised}
                 hoverTitle={cellHoverTitle}
                 onChange={(next) => {
                   let keepPickerOpen = false;

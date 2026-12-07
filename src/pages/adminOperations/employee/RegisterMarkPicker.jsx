@@ -154,6 +154,8 @@ export function RegisterMarkPicker({
   onChange,
   readOnly = false,
   purplePresent = false,
+  /** Teal cell — Indus One LWP → paid leave regularisation. */
+  lwpRegularised = false,
   hoverTitle,
 }) {
   const [open, setOpen] = useState(false);
@@ -166,7 +168,10 @@ export function RegisterMarkPicker({
   const buttonRef = useRef(null);
   const menuRef = useRef(null);
   const visualMark = displayMark != null && displayMark !== "" ? displayMark : value;
-  const markStyleOpts = purplePresent ? { purplePresent: true } : undefined;
+  const markStyleOpts = {
+    ...(purplePresent ? { purplePresent: true } : null),
+    ...(lwpRegularised ? { lwpRegularised: true } : null),
+  };
 
   const updateMenuPos = useCallback(() => {
     const menuHeight = menuRef.current?.offsetHeight || MENU_EST_HEIGHT;
