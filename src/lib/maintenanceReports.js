@@ -3,6 +3,7 @@
  */
 
 import { formatDateDdMmYyyy } from "../utils/dateDisplay";
+import { maintenanceTable } from '../services/maintenanceApi';
 
 export const ENQUIRY_CUSTOM_FIELDS = [
   { id: "enquiryNumber", label: "Enquiry number" },
@@ -233,8 +234,7 @@ export function normalizeContractRow(row) {
 }
 
 export async function fetchEnquiryReportRows(supabase, { fromDate, toDate } = {}) {
-  let query = supabase
-    .from("maintenance_enquiries")
+  let query = maintenanceTable('enquiries')
     .select(`*, maintenance_clients:client_id (client_name)`)
     .order("enquiry_date", { ascending: false });
   if (fromDate) query = query.gte("enquiry_date", fromDate);
@@ -245,8 +245,7 @@ export async function fetchEnquiryReportRows(supabase, { fromDate, toDate } = {}
 }
 
 export async function fetchQuotationReportRows(supabase, { fromDate, toDate } = {}) {
-  let query = supabase
-    .from("maintenance_quotations")
+  let query = maintenanceTable('quotations')
     .select(`
       *,
       maintenance_enquiries:enquiry_id (enquiry_number),
@@ -261,8 +260,7 @@ export async function fetchQuotationReportRows(supabase, { fromDate, toDate } = 
 }
 
 export async function fetchClientReportRows(supabase) {
-  const { data, error } = await supabase
-    .from("maintenance_clients")
+  const { data, error } = await maintenanceTable('clients')
     .select("*")
     .order("client_name", { ascending: true });
   if (error) throw error;
@@ -270,8 +268,7 @@ export async function fetchClientReportRows(supabase) {
 }
 
 export async function fetchFollowUpReportRows(supabase, { fromDate, toDate } = {}) {
-  let query = supabase
-    .from("maintenance_follow_ups")
+  let query = maintenanceTable('follow_ups')
     .select(`
       *,
       maintenance_enquiries:enquiry_id (enquiry_number, maintenance_clients:client_id (client_name)),
@@ -286,8 +283,7 @@ export async function fetchFollowUpReportRows(supabase, { fromDate, toDate } = {
 }
 
 export async function fetchSiteVisitReportRows(supabase, { fromDate, toDate } = {}) {
-  let query = supabase
-    .from("maintenance_site_visits")
+  let query = maintenanceTable('site_visits')
     .select("*")
     .order("visit_date", { ascending: false });
   if (fromDate) query = query.gte("visit_date", fromDate);
@@ -298,8 +294,7 @@ export async function fetchSiteVisitReportRows(supabase, { fromDate, toDate } = 
 }
 
 export async function fetchContractReportRows(supabase, { fromDate, toDate } = {}) {
-  let query = supabase
-    .from("maintenance_contracts")
+  let query = maintenanceTable('contracts')
     .select(`
       *,
       maintenance_quotations:quotation_id (quotation_number),

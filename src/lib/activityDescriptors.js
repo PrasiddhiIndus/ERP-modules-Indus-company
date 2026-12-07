@@ -243,8 +243,22 @@ export function mergeActivityRows(requestPayload, responseRow) {
   return { ...req, ...res }
 }
 
-export function humanEntityName(entity) {
-  const raw = String(entity || '').trim()
+/**
+ * Descriptor / label key for a table. Tables in the `maintenance` schema have clean names
+ * (maintenance.quotations) but are described under their module-prefixed key (maintenance_quotations),
+ * so they never collide with same-named tables of other modules (e.g. Projects quotations).
+ */
+export function activityEntityKey(entity, schema = null) {
+  const key = String(entity || '').trim().toLowerCase()
+  if (!key || key.startsWith('rpc:')) return key
+  if (String(schema || '').toLowerCase() === 'maintenance' && !key.startsWith('maintenance_')) {
+    return `maintenance_${key}`
+  }
+  return key
+}
+
+export function humanEntityName(entity, schema = null) {
+  const raw = activityEntityKey(entity, schema) || String(entity || '').trim()
   if (!raw) return 'record'
   if (raw.startsWith('rpc:')) {
     const fn = raw.slice(4).replace(/_/g, ' ')
@@ -1217,8 +1231,8 @@ export const ACTIVITY_DESCRIPTORS = {
  * @param {'INSERT'|'UPDATE'|'DELETE'|'RPC'} actionKey
  * @returns {Function|null}
  */
-export function getActivityFormatter(entity, actionKey) {
-  const key = String(entity || '').toLowerCase()
+export function getActivityFormatter(entity, actionKey, schema = null) {
+  const key = activityEntityKey(entity, schema)
   const desk = ACTIVITY_DESCRIPTORS[key]
   if (!desk) return null
   const fn = desk[actionKey]
@@ -1287,6 +1301,7 @@ const ENTITY_MODULE_PREFIXES = [
 
 /** Non-public PostgREST schema (Content-Profile) → module, used when the table prefix is unknown. */
 const SCHEMA_MODULES = {
+  maintenance: 'Maintenance',
   projects: 'Projects',
   billing: 'Billing',
   indus_one: 'Indus One',
@@ -1299,6 +1314,9 @@ const SCHEMA_MODULES = {
  */
 export function resolveEntityModule(entity, schema = null) {
   const name = String(entity || '').toLowerCase().replace(/^rpc:/, '')
+  // Every object in the maintenance schema belongs to Maintenance, whatever its clean name
+  // (maintenance.quotations must not match the Projects 'quotation' prefix).
+  if (String(schema || '').toLowerCase() === 'maintenance') return SCHEMA_MODULES.maintenance
   if (name) {
     for (const [prefix, label] of ENTITY_MODULE_PREFIXES) {
       if (name.startsWith(prefix)) return label

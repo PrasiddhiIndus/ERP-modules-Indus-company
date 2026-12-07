@@ -11,6 +11,8 @@ import {
 
 import { toast } from "../../lib/toast";
 import { confirmDialog } from "../../lib/dialog";
+import { maintenanceTable } from '../../services/maintenanceApi';
+
 const InternalQuotationList = () => {
   const navigate = useNavigate();
   const [quotations, setQuotations] = useState([]);
@@ -24,8 +26,7 @@ const InternalQuotationList = () => {
   const fetchQuotationsWithCosting = async () => {
     try {
       setLoading(true);
-      const { data: quotationsData, error: quotationsError } = await supabase
-        .from('maintenance_quotations')
+      const { data: quotationsData, error: quotationsError } = await maintenanceTable('quotations')
         .select(`
           *,
           maintenance_clients:client_id (id, client_name, contact_email, contact_number, city, state, country),
@@ -38,8 +39,7 @@ const InternalQuotationList = () => {
       const quotationIds = (quotationsData || []).map((q) => q.id);
       let costingMap = new Map();
       if (quotationIds.length > 0) {
-        const { data: costingSheets } = await supabase
-          .from('maintenance_costing_sheets')
+        const { data: costingSheets } = await maintenanceTable('costing_sheets')
           .select('quotation_id, total_price, created_at, updated_at')
           .in('quotation_id', quotationIds)
           .order('updated_at', { ascending: false });
@@ -101,8 +101,7 @@ const InternalQuotationList = () => {
     }
 
     try {
-      const { error } = await supabase
-        .from('maintenance_quotations')
+      const { error } = await maintenanceTable('quotations')
         .update({ 
           subject_title: null,
           subject: null,

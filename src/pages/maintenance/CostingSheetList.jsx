@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from './lib/maintenanceClient';
 import QuotationTrackerNavbar from './QuotationTrackerNavbar';
 import { formatDateDdMmYyyy } from '../../utils/dateDisplay';
+import { maintenanceTable } from '../../services/maintenanceApi';
 
 const CostingSheetList = () => {
   const navigate = useNavigate();
@@ -16,8 +17,7 @@ const CostingSheetList = () => {
   const fetchApprovedQuotations = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('maintenance_quotations')
+      const { data, error } = await maintenanceTable('quotations')
         .select(`
           *,
           maintenance_clients:client_id (id, client_name),

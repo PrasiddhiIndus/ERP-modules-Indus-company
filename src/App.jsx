@@ -829,7 +829,10 @@ function App() {
 
             {/* Maintenance Module Routes */}
             <Route path="maintenance" element={<MaintenanceDashboard />} />
-            <Route path="maintenance/enquiry-master" element={<MaintenanceEnquiryMaster />} />
+            <Route path="maintenance/enquiry-master" element={<Navigate to="/app/maintenance/enquiry-master/enquiry-dashboard" replace />} />
+            <Route path="maintenance/enquiry-master/:tab" element={<MaintenanceEnquiryMaster />} />
+            <Route path="maintenance/enquiry-register" element={<Navigate to="/app/maintenance/enquiry-master/enquiry-dashboard" replace />} />
+            <Route path="maintenance/enquiry-register/:tab" element={<Navigate to="/app/maintenance/enquiry-master/enquiry-dashboard" replace />} />
             <Route path="maintenance/quotation-tracker" element={<MaintenanceQuotationTracker />} />
             <Route path="maintenance/quotation-tracker/costing" element={<MaintenanceCostingSheetList />} />
             <Route path="maintenance/quotation-tracker/costing/:id" element={<MaintenanceCostingSheetDetail />} />

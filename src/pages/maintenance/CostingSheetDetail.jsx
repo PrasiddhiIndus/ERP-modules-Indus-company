@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import CostingSheet from './components/CostingSheet';
 import { Save, ArrowLeft } from 'lucide-react';
+import { maintenanceTable } from '../../services/maintenanceApi';
 
 const CostingSheetDetail = () => {
   const { id } = useParams();
@@ -20,8 +21,7 @@ const CostingSheetDetail = () => {
   const fetchQuotation = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('maintenance_quotations')
+      const { data, error } = await maintenanceTable('quotations')
         .select(`
           *,
           maintenance_clients:client_id (id, client_name),

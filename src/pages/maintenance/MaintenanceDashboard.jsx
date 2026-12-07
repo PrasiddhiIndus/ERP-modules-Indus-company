@@ -26,6 +26,7 @@ import {
   countByKey,
   CHART_SERIES,
 } from '../../components/charts/DashboardCharts';
+import { maintenanceTable, MAINTENANCE_SCHEMA } from '../../services/maintenanceApi';
 
 // Rupee Icon Component
 const RupeeIcon = ({ className = '' }) => {
@@ -73,7 +74,7 @@ const MaintenanceDashboard = () => {
     const revisionSubscription = supabase
       .channel('revision-notifications')
       .on('postgres_changes', 
-        { event: 'INSERT', schema: 'public', table: 'maintenance_quotation_revisions' },
+        { event: 'INSERT', schema: MAINTENANCE_SCHEMA, table: 'quotation_revisions' },
         (payload) => {
           checkRevisionDueToday(payload.new);
         }
@@ -84,7 +85,7 @@ const MaintenanceDashboard = () => {
     const siteVisitSubscription = supabase
       .channel('site-visit-notifications')
       .on('postgres_changes', 
-        { event: '*', schema: 'public', table: 'maintenance_site_visits' },
+        { event: '*', schema: MAINTENANCE_SCHEMA, table: 'site_visits' },
         () => {
           fetchSiteVisitNotifications();
         }
@@ -103,9 +104,9 @@ const MaintenanceDashboard = () => {
   const fetchStats = async () => {
     try {
       const [enquiries, quotations, clients, products] = await Promise.all([
-        supabase.from('maintenance_enquiries').select('id', { count: 'exact', head: true }),
-        supabase.from('maintenance_quotations').select('id', { count: 'exact', head: true }),
-        supabase.from('maintenance_clients').select('id', { count: 'exact', head: true }),
+        maintenanceTable('enquiries').select('id', { count: 'exact', head: true }),
+        maintenanceTable('quotations').select('id', { count: 'exact', head: true }),
+        maintenanceTable('clients').select('id', { count: 'exact', head: true }),
         supabase.from('marketing_products').select('id', { count: 'exact', head: true }),
       ]);
 
@@ -132,8 +133,7 @@ const MaintenanceDashboard = () => {
       }
 
       setLoadingEnquiries(true);
-      const query = supabase
-        .from('maintenance_enquiries')
+      const query = maintenanceTable('enquiries')
         .select(`
           id,
           enquiry_number,
@@ -175,8 +175,7 @@ const MaintenanceDashboard = () => {
       const today = new Date().toISOString().split('T')[0];
       
       // Fetch revisions due today
-      const { data: revisions, error } = await supabase
-        .from('maintenance_quotation_revisions')
+      const { data: revisions, error } = await maintenanceTable('quotation_revisions')
         .select(`
           *,
           maintenance_quotations:quotation_id (
@@ -212,8 +211,7 @@ const MaintenanceDashboard = () => {
     try {
       const today = new Date().toISOString().split('T')[0];
       
-      const { data: revisions } = await supabase
-        .from('maintenance_quotation_revisions')
+      const { data: revisions } = await maintenanceTable('quotation_revisions')
         .select(`
           *,
           maintenance_quotations:quotation_id (
@@ -256,8 +254,7 @@ const MaintenanceDashboard = () => {
       const today = new Date().toISOString().split('T')[0];
       
       // Fetch site visits scheduled for today
-      const { data: visits, error } = await supabase
-        .from('maintenance_site_visits')
+      const { data: visits, error } = await maintenanceTable('site_visits')
         .select('*')
         .eq('visit_date', today)
         .order('visit_date', { ascending: true });

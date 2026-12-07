@@ -383,7 +383,7 @@ function structuredChanges(obj, max = 80) {
 function buildActivityDetails(method, entity, route, fullUrl, rawBody, responseRow = null, schema = null) {
   const m = String(method || '').toUpperCase()
   const e = String(entity || '').toLowerCase()
-  const entityLabel = humanEntityName(entity)
+  const entityLabel = humanEntityName(entity, schema)
   // Module = owner of the changed data. The page URL is only context, never proof of module access.
   const pageLabel = resolveModule(route) || screenHint(route)
   const entityModule = resolveEntityModule(e, schema)
@@ -426,7 +426,7 @@ function buildActivityDetails(method, entity, route, fullUrl, rawBody, responseR
     http_method: m,
   }
 
-  const formatter = getActivityFormatter(e, actionKey)
+  const formatter = getActivityFormatter(e, actionKey, schema)
   if (formatter) {
     try {
       const formatted = formatter(safeReq, safeRes, route)
@@ -650,31 +650,14 @@ function shortUrlForLog(url) {
 
 /**
  * Tables confirmed missing from PostgREST schema cache (404 / PGRST205).
+ * Keyed by "schema.table" (schema from the Accept-Profile / Content-Profile header, default
+ * public): a miss on maintenance.po_wo must never hide billing.po_wo.
  * Session-scoped: after the first miss, GET/HEAD short-circuit to empty results
- * so dashboards do not keep hammering missing relations (e.g. maintenance_*).
- *
- * Also pre-seed relations that exist in app code but are not deployed on this
- * project's schema (no CREATE TABLE in tracked migrations) — avoids even the
- * first browser Network 404.
+ * so dashboards do not keep hammering missing relations.
+ * (The legacy public.maintenance_* names used to be pre-seeded here; Maintenance now uses the
+ * `maintenance` schema — migrations 20261207115000…150000 — so nothing is pre-seeded.)
  */
-const missingRestRelations = new Set([
-  'maintenance_enquiries',
-  'maintenance_quotations',
-  'maintenance_quotation_items',
-  'maintenance_quotation_revisions',
-  'maintenance_clients',
-  'maintenance_products',
-  'maintenance_costing_sheets',
-  'maintenance_follow_ups',
-  'maintenance_site_visits',
-  'maintenance_contracts',
-  'maintenance_notifications',
-  'maintenance_enquiry_documents',
-  'maintenance_mail_templates',
-  'maintenance_gst_documents',
-  'maintenance_expo_seminars',
-  'maintenance_expo_visitors',
-])
+const missingRestRelations = new Set()
 const missingRestRelationsLogged = new Set()
 /** In-flight probes keyed by table — collapses parallel HEAD/GETs racing the first 404. */
 const restRelationProbeInflight = new Map()
@@ -714,22 +697,44 @@ function emptyRestListResponse(method) {
   return new Response('[]', { status: 200, headers })
 }
 
-/** True when this session already learned the relation is absent from the API schema. */
-export function isRestRelationMissing(tableName) {
-  return missingRestRelations.has(String(tableName || ''))
+/** "schema.table" key for the missing-relation cache. A bare table name means public. */
+export function restRelationKey(tableName, schema = 'public') {
+  const name = String(tableName || '').trim()
+  if (!name) return ''
+  if (name.includes('.')) return name
+  return `${String(schema || 'public').trim() || 'public'}.${name}`
 }
 
-export function markRestRelationMissing(tableName) {
-  const name = String(tableName || '').trim()
-  if (name) missingRestRelations.add(name)
+/** PostgREST schema of a request: Accept-Profile on reads, Content-Profile on writes; default public. */
+export function restRequestSchema(headers, method = 'GET') {
+  const read = (name) => {
+    if (!headers) return null
+    if (typeof headers.get === 'function') return headers.get(name)
+    return headerValue(headers, name)
+  }
+  const m = String(method || 'GET').toUpperCase()
+  const profile = m === 'GET' || m === 'HEAD'
+    ? read('Accept-Profile') || read('Content-Profile')
+    : read('Content-Profile') || read('Accept-Profile')
+  return String(profile || '').trim() || 'public'
+}
+
+/** True when this session already learned the relation is absent from the API schema. */
+export function isRestRelationMissing(tableName, schema = 'public') {
+  return missingRestRelations.has(restRelationKey(tableName, schema))
+}
+
+export function markRestRelationMissing(tableName, schema = 'public') {
+  const key = restRelationKey(tableName, schema)
+  if (key) missingRestRelations.add(key)
 }
 
 /** Clear a pre-seeded / discovered miss (e.g. after deploying maintenance schema). */
-export function clearRestRelationMissing(tableName) {
-  const name = String(tableName || '').trim()
-  if (!name) return
-  missingRestRelations.delete(name)
-  missingRestRelationsLogged.delete(name)
+export function clearRestRelationMissing(tableName, schema = 'public') {
+  const key = restRelationKey(tableName, schema)
+  if (!key) return
+  missingRestRelations.delete(key)
+  missingRestRelationsLogged.delete(key)
 }
 
 function isTimeoutError(err) {
@@ -895,6 +900,8 @@ const customFetch = async (url, options = {}) => {
   const urlStr = String(url)
   const method = String(options?.method || 'GET').toUpperCase()
   const restTable = parseRestTableName(urlStr)
+  // Cache key includes the schema so maintenance.po_wo and billing.po_wo never share a result.
+  const restKey = restTable ? restRelationKey(restTable, restRequestSchema(options?.headers, method)) : null
 
   // Avoid GET /auth/v1/user 403 (session_id claim) — supabase-js treats that as SIGNED_OUT
   // and clicking any control that calls getUser() would kick the user to login.
@@ -906,16 +913,16 @@ const customFetch = async (url, options = {}) => {
   }
 
   // Known / previously missing relations: never hit the network on reads.
-  if (restTable && missingRestRelations.has(restTable) && (method === 'GET' || method === 'HEAD')) {
+  if (restKey && missingRestRelations.has(restKey) && (method === 'GET' || method === 'HEAD')) {
     return emptyRestListResponse(method)
   }
 
   // Collapse parallel first-probes for the same table (avoids double browser 404).
-  if (restTable && (method === 'GET' || method === 'HEAD')) {
-    const inflight = restRelationProbeInflight.get(restTable)
+  if (restKey && (method === 'GET' || method === 'HEAD')) {
+    const inflight = restRelationProbeInflight.get(restKey)
     if (inflight) {
       const shared = await inflight
-      if (missingRestRelations.has(restTable)) return emptyRestListResponse(method)
+      if (missingRestRelations.has(restKey)) return emptyRestListResponse(method)
       // Re-run only if the shared probe succeeded (table exists).
       if (shared?.ok) {
         /* fall through to own request */
@@ -935,9 +942,9 @@ const customFetch = async (url, options = {}) => {
   if (signal !== undefined) fetchOptions.signal = signal
 
   let probeResolve
-  if (restTable && (method === 'GET' || method === 'HEAD') && !restRelationProbeInflight.has(restTable)) {
+  if (restKey && (method === 'GET' || method === 'HEAD') && !restRelationProbeInflight.has(restKey)) {
     restRelationProbeInflight.set(
-      restTable,
+      restKey,
       new Promise((resolve) => {
         probeResolve = resolve
       })
@@ -1055,18 +1062,18 @@ const customFetch = async (url, options = {}) => {
         const cachedUser = await cachedGoTrueUserIfJwtValid()
         if (cachedUser?.id) {
           probeResolve?.({ ok: true })
-          if (restTable) restRelationProbeInflight.delete(restTable)
+          if (restKey) restRelationProbeInflight.delete(restKey)
           return syntheticGoTrueUserResponse(cachedUser)
         }
       }
 
-      const missing = restTable && looksLikeMissingRelation(res.status, `${detail}\n${raw}`)
+      const missing = restKey && looksLikeMissingRelation(res.status, `${detail}\n${raw}`)
       if (missing) {
-        markRestRelationMissing(restTable)
-        if (import.meta.env.DEV && !missingRestRelationsLogged.has(restTable)) {
-          missingRestRelationsLogged.add(restTable)
+        markRestRelationMissing(restKey)
+        if (import.meta.env.DEV && !missingRestRelationsLogged.has(restKey)) {
+          missingRestRelationsLogged.add(restKey)
           console.info(
-            `[Supabase] Relation "${restTable}" is not in this project's schema — further reads will return empty until reload.`
+            `[Supabase] Relation "${restKey}" is not in this project's API schema — further reads of it will return empty until reload.`
           )
         }
         probeResolve?.({ ok: false, missing: true })
@@ -1092,12 +1099,12 @@ const customFetch = async (url, options = {}) => {
       probeResolve?.({ ok: true })
     }
 
-    if (restTable) restRelationProbeInflight.delete(restTable)
+    if (restKey) restRelationProbeInflight.delete(restKey)
     return res
   } catch (err) {
     clearTimer()
     probeResolve?.({ ok: false, missing: false })
-    if (restTable) restRelationProbeInflight.delete(restTable)
+    if (restKey) restRelationProbeInflight.delete(restKey)
     // Keep AbortError as-is so supabase-js cancellation/retries behave correctly.
     if (err?.name === 'AbortError') {
       throw err

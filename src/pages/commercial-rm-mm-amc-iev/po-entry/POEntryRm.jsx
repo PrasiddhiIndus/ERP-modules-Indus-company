@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { FileCheck, Plus, Search, Pencil, Trash2, History, Send, CheckCircle, XCircle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { FileCheck, Plus, Search, Pencil, Trash2, History, Send, CheckCircle, XCircle, ChevronLeft, ChevronRight, Download, ChevronDown } from 'lucide-react';
+import { downloadPoEntryExport, poOverlapsDateRange } from './poEntryExport';
 import { useAuth } from '../../../contexts/AuthContext';
 import {
   COMMERCIAL_RM_APPROVER_MODULE_KEYS,
@@ -375,6 +376,12 @@ const POEntry = ({
   /** OC segment / vertical — R&M (locked when fixedVertical is set, e.g. M&M from Maintenance) */
   const [departmentFilter, setDepartmentFilter] = useState(() => fixedVertical || '');
   const [listPoBasisFilter, setListPoBasisFilter] = useState('');
+  /** Optional contract-period date range (inclusive overlap on start/end). */
+  const [listDateFrom, setListDateFrom] = useState('');
+  const [listDateTo, setListDateTo] = useState('');
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const exportMenuRef = useRef(null);
   const [dashboardView, setDashboardView] = useState(() => readCommercialDashboardView(location.state));
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState(null);
@@ -572,6 +579,9 @@ const POEntry = ({
     } else if (listPoBasisFilter === 'without_po') {
       list = list.filter((p) => resolveBillingPoBasis(p) === PO_BASIS_WITHOUT_PO);
     }
+    if (listDateFrom || listDateTo) {
+      list = list.filter((p) => poOverlapsDateRange(p, listDateFrom, listDateTo));
+    }
     if (!searchTerm.trim()) return list;
     const s = searchTerm.toLowerCase();
     return list.filter(
@@ -581,7 +591,16 @@ const POEntry = ({
         p.legalName?.toLowerCase().includes(s) ||
         p.siteId?.toLowerCase().includes(s)
     );
-  }, [commercialPOs, searchTerm, departmentFilter, listPoBasisFilter, fixedVertical, dashboardView]);
+  }, [
+    commercialPOs,
+    searchTerm,
+    departmentFilter,
+    listPoBasisFilter,
+    listDateFrom,
+    listDateTo,
+    fixedVertical,
+    dashboardView,
+  ]);
 
   const sortedFilteredList = useMemo(() => {
     const dir = sortConfig.direction === 'asc' ? 1 : -1;
@@ -610,7 +629,41 @@ const POEntry = ({
   }, [filteredList, sortConfig]);
 
   const [page, setPage] = useState(1);
-  useEffect(() => { setPage(1); }, [searchTerm, departmentFilter, listPoBasisFilter, sortConfig, dashboardView]);
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm, departmentFilter, listPoBasisFilter, listDateFrom, listDateTo, sortConfig, dashboardView]);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return undefined;
+    const onDocClick = (e) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [exportMenuOpen]);
+
+  const handleExportPos = async (format) => {
+    setExportMenuOpen(false);
+    if (!sortedFilteredList.length) {
+      toast.warning('No PO/WO records to export for the current filters.');
+      return;
+    }
+    setExportBusy(true);
+    try {
+      const prefix = fixedVertical === 'M&M' ? 'mm-po-entry' : 'rm-po-entry';
+      const result = downloadPoEntryExport(sortedFilteredList, { format, filenamePrefix: prefix });
+      toast.success(
+        `Exported ${result.poCount} PO(s) · ${result.lineCount} line item(s) as ${format === 'csv' ? 'CSV' : 'Excel'}.`
+      );
+    } catch (err) {
+      console.error('PO Entry export failed:', err);
+      toast.error(err?.message || 'Could not export PO data.');
+    } finally {
+      setExportBusy(false);
+    }
+  };
   const totalPages = Math.max(1, Math.ceil(sortedFilteredList.length / PAGE_SIZE));
   const safePage = Math.min(Math.max(1, page), totalPages);
   const start = (safePage - 1) * PAGE_SIZE;
@@ -623,6 +676,8 @@ const POEntry = ({
     setSearchTerm('');
     setDepartmentFilter('');
     setListPoBasisFilter('');
+    setListDateFrom('');
+    setListDateTo('');
     setSortConfig({ key: 'modified', direction: 'desc' });
   }, [commercialPOs, highlightedPoId]);
 
@@ -1200,9 +1255,53 @@ const POEntry = ({
             <h2 className="text-xl font-bold text-gray-900">PO / WO Management</h2>
           </div>
         </div>
-        <button type="button" onClick={handleOpenAdd} className="bg-blue-600 text-white px-4 py-2.5 rounded-lg hover:bg-blue-700 flex items-center justify-center gap-2">
-          <Plus className="h-5 w-5" /> Add PO/WO
-        </button>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="relative" ref={exportMenuRef}>
+            <button
+              type="button"
+              onClick={() => setExportMenuOpen((open) => !open)}
+              disabled={exportBusy || !sortedFilteredList.length}
+              className="bg-white text-gray-800 border border-gray-300 px-4 py-2.5 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              aria-haspopup="menu"
+              aria-expanded={exportMenuOpen}
+              title={
+                sortedFilteredList.length
+                  ? `Export ${sortedFilteredList.length} filtered PO(s)`
+                  : 'No filtered POs to export'
+              }
+            >
+              <Download className="h-5 w-5" />
+              {exportBusy ? 'Exporting…' : 'Export'}
+              <ChevronDown className="h-4 w-4 text-gray-500" />
+            </button>
+            {exportMenuOpen ? (
+              <div
+                role="menu"
+                className="absolute right-0 z-20 mt-1 w-52 rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-50"
+                  onClick={() => handleExportPos('xlsx')}
+                >
+                  Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-50"
+                  onClick={() => handleExportPos('csv')}
+                >
+                  CSV (.csv)
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <button type="button" onClick={handleOpenAdd} className="bg-blue-600 text-white px-4 py-2.5 rounded-lg hover:bg-blue-700 flex items-center justify-center gap-2">
+            <Plus className="h-5 w-5" /> Add PO/WO
+          </button>
+        </div>
       </div>
       {dashboardView ? (
         <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -1283,6 +1382,34 @@ const POEntry = ({
             <option value="with_po">With PO only</option>
             <option value="without_po">Without PO only</option>
           </select>
+        </div>
+        <div className="shrink-0 w-full sm:w-40">
+          <label htmlFor="rm-po-list-date-from" className="sr-only">
+            Contract from date
+          </label>
+          <input
+            id="rm-po-list-date-from"
+            type="date"
+            value={listDateFrom}
+            onChange={(e) => setListDateFrom(e.target.value)}
+            className="w-full h-full min-h-[42px] py-2.5 px-3 border border-gray-300 rounded-lg text-sm text-gray-900 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            title="Contract period from"
+            aria-label="Contract period from"
+          />
+        </div>
+        <div className="shrink-0 w-full sm:w-40">
+          <label htmlFor="rm-po-list-date-to" className="sr-only">
+            Contract to date
+          </label>
+          <input
+            id="rm-po-list-date-to"
+            type="date"
+            value={listDateTo}
+            onChange={(e) => setListDateTo(e.target.value)}
+            className="w-full h-full min-h-[42px] py-2.5 px-3 border border-gray-300 rounded-lg text-sm text-gray-900 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            title="Contract period to"
+            aria-label="Contract period to"
+          />
         </div>
         <div className="shrink-0 w-full sm:w-44">
           <label htmlFor="rm-po-list-sort-key" className="sr-only">

@@ -178,7 +178,11 @@ function dedupeCommercialPoRows(rows) {
   return [...kept, ...byBusiness.values()];
 }
 
-export const BillingProvider = ({ children, commercialModuleScope = null, enableVerticalFilter = false }) => {
+/**
+ * poSource: where PO/WO header rows are read and written — 'billing' (default, billing.po_wo) or
+ * 'maintenance' (maintenance.po_wo, the live M&M view used by Maintenance → M&M PO Entry).
+ */
+export const BillingProvider = ({ children, commercialModuleScope = null, enableVerticalFilter = false, poSource = 'billing' }) => {
   const { userProfile } = useAuth();
   /** Full PO list from DB/localStorage (all modules). */
   const [commercialPOsFull, setCommercialPOsFull] = useState([]);
@@ -398,6 +402,7 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
         fetchCommercialPOs({
           moduleType: commercialModuleScope || undefined,
           moduleContext: toModuleContext(commercialModuleScope),
+          poSource,
         }),
         fetchInvoices(),
         fetchCreditDebitNotes(),
@@ -420,7 +425,7 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
       setUseDb(false);
       return false;
     }
-  }, [commercialModuleScope]);
+  }, [commercialModuleScope, poSource]);
 
   function contactHistoryFromPOs(pos) {
     const byPoId = {};
@@ -462,6 +467,7 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
           fetchCommercialPOs({
             moduleType: commercialModuleScope || undefined,
             moduleContext: toModuleContext(commercialModuleScope),
+            poSource,
           }),
           fetchInvoices(),
           fetchCreditDebitNotes(),
@@ -489,7 +495,7 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
       });
       return inv.id;
     },
-    [commercialModuleScope, useDb]
+    [commercialModuleScope, useDb, poSource]
   );
 
   /** When DB billing is active, refetch on po_wo / invoice changes (debounced). */
@@ -615,13 +621,13 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
         Promise.resolve()
           .then(async () => {
             // Persist deletes first so removed rows don't reappear after realtime refresh.
-            if (removedIds.length) await deleteCommercialPOsDb(removedIds);
+            if (removedIds.length) await deleteCommercialPOsDb(removedIds, { poSource });
             // Only upsert POs that changed in the active commercial scope.
             let persistedRows = toPersistWithFiles;
             if (toPersistWithFiles.length) {
               const idRemap = await saveCommercialPOsDb(
                 toPersistWithFiles,
-                scoped ? { moduleContext: toModuleContext(scoped) } : {}
+                scoped ? { moduleContext: toModuleContext(scoped), poSource } : { poSource }
               );
               const remapByFrom = new Map(
                 (Array.isArray(idRemap) ? idRemap : [])
@@ -679,7 +685,7 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
       });
       return persistPromise;
     },
-    [commercialModuleScope, loadFromDb]
+    [commercialModuleScope, loadFromDb, poSource]
   );
 
   const setContactHistory = useCallback((updater) => {
