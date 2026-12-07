@@ -18,7 +18,7 @@ const TABS = [
     label: "Daily Expense Entry",
     icon: Receipt,
     title: "Daily Expense Entry",
-    subtitle: "Record petty cash expenses against an overhead and vendor, with free-text category and optional receipts.",
+    subtitle: "Browse submitted petty cash expenses and record new vouchers.",
   },
   {
     to: `${PETTY_CASH_APP_PATH}/masters`,
