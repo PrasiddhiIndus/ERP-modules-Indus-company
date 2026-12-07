@@ -4,6 +4,8 @@ import { Plus, Edit2, Trash2 } from 'lucide-react';
 
 import { toast } from "../../lib/toast";
 import { confirmDialog } from "../../lib/dialog";
+import { maintenanceTable } from '../../services/maintenanceApi';
+
 const GSTUpload = () => {
   const [loading, setLoading] = useState(true);
   const [gstData, setGstData] = useState({
@@ -29,8 +31,7 @@ const GSTUpload = () => {
       const { data: { user } } = await supabase.auth.getUser();
       
       // Try to find existing GST data document
-      const { data: existingDocs, error: fetchError } = await supabase
-        .from('maintenance_gst_documents')
+      const { data: existingDocs, error: fetchError } = await maintenanceTable('gst_documents')
         .select('*')
         .eq('is_active', true)
         .order('uploaded_at', { ascending: false })
@@ -55,8 +56,7 @@ const GSTUpload = () => {
           productServiceTypes: []
         };
         
-        const { data: newDoc, error: createError } = await supabase
-          .from('maintenance_gst_documents')
+        const { data: newDoc, error: createError } = await maintenanceTable('gst_documents')
           .insert([{
             document_name: 'GST Master Data',
             document_type: 'Master',
@@ -192,8 +192,7 @@ const GSTUpload = () => {
       // Create new document if doesn't exist
       try {
         const { data: { user } } = await supabase.auth.getUser();
-        const { data: newDoc, error: createError } = await supabase
-          .from('maintenance_gst_documents')
+        const { data: newDoc, error: createError } = await maintenanceTable('gst_documents')
           .insert([{
             document_name: 'GST Master Data',
             document_type: 'Master',
@@ -220,8 +219,7 @@ const GSTUpload = () => {
     
     try {
       setSaving(true);
-      const { error } = await supabase
-        .from('maintenance_gst_documents')
+      const { error } = await maintenanceTable('gst_documents')
         .update({ gst_data: dataToSave })
         .eq('id', currentDocumentId);
 

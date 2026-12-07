@@ -10,6 +10,8 @@ import { toast } from '../../lib/toast';
 import { confirmDialog } from "../../lib/dialog";
 
 
+import { maintenanceTable } from '../../services/maintenanceApi';
+
 const FollowUpPlanner = () => {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('followup'); // 'followup' or 'visitor'
@@ -59,8 +61,7 @@ const FollowUpPlanner = () => {
   const fetchFollowUps = async () => {
     try {
       setLoading(true);
-      let query = supabase
-        .from('maintenance_follow_ups')
+      let query = maintenanceTable('follow_ups')
         .select(`
           *,
           maintenance_enquiries:enquiry_id (id, enquiry_number, client_id, maintenance_clients:client_id (client_name, contact_email)),
@@ -103,8 +104,7 @@ const FollowUpPlanner = () => {
           const revisionMatch = followUp.remarks?.match(/Revision (\d+):/);
           if (revisionMatch) {
             const revisionNumber = parseInt(revisionMatch[1]);
-            const { data: revision } = await supabase
-              .from('maintenance_quotation_revisions')
+            const { data: revision } = await maintenanceTable('quotation_revisions')
               .select('created_at')
               .eq('quotation_id', followUp.quotation_id)
               .eq('revision_number', revisionNumber)
@@ -189,8 +189,7 @@ const FollowUpPlanner = () => {
 
   const fetchEnquiries = async () => {
     try {
-      const { data } = await supabase
-        .from('maintenance_enquiries')
+      const { data } = await maintenanceTable('enquiries')
         .select('id, enquiry_number')
         .order('created_at', { ascending: false });
       setEnquiries(data || []);
@@ -201,8 +200,7 @@ const FollowUpPlanner = () => {
 
   const fetchQuotations = async () => {
     try {
-      const { data } = await supabase
-        .from('maintenance_quotations')
+      const { data } = await maintenanceTable('quotations')
         .select('id, quotation_number')
         .order('created_at', { ascending: false });
       setQuotations(data || []);
@@ -214,8 +212,7 @@ const FollowUpPlanner = () => {
   const fetchSiteVisits = async () => {
     try {
       setLoadingVisits(true);
-      let query = supabase
-        .from('maintenance_site_visits')
+      let query = maintenanceTable('site_visits')
         .select('*')
         .order('visit_date', { ascending: true });
 
@@ -273,8 +270,7 @@ const FollowUpPlanner = () => {
           submitData.status = 'Overdue';
         }
         
-        const { error } = await supabase
-          .from('maintenance_follow_ups')
+        const { error } = await maintenanceTable('follow_ups')
           .update({
             ...submitData,
             updated_by: user.id,
@@ -294,8 +290,7 @@ const FollowUpPlanner = () => {
           submitData.status = 'Overdue';
         }
         
-        const { error } = await supabase
-          .from('maintenance_follow_ups')
+        const { error } = await maintenanceTable('follow_ups')
           .insert([{
             ...submitData,
             created_by: user.id,
@@ -343,8 +338,7 @@ const FollowUpPlanner = () => {
     }
 
     // Get the latest revision number for this quotation
-    const { data: latestRevision } = await supabase
-      .from('maintenance_quotation_revisions')
+    const { data: latestRevision } = await maintenanceTable('quotation_revisions')
       .select('revision_number')
       .eq('quotation_id', followUp.quotation_id)
       .order('revision_number', { ascending: false })
@@ -354,8 +348,7 @@ const FollowUpPlanner = () => {
     const nextRevisionNumber = latestRevision ? latestRevision.revision_number + 1 : 1;
 
     // Fetch quotation details
-    const { data: quotation } = await supabase
-      .from('maintenance_quotations')
+    const { data: quotation } = await maintenanceTable('quotations')
       .select('id, quotation_number')
       .eq('id', followUp.quotation_id)
       .single();
@@ -374,8 +367,7 @@ const FollowUpPlanner = () => {
     
     // Load costing sheet ID if it exists
     if (followUp.quotation_id) {
-      const { data } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data } = await maintenanceTable('costing_sheets')
         .select('id')
         .eq('quotation_id', followUp.quotation_id)
         .order('created_at', { ascending: false })
@@ -415,8 +407,7 @@ const FollowUpPlanner = () => {
       const revisionQuotationNumber = `${baseNumber}/R${nextRevisionNumber}`;
 
       // Update existing quotation with revision number
-      const { data: updatedQuotation, error: quotationError } = await supabase
-        .from('maintenance_quotations')
+      const { data: updatedQuotation, error: quotationError } = await maintenanceTable('quotations')
         .update({
           quotation_number: revisionQuotationNumber,
           revision_number: nextRevisionNumber,
@@ -430,8 +421,7 @@ const FollowUpPlanner = () => {
       if (quotationError) {
         // If duplicate key error, just update revision_number without changing quotation_number
         if (quotationError.message.includes('duplicate key') || quotationError.message.includes('unique constraint')) {
-          const { data: retryUpdate, error: retryError } = await supabase
-            .from('maintenance_quotations')
+          const { data: retryUpdate, error: retryError } = await maintenanceTable('quotations')
             .update({
               revision_number: nextRevisionNumber,
               updated_by: user.id,
@@ -456,8 +446,7 @@ const FollowUpPlanner = () => {
         created_by: user.id,
       };
 
-      const { data: revisionData, error: revisionError } = await supabase
-        .from('maintenance_quotation_revisions')
+      const { data: revisionData, error: revisionError } = await maintenanceTable('quotation_revisions')
         .insert([revisionInsertData])
         .select()
         .single();
@@ -465,8 +454,7 @@ const FollowUpPlanner = () => {
       if (revisionError) {
         // If error is about missing column, try without it
         if (revisionError.message.includes('revision_quotation_id')) {
-          const { data: retryData, error: retryError } = await supabase
-            .from('maintenance_quotation_revisions')
+          const { data: retryData, error: retryError } = await maintenanceTable('quotation_revisions')
             .insert([{
               quotation_id: selectedFollowUpForRevision.quotation_id,
               revision_number: nextRevisionNumber,
@@ -484,8 +472,7 @@ const FollowUpPlanner = () => {
       }
 
       // Auto-sync with follow-up planner - create new follow-up entry
-      const { error: followUpError } = await supabase
-        .from('maintenance_follow_ups')
+      const { error: followUpError } = await maintenanceTable('follow_ups')
         .insert([{
           quotation_id: selectedFollowUpForRevision.quotation_id,
           follow_up_date: revisionFormData.upcoming_date,
@@ -501,8 +488,7 @@ const FollowUpPlanner = () => {
       }
 
       // Update quotation follow-up date
-      await supabase
-        .from('maintenance_quotations')
+      await maintenanceTable('quotations')
         .update({ 
           follow_up_date: revisionFormData.upcoming_date,
           updated_by: user.id,
@@ -531,8 +517,7 @@ const FollowUpPlanner = () => {
     // Fetch revision history if it's a quotation (show these first, no duplicates)
     let revisionHistory = [];
     if (followUp.quotation_id) {
-      const { data: revisions } = await supabase
-        .from('maintenance_quotation_revisions')
+      const { data: revisions } = await maintenanceTable('quotation_revisions')
         .select('*')
         .eq('quotation_id', followUp.quotation_id)
         .order('revision_number', { ascending: true }); // Order by revision number: 1, 2, 3...
@@ -543,8 +528,7 @@ const FollowUpPlanner = () => {
         ? followUp.maintenance_quotations.quotation_number.split('/R')[0]
         : null;
       if (baseNumber) {
-        const { data: revQuotes } = await supabase
-          .from('maintenance_quotations')
+        const { data: revQuotes } = await maintenanceTable('quotations')
           .select('id, quotation_number, final_amount')
           .ilike('quotation_number', `${baseNumber}/R%`);
         revisionQuotations = revQuotes || [];
@@ -566,15 +550,30 @@ const FollowUpPlanner = () => {
 
     // Fetch follow-up history, but filter out entries that are revisions
     // (since revisions are already shown in revision history section)
-    const { data: allHistory } = await supabase
-      .from('maintenance_follow_ups')
-      .select(`
-        *,
-        created_by_user:created_by (email),
-        updated_by_user:updated_by (email)
-      `)
-      .or(`enquiry_id.eq.${followUp.enquiry_id || 'null'},quotation_id.eq.${followUp.quotation_id || 'null'}`)
-      .order('follow_up_date', { ascending: false });
+    // created_by / updated_by reference auth.users, which the API cannot embed: read the rows, then
+    // resolve e-mails from public.profiles. Only filter on ids that exist (eq.null is not a uuid).
+    const historyFilters = [
+      followUp.enquiry_id ? `enquiry_id.eq.${followUp.enquiry_id}` : null,
+      followUp.quotation_id ? `quotation_id.eq.${followUp.quotation_id}` : null,
+    ].filter(Boolean);
+    let allHistory = [];
+    if (historyFilters.length > 0) {
+      const { data: historyRows } = await maintenanceTable('follow_ups')
+        .select('*')
+        .or(historyFilters.join(','))
+        .order('follow_up_date', { ascending: false });
+      allHistory = historyRows || [];
+      const userIds = [...new Set(allHistory.flatMap((r) => [r.created_by, r.updated_by]).filter(Boolean))];
+      if (userIds.length > 0) {
+        const { data: people } = await supabase.from('profiles').select('id, email').in('id', userIds);
+        const emailById = new Map((people || []).map((p) => [p.id, p.email]));
+        allHistory = allHistory.map((r) => ({
+          ...r,
+          created_by_user: r.created_by ? { email: emailById.get(r.created_by) || null } : null,
+          updated_by_user: r.updated_by ? { email: emailById.get(r.updated_by) || null } : null,
+        }));
+      }
+    }
 
     // Filter out follow-up entries that are revisions (they start with "Revision X:")
     // Only show non-revision follow-ups in the follow-up history
@@ -591,8 +590,7 @@ const FollowUpPlanner = () => {
     // Fetch costing sheet if it's a quotation
     let costingSheetId = null;
     if (followUp.quotation_id) {
-      const { data: costingSheet } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data: costingSheet } = await maintenanceTable('costing_sheets')
         .select('id')
         .eq('quotation_id', followUp.quotation_id)
         .order('created_at', { ascending: false })
@@ -618,8 +616,7 @@ const FollowUpPlanner = () => {
     if (!(await confirmDialog({ title: "Delete follow-up", message: 'Are you sure you want to delete this follow-up?', confirmLabel: "Delete", tone: "danger" }))) return;
 
     try {
-      const { error } = await supabase
-        .from('maintenance_follow_ups')
+      const { error } = await maintenanceTable('follow_ups')
         .delete()
         .eq('id', id);
 
@@ -1409,8 +1406,7 @@ const FollowUpPlanner = () => {
                       onSaveSuccess={() => {
                         // Refresh costing sheet ID after save
                         if (revisionQuotationId) {
-                          supabase
-                            .from('maintenance_costing_sheets')
+                          maintenanceTable('costing_sheets')
                             .select('id')
                             .eq('quotation_id', revisionQuotationId)
                             .order('created_at', { ascending: false })

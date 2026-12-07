@@ -154,6 +154,7 @@ export function RegisterMarkPicker({
   onChange,
   readOnly = false,
   purplePresent = false,
+  podPresentGreen = false,
   /** Teal cell — Indus One LWP → paid leave regularisation. */
   lwpRegularised = false,
   hoverTitle,
@@ -170,6 +171,7 @@ export function RegisterMarkPicker({
   const visualMark = displayMark != null && displayMark !== "" ? displayMark : value;
   const markStyleOpts = {
     ...(purplePresent ? { purplePresent: true } : null),
+    ...(podPresentGreen ? { podPresentGreen: true } : null),
     ...(lwpRegularised ? { lwpRegularised: true } : null),
   };
 

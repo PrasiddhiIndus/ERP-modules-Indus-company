@@ -20,6 +20,8 @@ import {
   toggleRecruitmentAccessKey,
   toggleProjectsEnquiryAccessLevel,
   PROJECTS_ENQUIRY_ACCESS_LEVELS,
+  toggleMaintenanceEnquiryAccessLevel,
+  MAINTENANCE_ENQUIRY_ACCESS_LEVELS,
   HR_RECRUITMENT_FAMILY,
   ADMIN_RECRUITMENT_FAMILY,
   ALL_RECRUITMENT_TAB_KEYS,
@@ -47,12 +49,15 @@ const SITE_ATTENDANCE_PAGE_KEYS = SITE_ATTENDANCE_PAGES.map((p) => p.value);
 const CALLING_SCOPE_KEYS = CALLING_SITE_TYPE_KEYS.map((k) => k.value);
 const IEV_CONFIG_KEYS = [IEV_CONFIG_SELECTED_KEY, ...IEV_CONFIG_PAGES.map((p) => p.value)];
 const ENQUIRY_LEVEL_KEYS = PROJECTS_ENQUIRY_ACCESS_LEVELS.map((l) => l.value);
+const MAINTENANCE_ENQUIRY_LEVEL_KEYS = MAINTENANCE_ENQUIRY_ACCESS_LEVELS.map((l) => l.value);
 
 /** Sub-modules a full module never implies; they stay grantable and are kept when the module is ticked. */
 export const OPT_IN_SUB_MODULE_KEYS = new Set([
   ...NAV_MODULE_TREE.flatMap((m) => (m.subModules || []).filter((s) => s.optIn).map((s) => s.value)),
   // Enquiry Master access level (View / Edit) is not a page; keep it when Projects is ticked.
   ...ENQUIRY_LEVEL_KEYS,
+  // Maintenance Enquiry Master access level (View / Edit) — same rule.
+  ...MAINTENANCE_ENQUIRY_LEVEL_KEYS,
   // Net Total Access is independent of full IEV — keep when full IEV is (re)ticked so a prior
   // revoke is not wiped unless we explicitly default it back on for a fresh IEV grant.
   IEV_COSTING_NET_TOTAL_KEY,
@@ -106,6 +111,7 @@ export function buildAccessTree(team) {
         recruitment: Boolean(RECRUITMENT_FAMILIES[sub.value]),
       };
       if (sub.value === "projects.enquiry") page.accessLevels = PROJECTS_ENQUIRY_ACCESS_LEVELS;
+      if (sub.value === "maintenance.enquiry-master") page.accessLevels = MAINTENANCE_ENQUIRY_ACCESS_LEVELS;
       if (sub.value === "itIs.subscriptions") {
         page.label = "Software Subscriptions";
         page.fixedLevels = ["View", "Update", "Delete"];
@@ -321,7 +327,9 @@ export function applyIevCostingNetTotalToggle(form) {
 export function applyEnquiryLevelToggle(form, key) {
   return {
     allowed_modules: list(form?.allowed_modules),
-    allowed_sub_modules: toggleProjectsEnquiryAccessLevel(list(form?.allowed_sub_modules), key),
+    allowed_sub_modules: MAINTENANCE_ENQUIRY_LEVEL_KEYS.includes(key)
+      ? toggleMaintenanceEnquiryAccessLevel(list(form?.allowed_sub_modules), key)
+      : toggleProjectsEnquiryAccessLevel(list(form?.allowed_sub_modules), key),
   };
 }
 
@@ -413,6 +421,7 @@ const LABELS = (() => {
     }
   }
   PROJECTS_ENQUIRY_ACCESS_LEVELS.forEach((l) => map.set(l.value, `Projects → Enquiry Master → ${l.label}`));
+  MAINTENANCE_ENQUIRY_ACCESS_LEVELS.forEach((l) => map.set(l.value, `Maintenance → Enquiry Master → ${l.label}`));
   SITE_ATTENDANCE_PAGES.forEach((p) => map.set(p.value, `HR Site → Site Attendance → ${p.label}`));
   CALLING_SITE_TYPE_KEYS.forEach((k) => map.set(k.value, `HR Site → Scope → ${k.label}`));
   map.set(IEV_CONFIG_SELECTED_KEY, "IEV → Configuration → Selected items only");

@@ -40,7 +40,8 @@ import {
   resolveBulkDayRange,
   downloadMonthlyRegisterExcel,
   buildPunchLookupByEmpDate,
-  isPurplePresentPunch,
+  resolveRegisterPurplePresentDisplay,
+  shouldRenderPodAsPresentGreen,
   resolveRegisterCellDisplayMark,
   isRegisterPodPunchCombinedMark,
   isRegisterCoPunchCombinedMark,
@@ -1287,8 +1288,9 @@ export function EmployeeAttendanceDailyPage() {
     return computeDayAttendanceBreakdown(filteredRows, bulkDayNumber, {
       year: monthMeta?.year,
       month: monthMeta?.month,
+      punchByEmpDate,
     });
-  }, [bulkDayNumber, filteredRows, monthMeta?.year, monthMeta?.month]);
+  }, [bulkDayNumber, filteredRows, monthMeta?.year, monthMeta?.month, punchByEmpDate]);
 
   const dayFilteredRowsBase = useMemo(() => {
     if (!tableDayAttendanceFilter || !bulkDayNumber) return filteredRows;
@@ -1316,6 +1318,7 @@ export function EmployeeAttendanceDailyPage() {
         month: monthMeta?.month,
         holidayDates: holidayDatesInYear,
         markSources: manualMarkSources,
+        punchByEmpDate,
       }),
     [
       dayFilteredRows,
@@ -1325,6 +1328,7 @@ export function EmployeeAttendanceDailyPage() {
       monthMeta?.year,
       monthMeta?.month,
       holidayDatesInYear,
+      punchByEmpDate,
     ]
   );
 
@@ -1924,26 +1928,38 @@ export function EmployeeAttendanceDailyPage() {
           const combinedCoPunch = isRegisterCoPunchCombinedMark(displayMark);
           const combinedHalfDayLeave = isRegisterCompositeHalfDayMark(displayMark);
           const combinedDualMark = combinedPodPunch || combinedCoPunch || combinedHalfDayLeave;
-          const purplePresent =
+          const purplePresent = resolveRegisterPurplePresentDisplay({
+            mark: value,
+            displayMark,
+            punchInfo,
+            year: monthMeta?.year,
+            month: monthMeta?.month,
+            employeeCode: row.empCode,
+            department: row.department,
+            onDate: cellDate,
+          });
+          const podPresentGreen =
             !combinedDualMark &&
-            String(value || "").trim() === "P" &&
-            isPurplePresentPunch(
-              { punchIn: punchInfo?.punchIn, punchOut: punchInfo?.punchOut },
-              { employeeCode: row.empCode, department: row.department, onDate: cellDate }
-            );
+            shouldRenderPodAsPresentGreen(displayMark, {
+              year: monthMeta?.year,
+              month: monthMeta?.month,
+            });
           const markSource = String(manualMarkSources[row.empCode]?.[day] || "").trim().toLowerCase();
           const lwpRegularised = markSource === "lwp_regularisation";
           const markStyleOpts = {
             ...(purplePresent ? { purplePresent: true } : null),
+            ...(podPresentGreen ? { podPresentGreen: true } : null),
             ...(lwpRegularised ? { lwpRegularised: true } : null),
           };
           const skyBluePunchTitle = purplePresent
             ? [
                 punchInfo?.punchIn ? `In: ${punchInfo.punchIn}` : null,
                 punchInfo?.punchOut ? `Out: ${punchInfo.punchOut}` : null,
+                Number(punchInfo?.punchCount) === 1 ? "Single punch" : null,
               ]
                 .filter(Boolean)
-                .join(" · ") || "Unusual punch window"
+                .join(" · ") ||
+              (Number(punchInfo?.punchCount) === 1 ? "Single punch" : "Unusual punch window")
             : undefined;
           const combinedTitle =
             combinedDualMark
@@ -1971,6 +1987,7 @@ export function EmployeeAttendanceDailyPage() {
                 displayMark={displayMark}
                 readOnly={cellLocked}
                 purplePresent={purplePresent}
+                podPresentGreen={podPresentGreen}
                 lwpRegularised={lwpRegularised}
                 hoverTitle={cellHoverTitle}
                 onChange={(next) => {

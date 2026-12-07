@@ -6,6 +6,8 @@ import { formatDateDdMmYyyy } from '../../utils/dateDisplay';
 
 import { toast } from "../../lib/toast";
 import { confirmDialog } from "../../lib/dialog";
+import { maintenanceTable } from '../../services/maintenanceApi';
+
 const ClientMaster = () => {
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -47,8 +49,7 @@ const ClientMaster = () => {
       const from = (page - 1) * itemsPerPage;
       const to = from + itemsPerPage - 1;
 
-      let query = supabase
-        .from('maintenance_clients')
+      let query = maintenanceTable('clients')
         .select('*', { count: 'exact' })
         .order('created_at', { ascending: false });
 
@@ -101,8 +102,7 @@ const ClientMaster = () => {
       };
       
       if (editingClient) {
-        const { error } = await supabase
-          .from('maintenance_clients')
+        const { error } = await maintenanceTable('clients')
           .update({
             ...submitData,
             updated_by: user.id,
@@ -112,8 +112,7 @@ const ClientMaster = () => {
 
         if (error) throw error;
       } else {
-        const { error } = await supabase
-          .from('maintenance_clients')
+        const { error } = await maintenanceTable('clients')
           .insert([{
             ...submitData,
             created_by: user.id,
@@ -209,8 +208,7 @@ const ClientMaster = () => {
     if (!(await confirmDialog({ title: "Delete client", message: 'Are you sure you want to delete this client?', confirmLabel: "Delete", tone: "danger" }))) return;
 
     try {
-      const { error } = await supabase
-        .from('maintenance_clients')
+      const { error } = await maintenanceTable('clients')
         .delete()
         .eq('id', id);
 

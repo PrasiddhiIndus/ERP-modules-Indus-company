@@ -3,6 +3,7 @@ import { BillingProvider, useBilling } from '../../contexts/BillingContext';
 import { COMMERCIAL_MODULE_RM_MM_AMC_IEV } from '../../constants/commercialModuleType';
 import { MAINTENANCE_MM_PO_APPROVER_MODULE_KEYS } from '../../config/roles';
 import POEntry from '../commercial-rm-mm-amc-iev/POEntry';
+import { PO_SOURCE_MAINTENANCE } from '../../services/billingApi';
 
 /**
  * Maintenance → M&M PO Entry
@@ -43,8 +44,9 @@ const MaintenanceMmPoInner = () => {
   );
 };
 
+// PO/WO rows come from maintenance.po_wo — the live M&M view of billing.po_wo (no copy).
 const MaintenanceMmPoEntry = () => (
-  <BillingProvider commercialModuleScope={COMMERCIAL_MODULE_RM_MM_AMC_IEV}>
+  <BillingProvider commercialModuleScope={COMMERCIAL_MODULE_RM_MM_AMC_IEV} poSource={PO_SOURCE_MAINTENANCE}>
     <MaintenanceMmPoInner />
   </BillingProvider>
 );

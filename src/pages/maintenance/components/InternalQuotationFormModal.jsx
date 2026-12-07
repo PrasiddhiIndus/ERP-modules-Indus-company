@@ -12,6 +12,7 @@ import {
   loadImageAsDataUrl,
 } from '../utils/maintenanceInternalQuotationPdf';
 import { toast } from '../../../lib/toast';
+import { maintenanceTable, isMaintenanceObjectMissing, maintenanceErrorMsg } from '../../../services/maintenanceApi';
 
 const InternalQuotationFormModal = ({ 
   isOpen, 
@@ -134,17 +135,16 @@ const InternalQuotationFormModal = ({
 
   const fetchTemplates = async () => {
     try {
-      // Fetch templates from maintenance_mail_templates table
-      const { data: templatesData, error: templatesError } = await supabase
-        .from('maintenance_mail_templates')
+      // Fetch templates from maintenance.mail_templates
+      const { data: templatesData, error: templatesError } = await maintenanceTable('mail_templates')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(200);
 
       if (templatesError) {
         console.error('Error fetching templates:', templatesError);
-        if (templatesError.message && templatesError.message.includes("maintenance_mail_templates") && templatesError.message.includes("schema cache")) {
-          console.error("⚠️ Table 'maintenance_mail_templates' not found! Please run the SQL migration file.");
+        if (isMaintenanceObjectMissing(templatesError)) {
+          console.error(maintenanceErrorMsg(templatesError, 'Loading mail templates'));
         }
         return; // Return early instead of throwing to prevent breaking the form
       }
@@ -186,8 +186,7 @@ const InternalQuotationFormModal = ({
   const fetchQuotationDetails = async (id) => {
     try {
       setLoading(true);
-      const { data: quotationData, error: quotationError } = await supabase
-        .from('maintenance_quotations')
+      const { data: quotationData, error: quotationError } = await maintenanceTable('quotations')
         .select(`
           *,
           maintenance_clients:client_id (*),
@@ -222,8 +221,7 @@ const InternalQuotationFormModal = ({
       });
 
       // Fetch costing sheet items
-      const { data: costingData, error: costingError } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data: costingData, error: costingError } = await maintenanceTable('costing_sheets')
         .select('*')
         .eq('quotation_id', id)
         .order('updated_at', { ascending: false });
@@ -432,8 +430,7 @@ const InternalQuotationFormModal = ({
       };
 
       // First update with required fields that definitely exist in schema
-      const { error: baseError } = await supabase
-        .from('maintenance_quotations')
+      const { error: baseError } = await maintenanceTable('quotations')
         .update(updateData)
         .eq('id', quotationId);
 
@@ -445,8 +442,7 @@ const InternalQuotationFormModal = ({
       // subject (may not exist in schema)
       if (formData.subject) {
         try {
-          const { error: subjectError } = await supabase
-            .from('maintenance_quotations')
+          const { error: subjectError } = await maintenanceTable('quotations')
             .update({ subject: formData.subject })
             .eq('id', quotationId);
           
@@ -461,8 +457,7 @@ const InternalQuotationFormModal = ({
       // subject_title (may not exist in schema)
       if (formData.subject_title) {
         try {
-          const { error: subjectTitleError } = await supabase
-            .from('maintenance_quotations')
+          const { error: subjectTitleError } = await maintenanceTable('quotations')
             .update({ subject_title: formData.subject_title })
             .eq('id', quotationId);
           
@@ -477,8 +472,7 @@ const InternalQuotationFormModal = ({
       // signed_by (may not exist in schema)
       if (formData.signed_by) {
         try {
-          const { error: signedByError } = await supabase
-            .from('maintenance_quotations')
+          const { error: signedByError } = await maintenanceTable('quotations')
             .update({ signed_by: formData.signed_by })
             .eq('id', quotationId);
           
@@ -492,8 +486,7 @@ const InternalQuotationFormModal = ({
 
       // annexure_description (run migration if missing)
       try {
-        const { error: annexureError } = await supabase
-          .from('maintenance_quotations')
+        const { error: annexureError } = await maintenanceTable('quotations')
           .update({ annexure_description: formData.annexure_description || null })
           .eq('id', quotationId);
 
@@ -507,8 +500,7 @@ const InternalQuotationFormModal = ({
       // signature_path (may not exist in schema)
       if (signaturePath || signatureRemoved) {
         try {
-          const { error: signaturePathError } = await supabase
-            .from('maintenance_quotations')
+          const { error: signaturePathError } = await maintenanceTable('quotations')
             .update({ signature_path: signaturePath })
             .eq('id', quotationId);
           
@@ -661,8 +653,7 @@ const InternalQuotationFormModal = ({
           .from('maintenance-documents')
           .upload(filePath, pdfBlob, { contentType: 'application/pdf', upsert: true });
 
-        await supabase
-          .from('maintenance_quotations')
+        await maintenanceTable('quotations')
           .update({ pdf_path: filePath })
           .eq('id', quotation.id);
       } catch (uploadError) {

@@ -1045,6 +1045,67 @@ export function getOpenableProjectsEnquiryTabs(profile, accessibleModules, subMo
   );
 }
 
+/**
+ * Maintenance — Enquiry Master (Projects-style enquiry register tables; UI renamed from Enquiry Register).
+ * One page grant (maintenance.enquiry-master) opens every tab; KPI is shown to managers and above.
+ * View / Edit access levels are enforced by maintenance.enquiry_register_view_only()
+ * (migrations 20261207120000 + 20261207160000). Legacy enquiry-register.* keys still count as view-only.
+ */
+export const MAINTENANCE_ENQUIRY_MASTER_PATH = "/app/maintenance/enquiry-master";
+/** @deprecated Use MAINTENANCE_ENQUIRY_MASTER_PATH */
+export const MAINTENANCE_ENQUIRY_REGISTER_PATH = MAINTENANCE_ENQUIRY_MASTER_PATH;
+export const MAINTENANCE_ENQUIRY_TABS = ["enquiry-dashboard", "enquiry-database", "enquiry-kpi", "enquiry-dropdown"];
+export const MAINTENANCE_ENQUIRY_VIEW_KEY = "maintenance.enquiry-master.view";
+export const MAINTENANCE_ENQUIRY_EDIT_KEY = "maintenance.enquiry-master.edit";
+const MAINTENANCE_ENQUIRY_LEGACY_VIEW_KEY = "maintenance.enquiry-register.view";
+const MAINTENANCE_ENQUIRY_LEGACY_EDIT_KEY = "maintenance.enquiry-register.edit";
+export const MAINTENANCE_ENQUIRY_ACCESS_LEVELS = [
+  { value: MAINTENANCE_ENQUIRY_VIEW_KEY, label: "View", hint: "Open and read Maintenance enquiry records only." },
+  { value: MAINTENANCE_ENQUIRY_EDIT_KEY, label: "Edit", hint: "Create, update and delete Maintenance enquiries (includes View)." },
+];
+
+/** True when the user may only view Maintenance Enquiry Master records. Super Admins are never restricted. */
+export function isMaintenanceEnquiryViewOnly(profile) {
+  const role = normalizeAppRole(profile?.role);
+  if (role === ROLES.SUPER_ADMIN || role === ROLES.SUPER_ADMIN_PRO) return false;
+  const subs = parseAllowedSubModules(profile?.allowed_sub_modules);
+  const hasEdit =
+    subs.includes(MAINTENANCE_ENQUIRY_EDIT_KEY) || subs.includes(MAINTENANCE_ENQUIRY_LEGACY_EDIT_KEY);
+  const hasView =
+    subs.includes(MAINTENANCE_ENQUIRY_VIEW_KEY) || subs.includes(MAINTENANCE_ENQUIRY_LEGACY_VIEW_KEY);
+  return hasView && !hasEdit;
+}
+
+/** Toggle a Maintenance Enquiry Master access-level key. Edit implies View; removing View removes Edit. */
+export function toggleMaintenanceEnquiryAccessLevel(currentSubModules, key) {
+  const list = Array.isArray(currentSubModules) ? [...currentSubModules] : [];
+  const has = list.includes(key);
+  const without = (keys) => list.filter((k) => !keys.includes(k));
+  const both = [
+    MAINTENANCE_ENQUIRY_VIEW_KEY,
+    MAINTENANCE_ENQUIRY_EDIT_KEY,
+    MAINTENANCE_ENQUIRY_LEGACY_VIEW_KEY,
+    MAINTENANCE_ENQUIRY_LEGACY_EDIT_KEY,
+  ];
+  if (key === MAINTENANCE_ENQUIRY_EDIT_KEY) {
+    return has
+      ? without([MAINTENANCE_ENQUIRY_EDIT_KEY, MAINTENANCE_ENQUIRY_LEGACY_EDIT_KEY])
+      : [...without(both), MAINTENANCE_ENQUIRY_VIEW_KEY, MAINTENANCE_ENQUIRY_EDIT_KEY];
+  }
+  if (key === MAINTENANCE_ENQUIRY_VIEW_KEY) {
+    return has ? without(both) : [...without(both), MAINTENANCE_ENQUIRY_VIEW_KEY];
+  }
+  return list;
+}
+
+/** Enquiry Master tab ids the user may open (route guard first; KPI for managers and above). */
+export function getOpenableMaintenanceEnquiryTabs(profile, accessibleModules, subModulePaths) {
+  if (!isPathAllowed(MAINTENANCE_ENQUIRY_MASTER_PATH, accessibleModules || new Set(), subModulePaths)) return [];
+  const role = normalizeAppRole(profile?.role);
+  const canSeeKpi = [ROLES.MANAGER, ROLES.ADMIN, ROLES.SUPER_ADMIN, ROLES.SUPER_ADMIN_PRO].includes(role);
+  return MAINTENANCE_ENQUIRY_TABS.filter((tab) => tab !== "enquiry-kpi" || canSeeKpi);
+}
+
 /** IEV Costing tabs the user may open and whose route the route guard also allows. */
 export function getOpenableIevCostingTabs(profile, accessibleModules, subModulePaths) {
   return getAllowedIevCostingTabs(profile, accessibleModules).filter((tab) =>

@@ -3,6 +3,8 @@ import { Plus, Trash2 } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 
 import { toast } from "../../../lib/toast";
+import { maintenanceTable } from '../../../services/maintenanceApi';
+
 const CostingSheet = ({ quotationId, onCostingChange }) => {
   const [costingItems, setCostingItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -15,8 +17,7 @@ const CostingSheet = ({ quotationId, onCostingChange }) => {
 
   const fetchCostingItems = async () => {
     try {
-      const { data, error } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data, error } = await maintenanceTable('costing_sheets')
         .select('*')
         .eq('quotation_id', quotationId)
         .order('item_order', { ascending: true });
@@ -62,8 +63,7 @@ const CostingSheet = ({ quotationId, onCostingChange }) => {
       setCostingItems(costingItems.filter(item => item.id !== id));
     } else {
       try {
-        const { error } = await supabase
-          .from('maintenance_costing_sheets')
+        const { error } = await maintenanceTable('costing_sheets')
           .delete()
           .eq('id', id);
         if (error) throw error;
@@ -80,8 +80,7 @@ const CostingSheet = ({ quotationId, onCostingChange }) => {
       
       for (const item of costingItems) {
         if (item.isNew) {
-          const { error } = await supabase
-            .from('maintenance_costing_sheets')
+          const { error } = await maintenanceTable('costing_sheets')
             .insert([{
               quotation_id: quotationId,
               item_name: item.item_name,
@@ -93,8 +92,7 @@ const CostingSheet = ({ quotationId, onCostingChange }) => {
             }]);
           if (error) throw error;
         } else if (!item.id.startsWith('temp-')) {
-          const { error } = await supabase
-            .from('maintenance_costing_sheets')
+          const { error } = await maintenanceTable('costing_sheets')
             .update({
               item_name: item.item_name,
               description: item.description,

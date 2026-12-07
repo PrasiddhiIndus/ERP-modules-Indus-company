@@ -11,6 +11,8 @@ import { toast } from '../../lib/toast';
 import { confirmDialog } from "../../lib/dialog";
 
 
+import { maintenanceTable, isMaintenanceObjectMissing, maintenanceErrorMsg } from '../../services/maintenanceApi';
+
 const ExpoSeminar = () => {
   const [expos, setExpos] = useState([]);
   const [visitors, setVisitors] = useState([]);
@@ -92,8 +94,7 @@ const ExpoSeminar = () => {
   const fetchExpos = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('maintenance_expo_seminars')
+      const { data, error } = await maintenanceTable('expo_seminars')
         .select('*')
         .order('start_date', { ascending: false })
         .limit(200);
@@ -109,8 +110,7 @@ const ExpoSeminar = () => {
 
   const fetchVisitors = async () => {
     try {
-      const { data, error } = await supabase
-        .from('maintenance_expo_visitors')
+      const { data, error } = await maintenanceTable('expo_visitors')
         .select(`
           *,
           maintenance_expo_seminars:expo_id (event_name, event_type)
@@ -119,8 +119,8 @@ const ExpoSeminar = () => {
 
       if (error) {
         // Table doesn't exist, set empty array
-        if (error.code === 'PGRST205' || error.message.includes('not found')) {
-          console.log('maintenance_expo_visitors table not found, using empty array');
+        if (isMaintenanceObjectMissing(error)) {
+          console.log('maintenance.expo_visitors is not available, using empty array');
           setVisitors([]);
           return;
         }
@@ -135,8 +135,7 @@ const ExpoSeminar = () => {
 
   const fetchSiteVisits = async () => {
     try {
-      const { data, error } = await supabase
-        .from('maintenance_site_visits')
+      const { data, error } = await maintenanceTable('site_visits')
         .select('*')
         .order('visit_date', { ascending: false })
         .limit(200);
@@ -162,8 +161,7 @@ const ExpoSeminar = () => {
 
   const fetchClients = async () => {
     try {
-      const { data, error } = await supabase
-        .from('maintenance_clients')
+      const { data, error } = await maintenanceTable('clients')
         .select('id, client_name')
         .order('client_name');
 
@@ -290,8 +288,7 @@ const ExpoSeminar = () => {
       };
       
       if (editingExpo) {
-        const { error } = await supabase
-          .from('maintenance_expo_seminars')
+        const { error } = await maintenanceTable('expo_seminars')
           .update({
             ...submitData,
             updated_by: user.id,
@@ -301,8 +298,7 @@ const ExpoSeminar = () => {
 
         if (error) throw error;
       } else {
-        const { error } = await supabase
-          .from('maintenance_expo_seminars')
+        const { error } = await maintenanceTable('expo_seminars')
           .insert([{
             ...submitData,
             created_by: user.id,
@@ -467,8 +463,7 @@ const ExpoSeminar = () => {
           let inserted = 0;
           for (let i = 0; i < siteVisitsToInsert.length; i += batchSize) {
             const batch = siteVisitsToInsert.slice(i, i + batchSize);
-            const { error } = await supabase
-              .from('maintenance_site_visits')
+            const { error } = await maintenanceTable('site_visits')
               .insert(batch);
 
             if (error) {
@@ -557,8 +552,7 @@ const ExpoSeminar = () => {
       };
 
       if (editingSiteVisit) {
-        const { error } = await supabase
-          .from('maintenance_site_visits')
+        const { error } = await maintenanceTable('site_visits')
           .update({
             ...submitData,
             updated_by: user.id,
@@ -568,8 +562,7 @@ const ExpoSeminar = () => {
 
         if (error) throw error;
       } else {
-        const { error } = await supabase
-          .from('maintenance_site_visits')
+        const { error } = await maintenanceTable('site_visits')
           .insert([{
             ...submitData,
             created_by: user.id,
@@ -606,8 +599,8 @@ const ExpoSeminar = () => {
     } catch (error) {
       console.error('Error saving site visit:', error);
       // If table doesn't exist, show helpful message
-      if (error.message.includes('relation') || error.message.includes('does not exist')) {
-        toast.warning('Site Visits table not found. Please create the maintenance_site_visits table in your database.');
+      if (isMaintenanceObjectMissing(error)) {
+        toast.warning(maintenanceErrorMsg(error, 'Saving site visit'));
       } else {
         toast.error('Error saving site visit: ' + error.message);
       }
@@ -648,8 +641,7 @@ const ExpoSeminar = () => {
     if (!(await confirmDialog({ title: "Delete site visit", message: 'Are you sure you want to delete this site visit?', confirmLabel: "Delete", tone: "danger" }))) return;
 
     try {
-      const { error } = await supabase
-        .from('maintenance_site_visits')
+      const { error } = await maintenanceTable('site_visits')
         .delete()
         .eq('id', id);
 
@@ -707,8 +699,7 @@ const ExpoSeminar = () => {
     if (!(await confirmDialog({ title: "Delete expo/seminar", message: 'Are you sure you want to delete this expo/seminar?', confirmLabel: "Delete", tone: "danger" }))) return;
 
     try {
-      const { error } = await supabase
-        .from('maintenance_expo_seminars')
+      const { error } = await maintenanceTable('expo_seminars')
         .delete()
         .eq('id', id);
 

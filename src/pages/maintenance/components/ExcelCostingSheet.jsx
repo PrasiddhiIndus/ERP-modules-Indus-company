@@ -5,6 +5,8 @@ import { filterEmptyCostingItems, dedupeCostingItemsById, pruneCostingCellData, 
 import { sanitizePdfText } from '../utils/pdfTextSanitize';
 
 import { toast } from "../../../lib/toast";
+import { maintenanceTable } from '../../../services/maintenanceApi';
+
 // Sheet1 columns A–Y (Sr. No. + Item Description are sticky; rest are cost heads)
 const COSTING_SHEET_COLUMNS = [
   { id: 'specifications', label: 'Specifications', inputType: 'text', isEditable: true, isCalculated: false },
@@ -334,8 +336,7 @@ const ExcelCostingSheet = forwardRef(({ quotationId, onCostingChange, onSaveSucc
   const fetchCostingData = async () => {
     try {
       setLoading(true);
-      let query = supabase
-        .from('maintenance_costing_sheets')
+      let query = maintenanceTable('costing_sheets')
         .select('*')
         .eq('quotation_id', quotationId);
       
@@ -605,8 +606,7 @@ const ExcelCostingSheet = forwardRef(({ quotationId, onCostingChange, onSaveSucc
         ...fullCellData,
       };
 
-      const { data: existingSheets, error: checkError } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data: existingSheets, error: checkError } = await maintenanceTable('costing_sheets')
         .select('id, costing_data, updated_at, created_at')
         .eq('quotation_id', targetQuotationId)
         .order('updated_at', { ascending: false });
@@ -620,13 +620,12 @@ const ExcelCostingSheet = forwardRef(({ quotationId, onCostingChange, onSaveSucc
           .filter((s) => s.id !== existing.id)
           .map((s) => s.id);
         if (staleIds.length > 0) {
-          await supabase.from('maintenance_costing_sheets').delete().in('id', staleIds);
+          await maintenanceTable('costing_sheets').delete().in('id', staleIds);
         }
       }
 
       if (existing) {
-        const { error } = await supabase
-          .from('maintenance_costing_sheets')
+        const { error } = await maintenanceTable('costing_sheets')
           .update({
             costing_data: dataToSave,
             total_price: grandTotal,
@@ -638,8 +637,7 @@ const ExcelCostingSheet = forwardRef(({ quotationId, onCostingChange, onSaveSucc
         if (error) throw error;
       } else {
         // Insert new
-        const { error } = await supabase
-          .from('maintenance_costing_sheets')
+        const { error } = await maintenanceTable('costing_sheets')
           .insert([
             {
               quotation_id: targetQuotationId,
@@ -660,8 +658,7 @@ const ExcelCostingSheet = forwardRef(({ quotationId, onCostingChange, onSaveSucc
       setCostingData(fullCellData);
 
       // Update quotation with amounts from costing sheet
-      const { error: quotationError } = await supabase
-        .from('maintenance_quotations')
+      const { error: quotationError } = await maintenanceTable('quotations')
         .update({
           total_amount: netTotal,
           gst_amount: gstAmount,
