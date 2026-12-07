@@ -32,8 +32,10 @@ import {
   buildApprovalMonthOptions,
 } from "./approvalMonthFilter";
 import { EmployeeWfhApprovalsInbox } from "./EmployeeWfhInboxPage";
+import { EmployeeLwpApprovalsInbox } from "./EmployeeLwpApprovalsInbox";
 
 const APPROVAL_MODE_LEAVE = "leave";
+const APPROVAL_MODE_LWP = "lwp";
 const APPROVAL_MODE_WFH = "wfh";
 
 const PAGE_SIZES = [25, 50, 100];
@@ -90,9 +92,15 @@ function decisionByLabel(row) {
 
 /**
  * Leave approvals inbox (Indus One leave_requests view).
- * @param {{ hidePageHeader?: boolean }} props
+ * @param {{ hidePageHeader?: boolean, fixedLeaveType?: string, pageTitle?: string, pageSubtitle?: string }} props
  */
-export function EmployeeLeaveApprovalsInbox({ hidePageHeader = false } = {}) {
+export function EmployeeLeaveApprovalsInbox({
+  hidePageHeader = false,
+  fixedLeaveType = "",
+  pageTitle = "Leave request approval",
+  pageSubtitle = "View leave requests from Indus One. Status shows Pending, Approved, or Rejected, including who approved or rejected each request.",
+} = {}) {
+  const lockedLeaveType = String(fixedLeaveType || "").trim();
   const [statusFilter, setStatusFilter] = useState("all");
   const [realtimeLive, setRealtimeLive] = useState(false);
   const [rows, setRows] = useState([]);
@@ -105,7 +113,7 @@ export function EmployeeLeaveApprovalsInbox({ hidePageHeader = false } = {}) {
 
   const [empSearch, setEmpSearch] = useState("");
   const [empSearchDebounced, setEmpSearchDebounced] = useState("");
-  const [leaveTypeFilter, setLeaveTypeFilter] = useState("");
+  const [leaveTypeFilter, setLeaveTypeFilter] = useState(lockedLeaveType);
   const [selectedDepartments, setSelectedDepartments] = useState([]);
   const [departmentOptions, setDepartmentOptions] = useState([]);
   const [fromDate, setFromDate] = useState("");
@@ -116,6 +124,10 @@ export function EmployeeLeaveApprovalsInbox({ hidePageHeader = false } = {}) {
   const [pageSize, setPageSize] = useState(25);
   /** NH/PH dates for sandwich day counts on the Days column. */
   const [holidayDates, setHolidayDates] = useState(() => new Set());
+
+  useEffect(() => {
+    if (lockedLeaveType) setLeaveTypeFilter(lockedLeaveType);
+  }, [lockedLeaveType]);
 
   const loadSeqRef = useRef(0);
   // First load after opening the page always re-reads; later filter/page changes reuse the
@@ -186,6 +198,8 @@ export function EmployeeLeaveApprovalsInbox({ hidePageHeader = false } = {}) {
           // Re-read on open, realtime and manual refresh so status matches leave_requests.
           // Approve/reject/withdraw already invalidate the cache in adminLeaveRequests.js.
           forceRefresh,
+          // Convert-LWP applications are shown under LWP Approvals only.
+          excludeRequestKinds: ["lwp_regularisation"],
         });
         if (seq !== loadSeqRef.current) return;
         setRows(result.rows);
@@ -243,7 +257,7 @@ export function EmployeeLeaveApprovalsInbox({ hidePageHeader = false } = {}) {
   const resetFilters = () => {
     setEmpSearch("");
     setEmpSearchDebounced("");
-    setLeaveTypeFilter("");
+    setLeaveTypeFilter(lockedLeaveType || "");
     setSelectedDepartments([]);
     setMonthFilter(ALL_MONTHS);
     setFromDate("");
@@ -305,8 +319,8 @@ export function EmployeeLeaveApprovalsInbox({ hidePageHeader = false } = {}) {
     <div className="space-y-4">
       {!hidePageHeader ? (
         <PageTaskHeader
-          title="Leave request approval"
-          subtitle="View leave requests from Indus One. Status shows Pending, Approved, or Rejected, including who approved or rejected each request."
+          title={pageTitle}
+          subtitle={pageSubtitle}
         >
           {realtimeLive ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
@@ -396,21 +410,30 @@ export function EmployeeLeaveApprovalsInbox({ hidePageHeader = false } = {}) {
           </div>
           <div className="flex flex-col gap-0.5">
             <label className="text-[10px] font-semibold text-gray-500 uppercase">Leave type</label>
-            <TinySelect
-              value={leaveTypeFilter}
-              onChange={(e) => {
-                setLeaveTypeFilter(e.target.value);
-                setPage(1);
-              }}
-              className="min-w-[140px]"
-            >
-              <option value="">All types</option>
-              {leaveTypes.rows.map((t) => (
-                <option key={t.code} value={t.code}>
-                  {t.label || t.code}
-                </option>
-              ))}
-            </TinySelect>
+            {lockedLeaveType ? (
+              <TinyInput
+                value={leaveTypeLabel(leaveTypes.byCode, lockedLeaveType) || lockedLeaveType}
+                readOnly
+                disabled
+                className="min-w-[140px]"
+              />
+            ) : (
+              <TinySelect
+                value={leaveTypeFilter}
+                onChange={(e) => {
+                  setLeaveTypeFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="min-w-[140px]"
+              >
+                <option value="">All types</option>
+                {leaveTypes.rows.map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.label || t.code}
+                  </option>
+                ))}
+              </TinySelect>
+            )}
           </div>
           <div className="flex flex-col gap-0.5">
             <label className="text-[10px] font-semibold text-gray-500 uppercase">Month</label>
@@ -617,34 +640,37 @@ export function EmployeeLeaveApprovalsInbox({ hidePageHeader = false } = {}) {
   );
 }
 
-/** Combined Leave / WFH approvals page — same route and access as Leave Approvals. */
+/** Combined Leave / LWP / WFH approvals page — same route and access as Leave Approvals. */
 export function EmployeeLeavesPage() {
   const [mode, setMode] = useState(APPROVAL_MODE_LEAVE);
 
   return (
     <div className="space-y-4">
       <PageTaskHeader
-        title="Leave/WFH Approvals"
-        subtitle="View leave and WFH requests from Indus One. Switch the list below; approvals stay in Indus One."
+        title="Leave/LWP/WFH Approvals"
+        subtitle="View leave, LWP, and WFH requests from Indus One. Switch the list below; approvals stay in Indus One."
       >
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-gray-500 uppercase">Show</label>
           <TinySelect
             value={mode}
             onChange={(e) => setMode(e.target.value)}
-            className="min-w-[180px]"
+            className="min-w-[200px]"
             aria-label="Approval type"
           >
             <option value={APPROVAL_MODE_LEAVE}>Leave Approvals</option>
+            <option value={APPROVAL_MODE_LWP}>LWP Approvals</option>
             <option value={APPROVAL_MODE_WFH}>WFH Approvals</option>
           </TinySelect>
         </div>
       </PageTaskHeader>
 
       {mode === APPROVAL_MODE_WFH ? (
-        <EmployeeWfhApprovalsInbox hidePageHeader />
+        <EmployeeWfhApprovalsInbox key="wfh" hidePageHeader />
+      ) : mode === APPROVAL_MODE_LWP ? (
+        <EmployeeLwpApprovalsInbox key="lwp" />
       ) : (
-        <EmployeeLeaveApprovalsInbox hidePageHeader />
+        <EmployeeLeaveApprovalsInbox key="leave" hidePageHeader />
       )}
     </div>
   );

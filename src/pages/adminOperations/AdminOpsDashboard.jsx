@@ -1054,7 +1054,7 @@ export default function AdminOpsDashboard() {
         title: "What needs attention",
         subtitle: "Approvals, policy flags, late patterns, and today’s people notes.",
         pagePath: ROUTES.leaveApprovals,
-        pageLabel: "Open Leave/WFH approvals",
+        pageLabel: "Open Leave/LWP/WFH approvals",
         defaultSort: "priority",
         sortOptions: [
           { value: "priority", label: "Priority" },

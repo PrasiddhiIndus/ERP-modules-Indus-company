@@ -50,7 +50,7 @@ export const ROUTE_MODULE_MAP = [
   ['/app/people-management', 'HR Site · People management'],
   ['/app/admin/employee/attendance-inputs', 'IN-House HR/Admin · Raw attendance'],
   ['/app/admin/employee/attendance-daily', 'IN-House HR/Admin · Daily attendance register'],
-  ['/app/admin/employee/leaves-permissions', 'IN-House HR/Admin · Leave/WFH approvals'],
+  ['/app/admin/employee/leaves-permissions', 'IN-House HR/Admin · Leave/LWP/WFH approvals'],
   ['/app/admin/employee/tour-approvals', 'IN-House HR/Admin · Tour approvals'],
   ['/app/admin/employee/leave-management', 'IN-House HR/Admin · Leave management'],
   ['/app/admin/employee/official-letters', 'IN-House HR/Admin · Official Letters'],
