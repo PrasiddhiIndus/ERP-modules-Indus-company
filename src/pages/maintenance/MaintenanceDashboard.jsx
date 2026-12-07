@@ -375,50 +375,58 @@ const MaintenanceDashboard = () => {
   };
 
   return (
-    <div className="w-full min-h-screen overflow-y-auto bg-gradient-to-b from-slate-50/70 to-white px-4 sm:px-6 py-6">
-      <div className="mb-6 rounded-2xl border border-slate-200 bg-white/95 shadow-sm p-4 sm:p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-red-50 ring-1 ring-red-100 border border-red-100/80 shadow-sm">
-              <TrendingUp className="w-6 h-6 text-red-600" />
+    <div className="w-full overflow-y-auto bg-gradient-to-b from-slate-50/70 to-white">
+      <div className="flex w-full flex-col gap-2">
+        <div className="rounded-xl border border-slate-200 bg-white/95 px-3 py-2 shadow-sm sm:px-3.5 sm:py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="rounded-lg border border-red-100/80 bg-red-50 p-1.5 ring-1 ring-red-100 shadow-sm">
+                <TrendingUp className="h-4 w-4 text-red-600 sm:h-5 sm:w-5" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="truncate text-base font-bold text-gray-900 sm:text-lg">
+                  Maintenance Dashboard
+                </h1>
+                <p className="truncate text-[11px] text-gray-500 sm:text-xs">
+                  Overview of maintenance activities
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Maintenance Dashboard</h1>
-              <p className="text-sm text-gray-500 mt-0.5">Overview of your maintenance activities</p>
-            </div>
-          </div>
-          <div className="relative">
-            <button
-              onClick={() => setShowNotifications(!showNotifications)}
-              className="relative p-2.5 bg-red-50 rounded-xl ring-1 ring-red-100 hover:bg-red-100/80 transition-colors"
-            >
-              <Bell className="w-6 h-6 text-red-600" />
-              {totalNotifications > 0 && (
-                <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs font-semibold rounded-full w-5 h-5 flex items-center justify-center">
-                  {totalNotifications}
-                </span>
-              )}
-            </button>
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowNotifications(!showNotifications)}
+                className="relative rounded-lg bg-red-50 p-2 ring-1 ring-red-100 transition-colors hover:bg-red-100/80"
+              >
+                <Bell className="h-5 w-5 text-red-600" />
+                {totalNotifications > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] font-semibold text-white">
+                    {totalNotifications}
+                  </span>
+                )}
+              </button>
               {showNotifications && (
-                <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-xl border border-slate-200/90 z-50 max-h-96 overflow-y-auto">
-                  <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
-                    <h3 className="font-semibold text-gray-900">Notifications</h3>
+                <div className="absolute right-0 z-50 mt-1.5 max-h-80 w-72 overflow-y-auto rounded-xl border border-slate-200/90 bg-white shadow-xl sm:w-80">
+                  <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/50 px-3 py-2">
+                    <h3 className="text-sm font-semibold text-gray-900">Notifications</h3>
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
                         setShowNotifications(false);
                       }}
-                      className="p-1 hover:bg-gray-100 rounded"
+                      className="rounded p-1 hover:bg-gray-100"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="p-2">
-                    {/* Site Visit Notifications */}
+                  <div className="p-1.5">
                     {siteVisitNotifications.length > 0 && (
-                      <div className="mb-3">
-                        <h4 className="text-xs font-semibold text-gray-700 uppercase tracking-wide mb-2 px-2">Site Visits Today</h4>
+                      <div className="mb-1.5">
+                        <h4 className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-wide text-gray-700">
+                          Site Visits Today
+                        </h4>
                         {siteVisitNotifications.map((visit) => (
                           <div
                             key={visit.id}
@@ -428,49 +436,48 @@ const MaintenanceDashboard = () => {
                               navigate('/app/maintenance/follow-up-planner', { replace: false });
                               setShowNotifications(false);
                             }}
-                            className="p-3 mb-2 bg-yellow-50 border border-yellow-200 rounded-lg hover:bg-yellow-100 transition-colors cursor-pointer"
+                            className="mb-1.5 cursor-pointer rounded-lg border border-yellow-200 bg-yellow-50 p-2.5 transition-colors hover:bg-yellow-100"
                           >
-                            <div className="flex items-start justify-between">
-                              <div className="flex-1">
-                                <div className="flex items-center space-x-2">
-                                  <Users className="w-4 h-4 text-yellow-600" />
-                                  <p className="font-medium text-sm text-gray-900">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <Users className="h-3.5 w-3.5 shrink-0 text-yellow-600" />
+                                  <p className="truncate text-sm font-medium text-gray-900">
                                     {visit.visitor_name || 'Site Visit'}
                                   </p>
                                 </div>
-                                <p className="text-xs text-gray-600 mt-1">
-                                  {visit.company_name || visit.client_name || 'Company'} - Visit scheduled today
+                                <p className="mt-0.5 text-[11px] text-gray-600">
+                                  {visit.company_name || visit.client_name || 'Company'} — today
                                 </p>
-                                {visit.site_location && (
-                                  <p className="text-xs text-gray-500 mt-1">
-                                    Location: {visit.site_location}
+                                {visit.site_location ? (
+                                  <p className="mt-0.5 truncate text-[11px] text-gray-500">
+                                    {visit.site_location}
                                   </p>
-                                )}
-                                <p className="text-xs text-yellow-600 mt-2 font-medium">
-                                  Click to view in Follow-up Planner →
-                                </p>
+                                ) : null}
                               </div>
                               <button
+                                type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handleDismissSiteVisitNotification(visit.id);
                                 }}
-                                className="ml-2 p-1 hover:bg-yellow-200 rounded"
+                                className="shrink-0 rounded p-1 hover:bg-yellow-200"
                               >
-                                <X className="w-3 h-3 text-gray-500" />
+                                <X className="h-3 w-3 text-gray-500" />
                               </button>
                             </div>
                           </div>
                         ))}
                       </div>
                     )}
-                    
-                    {/* Revision Notifications */}
+
                     {revisionNotifications.length > 0 && (
                       <div>
-                        {siteVisitNotifications.length > 0 && (
-                          <h4 className="text-xs font-semibold text-gray-700 uppercase tracking-wide mb-2 px-2 mt-3">Revision Reminders</h4>
-                        )}
+                        {siteVisitNotifications.length > 0 ? (
+                          <h4 className="mb-1 mt-1.5 px-2 text-[10px] font-semibold uppercase tracking-wide text-gray-700">
+                            Revision Reminders
+                          </h4>
+                        ) : null}
                         {revisionNotifications.map((revision) => (
                           <div
                             key={revision.id}
@@ -480,113 +487,107 @@ const MaintenanceDashboard = () => {
                               navigate('/app/maintenance/follow-up-planner', { replace: false });
                               setShowNotifications(false);
                             }}
-                            className="p-3 mb-2 bg-red-50/80 border border-red-100 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                            className="mb-1.5 cursor-pointer rounded-lg border border-red-100 bg-red-50/80 p-2.5 transition-colors hover:bg-red-50"
                           >
-                            <div className="flex items-start justify-between">
-                              <div className="flex-1">
-                                <div className="flex items-center space-x-2">
-                                  <RefreshCw className="w-4 h-4 text-red-600" />
-                                  <p className="font-medium text-sm text-gray-900">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <RefreshCw className="h-3.5 w-3.5 shrink-0 text-red-600" />
+                                  <p className="truncate text-sm font-medium text-gray-900">
                                     {revision.maintenance_quotations?.quotation_number || 'Quotation'}
                                   </p>
                                 </div>
-                                <p className="text-xs text-gray-600 mt-1">
+                                <p className="mt-0.5 text-[11px] text-gray-600">
                                   Revision #{revision.revision_number} due today
                                 </p>
-                                {revision.remarks && (
-                                  <p className="text-xs text-gray-700 mt-1 truncate">
-                                    {revision.remarks}
+                                {revision.remarks ? (
+                                  <p className="mt-0.5 truncate text-[11px] text-gray-700">{revision.remarks}</p>
+                                ) : null}
+                                {revision.maintenance_quotations?.maintenance_clients ? (
+                                  <p className="mt-0.5 truncate text-[11px] text-gray-500">
+                                    {revision.maintenance_quotations.maintenance_clients.client_name}
                                   </p>
-                                )}
-                                {revision.maintenance_quotations?.maintenance_clients && (
-                                  <p className="text-xs text-gray-500 mt-1">
-                                    Client: {revision.maintenance_quotations.maintenance_clients.client_name}
-                                  </p>
-                                )}
-                                <p className="text-xs text-red-700 mt-2 font-medium">
-                                  Click to view in Follow-up Planner →
-                                </p>
+                                ) : null}
                               </div>
                               <button
+                                type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handleDismissNotification(revision.id);
                                 }}
-                                className="ml-2 p-1 hover:bg-red-100 rounded"
+                                className="shrink-0 rounded p-1 hover:bg-red-100"
                               >
-                                <X className="w-3 h-3 text-gray-500" />
+                                <X className="h-3 w-3 text-gray-500" />
                               </button>
                             </div>
                           </div>
                         ))}
                       </div>
                     )}
-                    
-                    {totalNotifications === 0 && (
-                      <div className="p-4 text-center text-gray-500 text-sm">
-                        No notifications
-                      </div>
-                    )}
+
+                    {totalNotifications === 0 ? (
+                      <div className="px-2 py-3 text-center text-xs text-gray-500">No notifications</div>
+                    ) : null}
                   </div>
                 </div>
               )}
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* KPI spark tiles */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6 max-w-6xl mx-auto">
-        {kpiCards.map((card) => (
-          <SparkKpi
-            key={card.title}
-            label={card.title}
-            value={card.value}
-            sub={card.subtitle}
-            series={sparkFromValue(card.raw)}
-            color={card.color}
-          />
-        ))}
-      </div>
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+          {kpiCards.map((card) => (
+            <SparkKpi
+              key={card.title}
+              label={card.title}
+              value={card.value}
+              sub={card.subtitle}
+              series={sparkFromValue(card.raw)}
+              color={card.color}
+              className="!px-2.5 !py-2 sm:!px-3 sm:!py-2.5"
+            />
+          ))}
+        </div>
 
-      {/* Charts */}
-      <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-4 gap-4 mb-6">
-        <ChartPanel
-          title="Enquiry trend"
-          subtitle={enquiriesInRange.length > 0 ? 'Selected date range' : 'Indicative, based on total enquiries'}
-          className="lg:col-span-2"
-          height={200}
-        >
-          <AreaTrendChart
-            data={enquiryTrendData}
-            series={[{ key: 'value', name: 'Enquiries', color: CHART_SERIES[0] }]}
-            height={200}
-          />
-        </ChartPanel>
-        <ChartPanel
-          title="Enquiry mix"
-          subtitle={enquiriesInRange.length > 0 ? 'By status' : 'By record type'}
-          height={200}
-        >
-          <DonutChart data={statusMixData} centerLabel="Total" height={180} />
-        </ChartPanel>
-        <ChartPanel title="Quotation conversion" subtitle="Quotations vs enquiries" height={200}>
-          <RadialScoreChart
-            value={conversionScore.value}
-            max={conversionScore.max}
-            label="Conversion"
-            color={CHART_SERIES[1]}
-            height={180}
-          />
-        </ChartPanel>
-      </div>
+        <div className="grid grid-cols-1 gap-2 lg:grid-cols-4">
+          <ChartPanel
+            title="Enquiry trend"
+            subtitle={enquiriesInRange.length > 0 ? 'Selected date range' : 'Indicative, based on total enquiries'}
+            className="lg:col-span-2"
+            height={170}
+          >
+            <AreaTrendChart
+              data={enquiryTrendData}
+              series={[{ key: 'value', name: 'Enquiries', color: CHART_SERIES[0] }]}
+              height={170}
+            />
+          </ChartPanel>
+          <ChartPanel
+            title="Enquiry mix"
+            subtitle={enquiriesInRange.length > 0 ? 'By status' : 'By record type'}
+            height={170}
+          >
+            <DonutChart data={statusMixData} centerLabel="Total" height={150} />
+          </ChartPanel>
+          <ChartPanel title="Quotation conversion" subtitle="Quotations vs enquiries" height={170}>
+            <RadialScoreChart
+              value={conversionScore.value}
+              max={conversionScore.max}
+              label="Conversion"
+              color={CHART_SERIES[1]}
+              height={150}
+            />
+          </ChartPanel>
+        </div>
 
-      <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-          {/* Navigation Cards */}
+        <div className="grid grid-cols-1 items-start gap-2 lg:grid-cols-3">
           <div className="lg:col-span-2">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5">
-              <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Quick actions</h2>
-              <p className="text-xs text-gray-500 mb-4">Click any action to open the relevant maintenance page.</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm sm:p-3">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                Quick actions
+              </h2>
+              <p className="mb-2 mt-0.5 text-[11px] text-gray-500">Open a maintenance page</p>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
                 {dashboardCards.filter((card) => canSeePath(card.path)).map((card, index) => {
                   const Icon = card.icon;
                   return (
@@ -598,12 +599,14 @@ const MaintenanceDashboard = () => {
                         e.stopPropagation();
                         navigate(card.path, { replace: false });
                       }}
-                      className="relative h-full min-h-[68px] flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 transition-colors text-left"
+                      className="relative flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 text-left transition-colors hover:bg-slate-100"
                     >
-                      <div className={`p-2 rounded-lg ${card.iconWrap}`}>
-                        <Icon className="w-5 h-5" />
+                      <div className={`rounded-md p-1.5 ${card.iconWrap}`}>
+                        <Icon className="h-4 w-4" />
                       </div>
-                      <span className="font-semibold text-gray-900 text-sm leading-5 pr-2">{card.label}</span>
+                      <span className="pr-1 text-sm font-semibold leading-snug text-gray-900">
+                        {card.label}
+                      </span>
                     </button>
                   );
                 })}
@@ -611,13 +614,12 @@ const MaintenanceDashboard = () => {
             </div>
           </div>
 
-          {/* Calendar Widget */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 sm:p-5">
-            <div className="flex items-center gap-2 mb-3">
-              <Calendar className="w-5 h-5 text-red-600" />
-              <h2 className="text-base sm:text-lg font-semibold text-gray-900">Enquiry Calendar</h2>
+          <div className="rounded-xl border border-slate-200/80 bg-white p-2.5 shadow-sm sm:p-3">
+            <div className="mb-1.5 flex items-center gap-1.5">
+              <Calendar className="h-4 w-4 text-red-600" />
+              <h2 className="text-sm font-semibold text-gray-900">Enquiry Calendar</h2>
             </div>
-            <div className="space-y-3">
+            <div className="space-y-1.5">
               <div className="flex justify-center">
                 <DateRangeCalendar
                   startDate={dateRange.startDate}
@@ -625,88 +627,98 @@ const MaintenanceDashboard = () => {
                   onDateRangeChange={setDateRange}
                 />
               </div>
-              
+
               {dateRange.startDate && dateRange.endDate ? (
                 loadingEnquiries ? (
-                  <div className="bg-gradient-to-r from-red-50 to-amber-50 border border-red-100/80 rounded-lg p-3 text-center">
-                    <div className="animate-pulse flex items-center justify-center gap-2">
-                      <div className="w-2 h-2 bg-red-600 rounded-full"></div>
+                  <div className="rounded-lg border border-red-100/80 bg-gradient-to-r from-red-50 to-amber-50 p-2.5 text-center">
+                    <div className="flex animate-pulse items-center justify-center gap-2">
+                      <div className="h-1.5 w-1.5 rounded-full bg-red-600" />
                       <p className="text-xs text-gray-600">Loading...</p>
                     </div>
                   </div>
                 ) : enquiriesInRange.length > 0 ? (
-                  <div className="space-y-2.5">
-                    <div className="bg-gradient-to-r from-red-50 to-amber-50 border border-red-100 rounded-lg p-2.5 shadow-sm">
-                      <p className="text-[10px] text-gray-600 mb-0.5">
+                  <div className="space-y-2">
+                    <div className="rounded-lg border border-red-100 bg-gradient-to-r from-red-50 to-amber-50 p-2 shadow-sm">
+                      <p className="mb-0.5 text-[10px] text-gray-600">
                         {formatDateDdMmYyyy(dateRange.startDate)} to {formatDateDdMmYyyy(dateRange.endDate)}
                       </p>
                       <div className="flex items-baseline gap-1.5">
-                        <p className="text-lg font-bold text-red-800">{enquiriesInRange.length}</p>
+                        <p className="text-base font-bold text-red-800">{enquiriesInRange.length}</p>
                         <p className="text-[10px] text-gray-600">enquiries</p>
                       </div>
                     </div>
-                    
-                    <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1" style={{ scrollbarWidth: 'thin', scrollbarColor: 'rgba(220, 38, 38, 0.45) var(--surface-sunken)' }}>
+
+                    <div
+                      className="max-h-56 space-y-1 overflow-y-auto pr-0.5 sm:max-h-64"
+                      style={{
+                        scrollbarWidth: 'thin',
+                        scrollbarColor: 'rgba(220, 38, 38, 0.45) var(--surface-sunken)',
+                      }}
+                    >
                       {enquiriesInRange.map((enquiry) => (
                         <div
                           key={enquiry.id}
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            navigate(`/app/maintenance/enquiry-master?startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`, { replace: false });
+                            navigate(
+                              `/app/maintenance/enquiry-master?startDate=${dateRange.startDate}&endDate=${dateRange.endDate}`,
+                              { replace: false }
+                            );
                           }}
-                          className="bg-white border border-gray-200 rounded-lg p-2.5 cursor-pointer hover:bg-red-50/60 hover:border-red-200 hover:shadow-sm transition-all group active:scale-[0.98]"
+                          className="group cursor-pointer rounded-lg border border-gray-200 bg-white p-2 transition-all hover:border-red-200 hover:bg-red-50/60 hover:shadow-sm active:scale-[0.98]"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2 mb-1">
-                                <p className="text-xs font-bold text-gray-900 truncate group-hover:text-red-800">
-                                  {enquiry.enquiry_number}
-                                </p>
-                                <span className={`px-2 py-0.5 text-[9px] rounded-md font-semibold whitespace-nowrap ${
-                                  enquiry.status === 'Converted'
-                                    ? 'bg-green-100 text-green-700'
-                                    : enquiry.status === 'New'
+                          <div className="mb-0.5 flex items-center gap-1.5">
+                            <p className="truncate text-xs font-bold text-gray-900 group-hover:text-red-800">
+                              {enquiry.enquiry_number}
+                            </p>
+                            <span
+                              className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                                enquiry.status === 'Converted'
+                                  ? 'bg-green-100 text-green-700'
+                                  : enquiry.status === 'New'
                                     ? 'bg-red-100 text-red-800'
                                     : 'bg-gray-100 text-gray-700'
-                                }`}>
-                                  {enquiry.status === 'Converted' ? 'Converted' : enquiry.status}
-                                </span>
-                              </div>
-                              <p className="text-[11px] font-medium text-gray-700 truncate mb-0.5">
-                                {enquiry.maintenance_clients?.client_name || 'No Client'}
-                              </p>
-                              <p className="text-[10px] text-gray-500">
-                                {formatDateDdMmYyyy(enquiry.enquiry_date)}
-                              </p>
-                            </div>
+                              }`}
+                            >
+                              {enquiry.status === 'Converted' ? 'Converted' : enquiry.status}
+                            </span>
                           </div>
+                          <p className="truncate text-[11px] font-medium text-gray-700">
+                            {enquiry.maintenance_clients?.client_name || 'No Client'}
+                          </p>
+                          <p className="text-[10px] text-gray-500">
+                            {formatDateDdMmYyyy(enquiry.enquiry_date)}
+                          </p>
                         </div>
                       ))}
                     </div>
-                    
+
                     <button
+                      type="button"
                       onClick={handleViewAllEnquiries}
-                      className="w-full px-3 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 active:bg-red-800 transition-colors text-xs font-semibold shadow-sm"
+                      className="w-full rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-red-700 active:bg-red-800"
                     >
                       View All in Enquiry Master
                     </button>
                   </div>
                 ) : (
-                  <div className="bg-gray-50 border border-gray-200 rounded-lg p-3">
-                    <p className="text-xs text-gray-600 text-center">
-                      No enquiries found from {formatDateDdMmYyyy(dateRange.startDate)} to {formatDateDdMmYyyy(dateRange.endDate)}
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+                    <p className="text-center text-xs text-gray-600">
+                      No enquiries from {formatDateDdMmYyyy(dateRange.startDate)} to{' '}
+                      {formatDateDdMmYyyy(dateRange.endDate)}
                     </p>
                   </div>
                 )
               ) : (
-                <div className="bg-gradient-to-r from-slate-50 to-red-50/40 border border-slate-200/90 rounded-lg p-3 text-center">
+                <div className="rounded-lg border border-slate-200/90 bg-gradient-to-r from-slate-50 to-red-50/40 p-2.5 text-center">
                   <p className="text-xs text-gray-500">Select a date range to view enquiries</p>
                 </div>
               )}
             </div>
           </div>
         </div>
+      </div>
     </div>
   );
 };

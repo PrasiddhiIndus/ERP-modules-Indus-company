@@ -26,6 +26,7 @@ import {
   useRecruitmentData,
 } from "./RecruitmentUi";
 import { AppointmentModal, OfferModal, OfferResponseModal, SendEmailModal, UploadModal } from "./RecruitmentForms";
+import { hasOfferSignedCopy } from "./recruitmentFlow";
 
 async function loadLetters() {
   const [offers, appointments] = await Promise.all([listOffers(), listAppointments()]);
@@ -142,7 +143,20 @@ export default function OffersPage() {
     ...(kindKey === "offer" ? [{ key: "validUntil", label: "Valid until", render: (r) => fmtDate(r.validUntil) }] : []),
     { key: "sentOn", label: "Sent", render: (r) => (r.pendingAppointment ? <span className="text-ink-muted">—</span> : fmtDate(r.sentOn)) },
     { key: "viewedOn", label: "Viewed", render: (r) => (r.pendingAppointment ? <span className="text-ink-muted">—</span> : r.viewedOn ? <span className="text-success">{fmtDate(r.viewedOn)}</span> : <span className="text-ink-muted">No</span>) },
-    { key: "signedOn", label: "Signed", render: (r) => (r.pendingAppointment ? <span className="text-ink-muted">—</span> : r.signedDoc ? <span className="text-success">{fmtDate(r.signedOn)}</span> : <span className="text-ink-muted">—</span>) },
+    {
+      key: "signedOn",
+      label: "Signed",
+      render: (r) => {
+        if (r.pendingAppointment) return <span className="text-ink-muted">—</span>;
+        const shown =
+          kindKey === "offer" ? hasOfferSignedCopy(r) : Boolean(r.signedDoc?.objectKey);
+        return shown ? (
+          <span className="text-success">{fmtDate(r.signedOn)}</span>
+        ) : (
+          <span className="text-ink-muted">—</span>
+        );
+      },
+    },
     { key: "status", label: "Status", render: (r) => <StatusPill meta={kind.meta(r)} /> },
   ];
 
@@ -219,15 +233,22 @@ export default function OffersPage() {
                 ["Generated", open.generatedOn ? `${fmtDate(open.generatedOn)}${open.generatedBy ? ` by ${open.generatedBy}` : ""}` : ""],
                 ["Sent", open.sentOn ? `${fmtDate(open.sentOn)}${open.sendCount > 1 ? ` (${open.sendCount}×)` : ""}` : ""],
                 ["Viewed", fmtDate(open.viewedOn)],
-                ["Signed", open.signedDoc ? fmtDate(open.signedOn) : ""],
+                [
+                  "Signed",
+                  (kindKey === "offer" ? hasOfferSignedCopy(open) : open.signedDoc?.objectKey)
+                    ? fmtDate(open.signedOn)
+                    : "",
+                ],
                 ...(kindKey === "offer" && open.respondedAt ? [["Responded", `${fmtDate(open.respondedAt)} · ${open.responseChannel === "candidate_link" ? "via secure link" : `recorded by ${open.responseRecordedBy || "staff"}`}`]] : []),
               ]}
             />
             <div className="flex flex-wrap gap-2">
-              {!open.pendingAppointment ? (
+              {!open.pendingAppointment && open.generatedDoc?.objectKey ? (
                 <FileButton candidateId={open.candidateId} category={kind.category} file={open.generatedDoc} label="Generated letter" className={btn.secondary} />
               ) : null}
-              {open.signedDoc ? <FileButton candidateId={open.candidateId} category={kind.category} file={open.signedDoc} label="Signed copy" className={btn.secondary} /> : null}
+              {(kindKey === "offer" ? hasOfferSignedCopy(open) : open.signedDoc?.objectKey) ? (
+                <FileButton candidateId={open.candidateId} category={kind.category} file={open.signedDoc} label="Signed copy" className={btn.secondary} />
+              ) : null}
               <Link to={`../candidates/${open.candidateId}`} className={btn.secondary}>
                 <UserRound className="h-3.5 w-3.5" /> Candidate
               </Link>
@@ -277,7 +298,7 @@ export default function OffersPage() {
                         <UserCheck className="h-3.5 w-3.5" /> {open.candidateStage === "employee_created" ? "Converted · open candidate" : "Joining date & conversion"}
                       </Link>
                     ) : null}
-                    {!open.skipped && open.status === "accepted" && !open.signedDoc ? (
+                    {!open.skipped && open.status === "accepted" && !hasOfferSignedCopy(open) ? (
                       <button type="button" className={btn.secondary} onClick={() => setModal({ name: "upload", kind: "offer_signed" })}>
                         <Upload className="h-3.5 w-3.5" /> Upload signed copy
                       </button>

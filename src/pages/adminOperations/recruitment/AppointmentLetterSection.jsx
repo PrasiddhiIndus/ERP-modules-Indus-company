@@ -95,8 +95,12 @@ export default function AppointmentLetterSection({ candidate, appointments, canM
                   {a.closedReason ? <span className="block text-[11px] text-ink-secondary">{a.closedReason}</span> : null}
                 </span>
                 <StatusPill meta={appointmentStatusMeta(a.status)} />
-                <FileButton candidateId={candidate.id} category="appointment" file={a.generatedDoc} label="Letter" />
-                {a.signedDoc ? <FileButton candidateId={candidate.id} category="appointment" file={a.signedDoc} label="Signed copy" /> : null}
+                {a.generatedDoc?.objectKey ? (
+                  <FileButton candidateId={candidate.id} category="appointment" file={a.generatedDoc} label="Letter" />
+                ) : null}
+                {a.signedDoc?.objectKey ? (
+                  <FileButton candidateId={candidate.id} category="appointment" file={a.signedDoc} label="Signed copy" />
+                ) : null}
               </li>
             ))}
           </ul>
