@@ -480,7 +480,7 @@ export const MarketingReports = lazy(() => import("../pages/marketing/MarketingR
 
 // Maintenance
 export const MaintenanceDashboard = lazy(() => import("../pages/maintenance/MaintenanceDashboard"));
-export const MaintenanceEnquiryMaster = lazy(() => import("../pages/maintenance/EnquiryMaster"));
+export const MaintenanceEnquiryMaster = lazy(() => import("../pages/maintenance/enquiryRegister/MaintenanceEnquiryHub"));
 export const MaintenanceQuotationTracker = lazy(() => import("../pages/maintenance/QuotationTracker"));
 export const MaintenanceCostingSheetList = lazy(() => import("../pages/maintenance/CostingSheetList"));
 export const MaintenanceCostingSheetDetail = lazy(() => import("../pages/maintenance/CostingSheetDetail"));

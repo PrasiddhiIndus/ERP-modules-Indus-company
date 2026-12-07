@@ -822,9 +822,76 @@ export function isPlClSlOnWeekoffDate(mark, { year, month, day, department, empl
   return isWeeklyOffDate(iso, department, employeeCode);
 }
 
-/** Present credit for a day cell (PL/CL/SL on weekoff → 0). */
+/**
+ * Single-punch sky-blue Present (display + Total present) starts this month.
+ * Earlier months keep the prior unusual-window blue display and full present credit.
+ */
+export const SINGLE_PUNCH_BLUE_PRESENT_START_MONTH = "2026-12";
+
+export function isSinglePunchBluePresentMonth(year, month) {
+  if (!year || !month) return false;
+  return monthKeyFromParts(year, month) >= SINGLE_PUNCH_BLUE_PRESENT_START_MONTH;
+}
+
+/**
+ * Plain stored P with exactly one biometric punch on that date (from start month).
+ * P(OD) / tour / composites never qualify — display stays green Present / existing dual tones.
+ * Does not rewrite stored marks or punch rows.
+ */
+export function isRegisterSinglePunchBluePresent(mark, { year, month, punchCount } = {}) {
+  if (!isSinglePunchBluePresentMonth(year, month)) return false;
+  if (String(mark ?? "").trim() !== "P") return false;
+  return Number(punchCount) === 1;
+}
+
+/** From the single-punch start month, solid P(OD)/T cells use Present green (#1a7a1a). */
+export function shouldRenderPodAsPresentGreen(mark, { year, month } = {}) {
+  if (!isSinglePunchBluePresentMonth(year, month)) return false;
+  return isRegisterPodOrTourMark(mark);
+}
+
+/**
+ * Whether a closed Present cell should use sky-blue (`P_PURPLE`) styling.
+ * From start month: exactly one biometric punch. Earlier months: unusual punch window.
+ * Never for P(OD)/tour or dual/composite display marks.
+ */
+export function resolveRegisterPurplePresentDisplay({
+  mark,
+  displayMark = null,
+  punchInfo = null,
+  year = null,
+  month = null,
+  employeeCode = null,
+  department = null,
+  onDate = null,
+} = {}) {
+  const stored = String(mark ?? "").trim();
+  const shown = String(displayMark ?? mark ?? "").trim();
+  if (!stored || stored !== "P") return false;
+  if (isRegisterPodOrTourMark(shown)) return false;
+  if (
+    isRegisterPodPunchCombinedMark(shown) ||
+    isRegisterCoPunchCombinedMark(shown) ||
+    isRegisterCompositeHalfDayMark(shown) ||
+    canonicalTourLeaveCompositeMark(shown) ||
+    canonicalTourWfhCompositeMark(shown) ||
+    canonicalWfhLeaveCompositeMark(shown)
+  ) {
+    return false;
+  }
+  if (isSinglePunchBluePresentMonth(year, month)) {
+    return Number(punchInfo?.punchCount) === 1;
+  }
+  return isPurplePresentPunch(
+    { punchIn: punchInfo?.punchIn, punchOut: punchInfo?.punchOut },
+    { employeeCode, department, onDate }
+  );
+}
+
+/** Present credit for a day cell (PL/CL/SL on weekoff → 0; single-punch blue P → 0). */
 export function registerPresentDayCreditForCell(mark, ctx = {}) {
   if (isPlClSlOnWeekoffDate(mark, ctx)) return 0;
+  if (isRegisterSinglePunchBluePresent(mark, ctx)) return 0;
   return registerPresentDayCredit(mark);
 }
 
@@ -941,6 +1008,8 @@ export function registerPresentDaySummaryCreditForCell(mark, ctx = {}) {
     const iso = registerDateFromDay(monthKeyFromParts(year, month), day);
     if (iso && isRegisterDayBeforeJoining(iso, dateOfJoining)) return 0;
   }
+  // Single-punch sky-blue P: 0 Total present / attendance credit (start month onward).
+  if (isRegisterSinglePunchBluePresent(mark, ctx)) return 0;
   if (isCoOnWoNhPhDate(mark, ctx)) return 0;
   if (isPaidThirdSaturdayWeekoffCell(mark, ctx)) return 1;
   if (isPaidThirdSaturdayWorkingDeptCell(mark, ctx)) return 1;
@@ -969,17 +1038,24 @@ export function registerMarkStatusLabel(mark) {
 /**
  * Present vs marked-other vs unmarked for one calendar day across register rows.
  * Unmarked = no punch and no stored mark (blank cell).
+ * Single-punch blue P (start month+) counts as marked-other, not present.
  */
-export function computeDayAttendanceBreakdown(rows, day, { year, month } = {}) {
+export function computeDayAttendanceBreakdown(rows, day, { year, month, punchByEmpDate = null } = {}) {
   const presentEmployees = [];
   const markedOtherEmployees = [];
   const unmarkedEmployees = [];
   const allEmployees = [];
+  const iso =
+    year && month && day ? registerDateFromDay(monthKeyFromParts(year, month), day) : "";
   for (const row of rows || []) {
     const dayMark = row.dayMarks?.[day] || "";
     const entry = { ...row, dayMark };
     allEmployees.push(entry);
-    if (registerPresentDayCreditForCell(dayMark, { year, month, day }) > 0) {
+    const empCode = normalizeAttendanceEmpCode(row.empCode);
+    const punchCount = iso
+      ? Number(punchByEmpDate?.get?.(`${empCode}|${iso}`)?.punchCount ?? 0)
+      : 0;
+    if (registerPresentDayCreditForCell(dayMark, { year, month, day, punchCount }) > 0) {
       presentEmployees.push(entry);
     } else if (!dayMark) unmarkedEmployees.push(entry);
     else markedOtherEmployees.push(entry);
@@ -1158,7 +1234,10 @@ const REGISTER_MARK_WRAPPER_BASE = "min-w-[58px] rounded-md border shadow-sm";
 /** Per-mark colors for closed cells only (dropdown list stays neutral). */
 export const REGISTER_MARK_CELL_COLORS = {
   P: { bg: "#1a7a1a", border: "#1a7a1a", text: "white" },
-  /** Present with afternoon first punch (12:00–15:00) or last punch before noon. */
+  /**
+   * Sky-blue Present (display-only). From 2026-12: single biometric punch.
+   * Earlier months: unusual punch window (afternoon first / last before noon).
+   */
   P_PURPLE: { bg: "#0ea5e9", border: "#0ea5e9", text: "white" },
   "P(OD)": { bg: "#9a2a9a", border: "#9a2a9a", text: "white" },
   T: { bg: "#9a2a9a", border: "#9a2a9a", text: "white" },
@@ -1454,13 +1533,18 @@ export const REGISTER_MARK_CELL_COLORS = {
   [REGISTER_MARK_LEFT]: { bg: TOKENS.textMuted, border: TOKENS.textSecondary, text: "white" },
 };
 
-export function resolveRegisterMarkCellColors(mark, { purplePresent = false } = {}) {
+export function resolveRegisterMarkCellColors(
+  mark,
+  { purplePresent = false, podPresentGreen = false } = {}
+) {
   const m = String(mark ?? "").trim();
   if (!m) return null;
   if (isRegisterPodPunchCombinedMark(m) || isRegisterCoPunchCombinedMark(m)) {
     return REGISTER_MARK_CELL_COLORS[m];
   }
   if (m === "P" && purplePresent) return REGISTER_MARK_CELL_COLORS.P_PURPLE;
+  // P(OD) priority: solid on-duty / tour cells use Present green from start month.
+  if ((m === "P(OD)" || m === "T") && podPresentGreen) return REGISTER_MARK_CELL_COLORS.P;
   if (m === "T") return REGISTER_MARK_CELL_COLORS["P(OD)"];
   // Tour / WFH dual marks before P/* rewrite paths (same diagonal palette keys).
   const tourLeave = canonicalTourLeaveCompositeMark(m);
@@ -5283,6 +5367,7 @@ export async function fetchMonthlyRegisterPayrollTotals(supabase, monthValue, { 
     month: monthMeta.month,
     holidayDates: holidaySet,
     markSources: manualMarks.markSources || {},
+    punchByEmpDate: buildPunchLookupByEmpDate(punches),
   });
 
   return {
@@ -5338,11 +5423,12 @@ export function computeEmployeeRegisterSummary(
   row,
   manualMarksForEmp = {},
   daysInMonth,
-  { year, month, holidayDates = null, markSourcesForEmp = null } = {}
+  { year, month, holidayDates = null, markSourcesForEmp = null, punchByEmpDate = null } = {}
 ) {
   const summary = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, wfh: 0, lwp: 0, totalPresent: 0 };
   const excludeOffDayWork = isOffDayWorkExcludedFromPresentMonth(year, month);
   const dateOfJoining = resolveEmployeeDateOfJoining(row);
+  const empCode = normalizeAttendanceEmpCode(row.empCode);
   for (let day = 1; day <= daysInMonth; day += 1) {
     const mark = row.dayMarks[day] || "";
     const iso = year && month ? registerDateFromDay(monthKeyFromParts(year, month), day) : "";
@@ -5350,6 +5436,9 @@ export function computeEmployeeRegisterSummary(
     if (dateOfJoining && iso && isRegisterDayBeforeJoining(iso, dateOfJoining)) {
       continue;
     }
+    const punchCount = iso
+      ? Number(punchByEmpDate?.get?.(`${empCode}|${iso}`)?.punchCount ?? 0)
+      : 0;
     const cellCtx = {
       year,
       month,
@@ -5359,6 +5448,7 @@ export function computeEmployeeRegisterSummary(
       holidayDates,
       dateOfJoining,
       markSource: markSourcesForEmp?.[day] ?? markSourcesForEmp?.[String(day)] ?? null,
+      punchCount,
     };
     const presentMark = excludeOffDayWork
       ? totalPresentCreditMark(mark, { ...cellCtx, holidayDates })
@@ -5380,7 +5470,7 @@ export function attachRegisterRowSummaries(
   rows,
   manualMarks,
   daysInMonth,
-  { year, month, holidayDates = null, markSources = null } = {}
+  { year, month, holidayDates = null, markSources = null, punchByEmpDate = null } = {}
 ) {
   return rows.map((row) => ({
     ...row,
@@ -5389,6 +5479,7 @@ export function attachRegisterRowSummaries(
       month,
       holidayDates,
       markSourcesForEmp: markSources?.[row.empCode] || null,
+      punchByEmpDate,
     }),
   }));
 }
@@ -5577,7 +5668,7 @@ export function buildMonthlyRegisterCsv(rows, daysInMonth, monthKey) {
   return [header.map(csvEscape).join(","), ...lines, footerLine].join("\r\n");
 }
 
-/** Map `${empCode}|${isoDate}` → punch in/out / hours for register export cells. */
+/** Map `${empCode}|${isoDate}` → punch in/out / hours / count for register cells. */
 export function buildPunchLookupByEmpDate(punches) {
   const map = new Map();
   for (const row of pairPunchesToDailyRows(punches || [])) {
@@ -5590,6 +5681,7 @@ export function buildPunchLookupByEmpDate(punches) {
       workedHours: row.workedHours || "",
       workedMinutes: row.workedMinutes,
       punchInStatus: row.punchInStatus || "",
+      punchCount: Number(row.punchCount) || 0,
     });
   }
   return map;

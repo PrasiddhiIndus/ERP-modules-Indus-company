@@ -20,6 +20,8 @@ import { PageTaskHeader, PageShell, PrimaryButton, SecondaryButton } from '../..
 import { confirmDialog } from "../../lib/dialog";
 
 
+import { maintenanceTable } from '../../services/maintenanceApi';
+
 const DropdownMenu = ({ buttonId, quotation, onView, onEdit, onDownloadPDF, onDelete, onRevision, hasRevisions }) => {
   const menuRef = useRef(null);
 
@@ -256,8 +258,7 @@ const QuotationTracker = () => {
         return;
       }
 
-      const { data: enquiry, error } = await supabase
-        .from('maintenance_enquiries')
+      const { data: enquiry, error } = await maintenanceTable('enquiries')
         .select('id, enquiry_number, client_id')
         .eq('id', enquiryId)
         .single();
@@ -306,8 +307,7 @@ const QuotationTracker = () => {
   const fetchQuotations = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('maintenance_quotations')
+      const { data, error } = await maintenanceTable('quotations')
         .select(`
           id,
           quotation_number,
@@ -377,8 +377,7 @@ const QuotationTracker = () => {
 
       const revisionCountMap = {};
       if (baseIds.length > 0) {
-        const { data: revisionRows } = await supabase
-          .from('maintenance_quotation_revisions')
+        const { data: revisionRows } = await maintenanceTable('quotation_revisions')
           .select('quotation_id')
           .in('quotation_id', baseIds);
 
@@ -407,8 +406,7 @@ const QuotationTracker = () => {
 
   const fetchEnquiries = async () => {
     try {
-      const { data } = await supabase
-        .from('maintenance_enquiries')
+      const { data } = await maintenanceTable('enquiries')
         .select('id, enquiry_number, client_id')
         .order('created_at', { ascending: false });
       setEnquiries(data || []);
@@ -419,8 +417,7 @@ const QuotationTracker = () => {
 
   const fetchClients = async () => {
     try {
-      const { data } = await supabase
-        .from('maintenance_clients')
+      const { data } = await maintenanceTable('clients')
         .select('id, client_name')
         .order('client_name');
       setClients(data || []);
@@ -431,8 +428,7 @@ const QuotationTracker = () => {
 
   const fetchCostingQuotations = async () => {
     try {
-      const { data, error } = await supabase
-        .from('maintenance_quotations')
+      const { data, error } = await maintenanceTable('quotations')
         .select('id, quotation_number, client_id, enquiry_id')
         .order('created_at', { ascending: false });
       
@@ -447,8 +443,7 @@ const QuotationTracker = () => {
     try {
       setLoadingCosting(true);
       
-      const { data, error } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data, error } = await maintenanceTable('costing_sheets')
         .select(`
           id,
           quotation_id,
@@ -515,8 +510,7 @@ const QuotationTracker = () => {
   const fetchQuotationsWithCosting = async () => {
     try {
       setLoadingInternal(true);
-      const { data: quotationsData, error: quotationsError } = await supabase
-        .from('maintenance_quotations')
+      const { data: quotationsData, error: quotationsError } = await maintenanceTable('quotations')
         .select(`
           id,
           quotation_number,
@@ -539,8 +533,7 @@ const QuotationTracker = () => {
       const quotationIds = (quotationsData || []).map((q) => q.id);
       let costingMap = new Map();
       if (quotationIds.length > 0) {
-        const { data: costingSheets } = await supabase
-          .from('maintenance_costing_sheets')
+        const { data: costingSheets } = await maintenanceTable('costing_sheets')
           .select('quotation_id, total_price, created_at, updated_at')
           .in('quotation_id', quotationIds)
           .order('updated_at', { ascending: false });
@@ -610,8 +603,7 @@ const QuotationTracker = () => {
 
   const fetchQuotationItems = async (quotationId) => {
     try {
-      const { data } = await supabase
-        .from('maintenance_quotation_items')
+      const { data } = await maintenanceTable('quotation_items')
         .select('*')
         .eq('quotation_id', quotationId)
         .order('item_order', { ascending: true });
@@ -644,8 +636,7 @@ const QuotationTracker = () => {
       } else {
         // First attempt - get ALL quotations for current year and find MAXIMUM number
         // This ensures we never reuse numbers even if quotations are deleted
-        const { data: allQuotations, error: fetchError } = await supabase
-          .from('maintenance_quotations')
+        const { data: allQuotations, error: fetchError } = await maintenanceTable('quotations')
           .select('quotation_number')
           .like('quotation_number', `QT/${currentYear}/%`);
 
@@ -677,8 +668,7 @@ const QuotationTracker = () => {
       }
 
       // Check if this quotation number already exists (handle race conditions)
-      const { data: existing, error: checkError } = await supabase
-        .from('maintenance_quotations')
+      const { data: existing, error: checkError } = await maintenanceTable('quotations')
         .select('id')
         .eq('quotation_number', quotationNumber)
         .maybeSingle();
@@ -738,8 +728,7 @@ const QuotationTracker = () => {
 
       let quotationId;
       if (editingQuotation) {
-        const { data, error } = await supabase
-          .from('maintenance_quotations')
+        const { data, error } = await maintenanceTable('quotations')
           .update({
             ...submitData,
             updated_by: user.id,
@@ -764,8 +753,7 @@ const QuotationTracker = () => {
         
         while (insertAttempts < 3 && !insertSuccess) {
           try {
-            const { data, error } = await supabase
-              .from('maintenance_quotations')
+            const { data, error } = await maintenanceTable('quotations')
               .insert([{
                 ...submitData,
                 quotation_number: quotationNumber,
@@ -803,8 +791,7 @@ const QuotationTracker = () => {
 
             // Mark enquiry as converted only after successful quotation creation
             if (formData.enquiry_id) {
-              await supabase
-                .from('maintenance_enquiries')
+              await maintenanceTable('enquiries')
                 .update({ 
                   is_converted_to_quotation: true, 
                   converted_quotation_id: quotationId,
@@ -849,13 +836,11 @@ const QuotationTracker = () => {
 
       // Save quotation items from costing sheet (replace existing rows)
       if (costingTotal > 0) {
-        await supabase
-          .from('maintenance_quotation_items')
+        await maintenanceTable('quotation_items')
           .delete()
           .eq('quotation_id', quotationId);
 
-        await supabase
-          .from('maintenance_quotation_items')
+        await maintenanceTable('quotation_items')
           .insert([{
             quotation_id: quotationId,
             item_description: 'Total from Costing Sheet',
@@ -900,8 +885,7 @@ const QuotationTracker = () => {
     await fetchQuotationItems(quotation.id);
     // Fetch costing sheet data if available
     try {
-      const { data: costingSheets } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data: costingSheets } = await maintenanceTable('costing_sheets')
         .select('*')
         .eq('quotation_id', quotation.id)
         .order('created_at', { ascending: false })
@@ -944,15 +928,13 @@ const QuotationTracker = () => {
 
     try {
       // First, get the quotation to find its enquiry_id
-      const { data: quotation } = await supabase
-        .from('maintenance_quotations')
+      const { data: quotation } = await maintenanceTable('quotations')
         .select('enquiry_id')
         .eq('id', id)
         .single();
 
       // Delete the quotation
-      const { error } = await supabase
-        .from('maintenance_quotations')
+      const { error } = await maintenanceTable('quotations')
         .delete()
         .eq('id', id);
 
@@ -960,16 +942,14 @@ const QuotationTracker = () => {
 
       // Check if there are any other quotations for this enquiry
       if (quotation?.enquiry_id) {
-        const { data: otherQuotations } = await supabase
-          .from('maintenance_quotations')
+        const { data: otherQuotations } = await maintenanceTable('quotations')
           .select('id')
           .eq('enquiry_id', quotation.enquiry_id)
           .limit(1);
 
         // If no other quotations exist for this enquiry, update the enquiry flag
         if (!otherQuotations || otherQuotations.length === 0) {
-          await supabase
-            .from('maintenance_enquiries')
+          await maintenanceTable('enquiries')
             .update({ 
               is_converted_to_quotation: false,
               converted_quotation_id: null,
@@ -1087,8 +1067,7 @@ const QuotationTracker = () => {
           .from('maintenance-documents')
           .getPublicUrl(filePath);
 
-        await supabase
-          .from('maintenance_quotations')
+        await maintenanceTable('quotations')
           .update({ pdf_path: filePath })
           .eq('id', quotation.id);
 
@@ -1187,8 +1166,7 @@ const QuotationTracker = () => {
     }
 
     try {
-      const { error } = await supabase
-        .from('maintenance_costing_sheets')
+      const { error } = await maintenanceTable('costing_sheets')
         .delete()
         .eq('id', costingSheet.id);
 
@@ -1232,8 +1210,7 @@ const QuotationTracker = () => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       
-      const { error } = await supabase
-        .from('maintenance_quotations')
+      const { error } = await maintenanceTable('quotations')
         .update({
           subject_title: null,
           subject: null,
@@ -1256,8 +1233,7 @@ const QuotationTracker = () => {
 
   const handleRevision = async (quotation) => {
     // Get the latest revision number to show in modal
-    const { data: latestRevision } = await supabase
-      .from('maintenance_quotation_revisions')
+    const { data: latestRevision } = await maintenanceTable('quotation_revisions')
       .select('revision_number')
       .eq('quotation_id', quotation.id)
       .order('revision_number', { ascending: false })
@@ -1278,8 +1254,7 @@ const QuotationTracker = () => {
     
     // Load costing sheet ID if it exists
     if (quotation.id) {
-      const { data } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data } = await maintenanceTable('costing_sheets')
         .select('id')
         .eq('quotation_id', quotation.id)
         .order('created_at', { ascending: false })
@@ -1315,8 +1290,7 @@ const QuotationTracker = () => {
       const originalQuotation = selectedQuotationForRevision;
 
       // Update existing quotation with revision number instead of creating new one
-      const { data: updatedQuotation, error: quotationError } = await supabase
-        .from('maintenance_quotations')
+      const { data: updatedQuotation, error: quotationError } = await maintenanceTable('quotations')
         .update({
           quotation_number: revisionQuotationNumber,
           revision_number: nextRevisionNumber,
@@ -1331,8 +1305,7 @@ const QuotationTracker = () => {
         // If duplicate key error, it means revision quotation already exists
         if (quotationError.message.includes('duplicate key') || quotationError.message.includes('unique constraint')) {
           // Just update the revision_number and other fields without changing quotation_number
-          const { data: retryUpdate, error: retryError } = await supabase
-            .from('maintenance_quotations')
+          const { data: retryUpdate, error: retryError } = await maintenanceTable('quotations')
             .update({
               revision_number: nextRevisionNumber,
               updated_by: user.id,
@@ -1357,8 +1330,7 @@ const QuotationTracker = () => {
         created_by: user.id,
       };
 
-      const { data: revisionData, error: revisionError } = await supabase
-        .from('maintenance_quotation_revisions')
+      const { data: revisionData, error: revisionError } = await maintenanceTable('quotation_revisions')
         .insert([revisionInsertData])
         .select()
         .single();
@@ -1366,8 +1338,7 @@ const QuotationTracker = () => {
       if (revisionError) {
         // If error is about missing column, try without it
         if (revisionError.message.includes('revision_quotation_id')) {
-          const { data: retryData, error: retryError } = await supabase
-            .from('maintenance_quotation_revisions')
+          const { data: retryData, error: retryError } = await maintenanceTable('quotation_revisions')
             .insert([{
               quotation_id: selectedQuotationForRevision.id,
               revision_number: nextRevisionNumber,
@@ -1385,8 +1356,7 @@ const QuotationTracker = () => {
       }
 
       // Auto-sync with follow-up planner
-      const { error: followUpError } = await supabase
-        .from('maintenance_follow_ups')
+      const { error: followUpError } = await maintenanceTable('follow_ups')
         .insert([{
           quotation_id: selectedQuotationForRevision.id,
           follow_up_date: revisionFormData.upcoming_date,
@@ -1402,8 +1372,7 @@ const QuotationTracker = () => {
       }
 
       // Update quotation follow-up date if it exists
-      await supabase
-        .from('maintenance_quotations')
+      await maintenanceTable('quotations')
         .update({ 
           follow_up_date: revisionFormData.upcoming_date,
           updated_by: user.id,
@@ -1439,8 +1408,7 @@ const QuotationTracker = () => {
     try {
       // Create notification record (you may need to create a notifications table)
       const { data: { user } } = await supabase.auth.getUser();
-      await supabase
-        .from('maintenance_notifications')
+      await maintenanceTable('notifications')
         .insert([{
           type: 'quotation_revision',
           title: `Quotation Revision Due: ${quotation.quotation_number}`,
@@ -1464,8 +1432,7 @@ const QuotationTracker = () => {
       let clientName = quotation.maintenance_clients?.client_name;
       
       if (!clientEmail && quotation.client_id) {
-        const { data: client } = await supabase
-          .from('maintenance_clients')
+        const { data: client } = await maintenanceTable('clients')
           .select('client_name, contact_email')
           .eq('id', quotation.client_id)
           .single();
@@ -1506,8 +1473,7 @@ Maintenance Team`;
 
   const fetchRevisionHistory = async (quotationId) => {
     try {
-      const { data, error } = await supabase
-        .from('maintenance_quotation_revisions')
+      const { data, error } = await maintenanceTable('quotation_revisions')
         .select('*')
         .eq('quotation_id', quotationId)
         .order('revision_number', { ascending: true }); // Order: 1, 2, 3...
@@ -1515,8 +1481,7 @@ Maintenance Team`;
       if (error) throw error;
       
       // Fetch base quotation to get quotation number
-      const { data: baseQuotation } = await supabase
-        .from('maintenance_quotations')
+      const { data: baseQuotation } = await maintenanceTable('quotations')
         .select('quotation_number')
         .eq('id', quotationId)
         .single();
@@ -1526,8 +1491,7 @@ Maintenance Team`;
       let allQuotations = [];
       if (baseQuotation?.quotation_number) {
         const baseNumber = baseQuotation.quotation_number;
-        const { data: revisionQuotations } = await supabase
-          .from('maintenance_quotations')
+        const { data: revisionQuotations } = await maintenanceTable('quotations')
           .select('id, quotation_number, final_amount, created_at, revision_number')
           .ilike('quotation_number', `${baseNumber}/R%`)
           .order('created_at', { ascending: false });
@@ -2313,8 +2277,7 @@ Maintenance Team`;
                     onSaveSuccess={() => {
                       // Refresh costing sheet ID after save
                       if (selectedQuotationForRevision.id) {
-                        supabase
-                          .from('maintenance_costing_sheets')
+                        maintenanceTable('costing_sheets')
                           .select('id')
                           .eq('quotation_id', selectedQuotationForRevision.id)
                           .order('created_at', { ascending: false })
@@ -2422,8 +2385,7 @@ Maintenance Team`;
                                   const baseNumber = selectedQuotationForRevision.quotation_number.split('/R')[0];
                                   const revisionQuotationNumber = `${baseNumber}/R${revision.revision_number}`;
                                   
-                                  const { data: revisionQuotation } = await supabase
-                                    .from('maintenance_quotations')
+                                  const { data: revisionQuotation } = await maintenanceTable('quotations')
                                     .select(`
                                       *,
                                       maintenance_enquiries:enquiry_id (id, enquiry_number),

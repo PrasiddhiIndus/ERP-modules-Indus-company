@@ -6,6 +6,8 @@ import { formatDateDdMmYyyy } from '../../../utils/dateDisplay';
 
 import { toast } from "../../../lib/toast";
 import { confirmDialog } from "../../../lib/dialog";
+import { maintenanceTable } from '../../../services/maintenanceApi';
+
 const CostingSheetForm = ({ 
   isOpen, 
   onClose, 
@@ -35,8 +37,7 @@ const CostingSheetForm = ({
 
   const fetchQuotations = async () => {
     try {
-      const { data, error } = await supabase
-        .from('maintenance_quotations')
+      const { data, error } = await maintenanceTable('quotations')
         .select('id, quotation_number, client_id, enquiry_id')
         .order('created_at', { ascending: false });
       
@@ -53,8 +54,7 @@ const CostingSheetForm = ({
       
       // If quotation is selected, filter by it
       if (selectedQuotationId) {
-        const { data, error } = await supabase
-          .from('maintenance_costing_sheets')
+        const { data, error } = await maintenanceTable('costing_sheets')
           .select(`
             *,
             maintenance_quotations:quotation_id (
@@ -73,8 +73,7 @@ const CostingSheetForm = ({
         setCostingSheets(data || []);
       } else {
         // Get all costing sheets
-        const { data, error } = await supabase
-          .from('maintenance_costing_sheets')
+        const { data, error } = await maintenanceTable('costing_sheets')
           .select(`
             *,
             maintenance_quotations:quotation_id (
@@ -102,8 +101,7 @@ const CostingSheetForm = ({
   const fetchCostingSheetDetails = async (id) => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('maintenance_costing_sheets')
+      const { data, error } = await maintenanceTable('costing_sheets')
         .select(`
           *,
           maintenance_quotations:quotation_id (
@@ -180,8 +178,7 @@ const CostingSheetForm = ({
     }
 
     try {
-      const { error } = await supabase
-        .from('maintenance_costing_sheets')
+      const { error } = await maintenanceTable('costing_sheets')
         .delete()
         .eq('id', costingSheet.id);
 

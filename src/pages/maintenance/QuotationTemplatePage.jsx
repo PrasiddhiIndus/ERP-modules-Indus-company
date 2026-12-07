@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { supabase } from "../../lib/supabase";
 import { toast } from '../../lib/toast';
 import { confirmDialog } from "../../lib/dialog";
+import { maintenanceTable, isMaintenanceObjectMissing, maintenanceErrorMsg } from '../../services/maintenanceApi';
 
 const TEMPLATE_TYPES = ["Subject", "Terms & Condition", "Annexure"];
 
@@ -43,18 +44,14 @@ const QuotationTemplatePage = () => {
         return;
       }
 
-      const { data, error } = await supabase
-        .from("maintenance_mail_templates")
+      const { data, error } = await maintenanceTable('mail_templates')
         .select("*")
         .order("created_at", { ascending: false });
 
       if (error) {
         console.error("Query error:", error);
-        if (
-          error.message.includes("maintenance_mail_templates") &&
-          error.message.includes("schema cache")
-        ) {
-          toast.warning("⚠️ Table 'maintenance_mail_templates' not found!\n\nPlease run the SQL migration file:\n'maintenance_mail_templates_schema.sql'\n\nin your Supabase SQL Editor to create the table.");
+        if (isMaintenanceObjectMissing(error)) {
+          toast.warning(maintenanceErrorMsg(error, "Loading templates"));
         } else {
           toast.error("Error loading templates: " + error.message);
         }
@@ -93,8 +90,7 @@ const QuotationTemplatePage = () => {
     if (!(await confirmDialog({ title: "Delete template", message: "Are you sure you want to delete this template?", confirmLabel: "Delete", tone: "danger" }))) return;
 
     try {
-      const { error } = await supabase
-        .from("maintenance_mail_templates")
+      const { error } = await maintenanceTable('mail_templates')
         .delete()
         .eq("id", id);
 
@@ -168,8 +164,7 @@ const QuotationTemplatePage = () => {
           ...typeFields,
         };
 
-        const { data: updatedData, error } = await supabase
-          .from("maintenance_mail_templates")
+        const { data: updatedData, error } = await maintenanceTable('mail_templates')
           .update(updateData)
           .eq("id", editId)
           .select()
@@ -187,8 +182,7 @@ const QuotationTemplatePage = () => {
           ...typeFields,
         };
 
-        const { data, error } = await supabase
-          .from("maintenance_mail_templates")
+        const { data, error } = await maintenanceTable('mail_templates')
           .insert(insertData)
           .select()
           .single();
