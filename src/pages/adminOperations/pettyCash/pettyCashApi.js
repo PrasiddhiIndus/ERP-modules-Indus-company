@@ -7,7 +7,7 @@
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { supabase } from "../../../lib/supabase";
-import { uploadPettyCashFileToR2 } from "../../../lib/pettyCashR2";
+import { deletePettyCashR2Object, uploadPettyCashFileToR2 } from "../../../lib/pettyCashR2";
 
 const EMPTY = Object.freeze({
   overheads: [],
@@ -193,6 +193,68 @@ export async function listVouchersBetween(fromIso, toIso, maxRows = 20000) {
 }
 
 /**
+ * Full voucher rows for Daily Expense Entry (searchable list).
+ * Date range is inclusive on expense_date; newest first.
+ */
+export async function listExpenseEntries({ fromIso, toIso, maxRows = 20000 } = {}) {
+  const PAGE = 1000;
+  const out = [];
+  for (let start = 0; start < maxRows; start += PAGE) {
+    let q = supabase
+      .from("petty_cash_voucher")
+      .select(VOUCHER_SELECT)
+      .order("expense_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .range(start, start + PAGE - 1);
+    if (fromIso) q = q.gte("expense_date", fromIso);
+    if (toIso) q = q.lte("expense_date", toIso);
+    const { data, error } = await q;
+    if (error) throw new Error(pettyCashErrorMessage(error, "Could not load expenses."));
+    out.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
+}
+
+async function uploadVoucherFiles(voucherId, files) {
+  const attachments = [];
+  const failures = [];
+  if (!files?.length) return { attachments, failures };
+
+  // Parallel uploads — same validation/upload path, less wall-clock time.
+  const settled = await Promise.all(
+    files.map(async (file) => {
+      try {
+        const uploaded = await uploadPettyCashFileToR2({ file, voucherId });
+        return {
+          ok: true,
+          att: {
+            objectKey: uploaded.objectKey,
+            fileName: uploaded.fileName || file.name,
+            contentType: uploaded.contentType || file.type || null,
+          },
+        };
+      } catch (uploadErr) {
+        console.warn("Petty cash attachment upload failed:", uploadErr?.message || uploadErr);
+        return { ok: false, name: file.name || "file" };
+      }
+    })
+  );
+  for (const r of settled) {
+    if (r.ok) attachments.push(r.att);
+    else failures.push(r.name);
+  }
+  return { attachments, failures };
+}
+
+function attachmentObjectKey(att) {
+  const raw = typeof att === "string" ? att : att?.objectKey;
+  return String(raw || "")
+    .trim()
+    .replace(/^\/+/, "");
+}
+
+/**
  * Create a voucher, then upload optional files to Cloudflare R2 and persist attachment metadata.
  * @param {{ expenseDate, paymentMode, overheadCategoryId, expenseCategoryName, description, amount, paidTo, remarks, files?: File[] }} input
  */
@@ -216,21 +278,7 @@ export async function createVoucher(input) {
 
   const files = Array.isArray(input.files) ? input.files.filter(Boolean) : [];
   if (files.length && data?.id) {
-    const attachments = [];
-    const failures = [];
-    for (const file of files) {
-      try {
-        const uploaded = await uploadPettyCashFileToR2({ file, voucherId: data.id });
-        attachments.push({
-          objectKey: uploaded.objectKey,
-          fileName: uploaded.fileName || file.name,
-          contentType: uploaded.contentType || file.type || null,
-        });
-      } catch (uploadErr) {
-        failures.push(file.name || "file");
-        console.warn("Petty cash attachment upload failed:", uploadErr?.message || uploadErr);
-      }
-    }
+    const { attachments, failures } = await uploadVoucherFiles(data.id, files);
     if (attachments.length) {
       const { error: attErr } = await supabase
         .from("petty_cash_voucher")
@@ -247,12 +295,113 @@ export async function createVoucher(input) {
     }
   }
 
-  await refreshPettyCashMasters();
+  // Usage stats can refresh in the background — do not block the save UX.
+  void refreshPettyCashMasters();
+  return data;
+}
+
+/**
+ * Update an existing voucher (master managers only — enforced by RLS).
+ * voucher_no / created_by / created_at stay fixed in the database.
+ * New files are appended to attachments; existing attachment metadata is kept.
+ * Removals use removeVoucherAttachment — field-only saves do not rewrite attachments.
+ */
+export async function updateVoucher(id, input) {
+  const voucherId = Number(id);
+  if (!Number.isFinite(voucherId)) throw new Error("Invalid expense.");
+
+  const files = Array.isArray(input.files) ? input.files.filter(Boolean) : [];
+  let attachments = null;
+  const failures = [];
+
+  // Only rewrite attachments when appending new uploads. Load the live list from
+  // the DB so a Remove that just landed is not overwritten by stale client state.
+  if (files.length) {
+    const { data: existing, error: loadErr } = await supabase
+      .from("petty_cash_voucher")
+      .select("attachments")
+      .eq("id", voucherId)
+      .maybeSingle();
+    if (loadErr) throw new Error(pettyCashErrorMessage(loadErr, "Could not load the expense."));
+    if (!existing) throw new Error("Expense not found.");
+    attachments = Array.isArray(existing.attachments) ? [...existing.attachments] : [];
+    const uploaded = await uploadVoucherFiles(voucherId, files);
+    attachments.push(...uploaded.attachments);
+    failures.push(...uploaded.failures);
+  }
+
+  const patch = {
+    expense_date: input.expenseDate,
+    payment_mode: input.paymentMode,
+    overhead_category_id: input.overheadCategoryId,
+    expense_category_name: cleanName(input.expenseCategoryName),
+    description: String(input.description || "").trim(),
+    amount: Number(input.amount),
+    paid_to: String(input.paidTo || "").trim(),
+    remarks: String(input.remarks || "").trim() || null,
+  };
+  // One DB write for fields (+ attachments only when new files were uploaded).
+  if (attachments) patch.attachments = attachments;
+
+  const { data, error } = await supabase
+    .from("petty_cash_voucher")
+    .update(patch)
+    .eq("id", voucherId)
+    .select(VOUCHER_SELECT)
+    .single();
+  if (error) throw new Error(pettyCashErrorMessage(error, "Could not update the expense."));
+
+  if (failures.length) {
+    data.attachmentWarning = `Expense updated, but ${failures.length} file${failures.length === 1 ? "" : "s"} could not be uploaded (${failures.join(", ")}).`;
+  }
+
+  void refreshPettyCashMasters();
+  return data;
+}
+
+/**
+ * Remove one attachment from a voucher. Updates the expense row first, then best-effort
+ * deletes the R2 object so a storage failure never leaves the register pointing at a missing file
+ * incorrectly — and never touches other vouchers' attachment arrays.
+ */
+export async function removeVoucherAttachment(voucherId, objectKey) {
+  const id = Number(voucherId);
+  const key = attachmentObjectKey(objectKey);
+  if (!Number.isFinite(id)) throw new Error("Invalid expense.");
+  if (!key) throw new Error("Invalid attachment.");
+
+  const { data: existing, error: loadErr } = await supabase
+    .from("petty_cash_voucher")
+    .select(VOUCHER_SELECT)
+    .eq("id", id)
+    .maybeSingle();
+  if (loadErr) throw new Error(pettyCashErrorMessage(loadErr, "Could not load the expense."));
+  if (!existing) throw new Error("Expense not found.");
+
+  const prev = Array.isArray(existing.attachments) ? existing.attachments : [];
+  const next = prev.filter((att) => attachmentObjectKey(att) !== key);
+  if (next.length === prev.length) throw new Error("That attachment is not on this expense.");
+
+  const { data, error } = await supabase
+    .from("petty_cash_voucher")
+    .update({ attachments: next })
+    .eq("id", id)
+    .select(VOUCHER_SELECT)
+    .single();
+  if (error) throw new Error(pettyCashErrorMessage(error, "Could not remove the attachment."));
+
+  try {
+    await deletePettyCashR2Object(key);
+  } catch (err) {
+    console.warn("Petty cash R2 delete after attachment remove failed:", err?.message || err);
+  }
+
   return data;
 }
 
 export const formatInr = (n) =>
   `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 
 export const formatDate = (value) => {
   if (!value) return "—";

@@ -739,6 +739,24 @@ export function registerSummaryWfhCredit(mark) {
   return 0;
 }
 
+/**
+ * LWP portion credit for register summary (separate from Leave / WFH / Total present).
+ * Full LWP = 1; punch/tour/WFH halves and LWP/PL|SL|CL composites = 0.5.
+ */
+export function registerSummaryLwpCredit(mark) {
+  const raw = String(mark ?? "").trim();
+  if (!raw) return 0;
+  const compact = raw.replace(/\s+/g, "").toUpperCase();
+  if (compact === "LWP") return 1;
+  if (compact === "P/LWP" || compact === "LWP/P") return 0.5;
+  if (isRegisterLwpCompositeMark(compact) || isRegisterLwpCompositeMark(raw)) return 0.5;
+  const wfhLeave = canonicalWfhLeaveCompositeMark(compact) || canonicalWfhLeaveCompositeMark(raw);
+  if (wfhLeave === "WFH/LWP") return 0.5;
+  const tourLeave = canonicalTourLeaveCompositeMark(compact) || canonicalTourLeaveCompositeMark(raw);
+  if (tourLeave === "P(OD)/LWP") return 0.5;
+  return 0;
+}
+
 export function isRegisterHalfWfhAloneMark(mark) {
   return String(mark ?? "").trim() === REGISTER_MARK_HALF_WFH_ALONE;
 }
@@ -5322,7 +5340,7 @@ export function computeEmployeeRegisterSummary(
   daysInMonth,
   { year, month, holidayDates = null, markSourcesForEmp = null } = {}
 ) {
-  const summary = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, wfh: 0, totalPresent: 0 };
+  const summary = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, wfh: 0, lwp: 0, totalPresent: 0 };
   const excludeOffDayWork = isOffDayWorkExcludedFromPresentMonth(year, month);
   const dateOfJoining = resolveEmployeeDateOfJoining(row);
   for (let day = 1; day <= daysInMonth; day += 1) {
@@ -5348,6 +5366,7 @@ export function computeEmployeeRegisterSummary(
     summary.totalPresent += registerPresentDaySummaryCreditForCell(presentMark, cellCtx);
     summary.leave += registerSummaryLeaveCreditForCell(mark, cellCtx);
     summary.wfh += registerSummaryWfhCredit(mark);
+    summary.lwp += registerSummaryLwpCredit(mark);
     if (mark === "WO") {
       summary.weekoff += 1;
       if (manualMarksForEmp[day] === "WO") summary.appliedWo += 1;
@@ -5375,7 +5394,7 @@ export function attachRegisterRowSummaries(
 }
 
 export function computeRegisterSummaryFooter(rows) {
-  const footer = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, wfh: 0, totalPresent: 0 };
+  const footer = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, wfh: 0, lwp: 0, totalPresent: 0 };
   for (const row of rows) {
     const s = row.summary;
     if (!s) continue;
@@ -5385,6 +5404,7 @@ export function computeRegisterSummaryFooter(rows) {
     footer.nhph += s.nhph;
     footer.ot += s.ot;
     footer.wfh += s.wfh ?? 0;
+    footer.lwp += s.lwp ?? 0;
     footer.totalPresent += s.totalPresent;
   }
   return footer;
@@ -5461,7 +5481,7 @@ export function getRegisterSummaryCount(kpis, row) {
   return kpis[row.key] ?? 0;
 }
 
-const REGISTER_SUMMARY_HEADERS = ["Leave", "Weekoff", "Applied WO", "NH/PH", "OT", "WFH", "Total present"];
+const REGISTER_SUMMARY_HEADERS = ["Leave", "Weekoff", "Applied WO", "NH/PH", "OT", "WFH", "LWP", "Total present"];
 
 function summaryCellsForRow(row) {
   const s = row.summary || {};
@@ -5472,7 +5492,21 @@ function summaryCellsForRow(row) {
     s.nhph ?? 0,
     s.ot ?? 0,
     s.wfh ?? 0,
+    s.lwp ?? 0,
     s.totalPresent ?? 0,
+  ];
+}
+
+function summaryFooterCells(footer) {
+  return [
+    footer.leave,
+    footer.weekoff,
+    footer.appliedWo,
+    footer.nhph,
+    footer.ot,
+    footer.wfh ?? 0,
+    footer.lwp ?? 0,
+    footer.totalPresent,
   ];
 }
 
@@ -5537,21 +5571,7 @@ export function buildMonthlyRegisterCsv(rows, daysInMonth, monthKey) {
       .join(",");
   });
   const footer = computeRegisterSummaryFooter(rows);
-  const footerLine = [
-    "Total",
-    "",
-    "",
-    "",
-    "",
-    "",
-    ...Array(daysInMonth).fill(""),
-    footer.leave,
-    footer.weekoff,
-    footer.appliedWo,
-    footer.nhph,
-    footer.ot,
-    footer.totalPresent,
-  ]
+  const footerLine = ["Total", "", "", "", "", "", ...Array(daysInMonth).fill(""), ...summaryFooterCells(footer)]
     .map(csvEscape)
     .join(",");
   return [header.map(csvEscape).join(","), ...lines, footerLine].join("\r\n");
@@ -5766,21 +5786,7 @@ async function downloadMonthlyRegisterExcelWithPunchWrap(rows, daysInMonth, mont
   });
 
   const footer = computeRegisterSummaryFooter(rows);
-  const footerRow = ws.addRow([
-    "Total",
-    "",
-    "",
-    "",
-    "",
-    "",
-    ...Array(daysInMonth).fill(""),
-    footer.leave,
-    footer.weekoff,
-    footer.appliedWo,
-    footer.nhph,
-    footer.ot,
-    footer.totalPresent,
-  ]);
+  const footerRow = ws.addRow(["Total", "", "", "", "", "", ...Array(daysInMonth).fill(""), ...summaryFooterCells(footer)]);
   footerRow.font = { bold: true };
 
   ws.columns = [
@@ -5847,21 +5853,7 @@ export async function downloadMonthlyRegisterExcel(rows, daysInMonth, monthKey, 
     ...summaryCellsForRow(row),
   ]);
   const footer = computeRegisterSummaryFooter(rows);
-  data.push([
-    "Total",
-    "",
-    "",
-    "",
-    "",
-    "",
-    ...Array(daysInMonth).fill(""),
-    footer.leave,
-    footer.weekoff,
-    footer.appliedWo,
-    footer.nhph,
-    footer.ot,
-    footer.totalPresent,
-  ]);
+  data.push(["Total", "", "", "", "", "", ...Array(daysInMonth).fill(""), ...summaryFooterCells(footer)]);
   const ws = XLSX.utils.aoa_to_sheet([header, ...data]);
   rows.forEach((row, rowIdx) => {
     const dayRemarks = row.dayRemarks || {};
