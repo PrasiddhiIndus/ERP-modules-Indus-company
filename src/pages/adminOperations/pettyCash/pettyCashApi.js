@@ -193,6 +193,30 @@ export async function listVouchersBetween(fromIso, toIso, maxRows = 20000) {
 }
 
 /**
+ * Full voucher rows for Daily Expense Entry (searchable list).
+ * Date range is inclusive on expense_date; newest first.
+ */
+export async function listExpenseEntries({ fromIso, toIso, maxRows = 20000 } = {}) {
+  const PAGE = 1000;
+  const out = [];
+  for (let start = 0; start < maxRows; start += PAGE) {
+    let q = supabase
+      .from("petty_cash_voucher")
+      .select(VOUCHER_SELECT)
+      .order("expense_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .range(start, start + PAGE - 1);
+    if (fromIso) q = q.gte("expense_date", fromIso);
+    if (toIso) q = q.lte("expense_date", toIso);
+    const { data, error } = await q;
+    if (error) throw new Error(pettyCashErrorMessage(error, "Could not load expenses."));
+    out.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
+}
+
+/**
  * Create a voucher, then upload optional files to Cloudflare R2 and persist attachment metadata.
  * @param {{ expenseDate, paymentMode, overheadCategoryId, expenseCategoryName, description, amount, paidTo, remarks, files?: File[] }} input
  */
@@ -251,8 +275,82 @@ export async function createVoucher(input) {
   return data;
 }
 
+/**
+ * Update an existing voucher (master managers only — enforced by RLS).
+ * voucher_no / created_by / created_at stay fixed in the database.
+ * New files are appended to attachments; existing attachment metadata is kept.
+ */
+export async function updateVoucher(id, input) {
+  const voucherId = Number(id);
+  if (!Number.isFinite(voucherId)) throw new Error("Invalid expense.");
+
+  const { data: existing, error: loadErr } = await supabase
+    .from("petty_cash_voucher")
+    .select(VOUCHER_SELECT)
+    .eq("id", voucherId)
+    .maybeSingle();
+  if (loadErr) throw new Error(pettyCashErrorMessage(loadErr, "Could not load the expense."));
+  if (!existing) throw new Error("Expense not found.");
+
+  const { data, error } = await supabase
+    .from("petty_cash_voucher")
+    .update({
+      expense_date: input.expenseDate,
+      payment_mode: input.paymentMode,
+      overhead_category_id: input.overheadCategoryId,
+      expense_category_name: cleanName(input.expenseCategoryName),
+      description: String(input.description || "").trim(),
+      amount: Number(input.amount),
+      paid_to: String(input.paidTo || "").trim(),
+      remarks: String(input.remarks || "").trim() || null,
+    })
+    .eq("id", voucherId)
+    .select(VOUCHER_SELECT)
+    .single();
+  if (error) throw new Error(pettyCashErrorMessage(error, "Could not update the expense."));
+
+  const files = Array.isArray(input.files) ? input.files.filter(Boolean) : [];
+  if (files.length) {
+    const prev = Array.isArray(existing.attachments) ? [...existing.attachments] : [];
+    const attachments = [...prev];
+    const failures = [];
+    for (const file of files) {
+      try {
+        const uploaded = await uploadPettyCashFileToR2({ file, voucherId });
+        attachments.push({
+          objectKey: uploaded.objectKey,
+          fileName: uploaded.fileName || file.name,
+          contentType: uploaded.contentType || file.type || null,
+        });
+      } catch (uploadErr) {
+        failures.push(file.name || "file");
+        console.warn("Petty cash attachment upload failed:", uploadErr?.message || uploadErr);
+      }
+    }
+    if (attachments.length !== prev.length) {
+      const { error: attErr } = await supabase
+        .from("petty_cash_voucher")
+        .update({ attachments })
+        .eq("id", voucherId);
+      if (attErr) {
+        throw new Error(
+          pettyCashErrorMessage(attErr, "Expense updated, but attachment details could not be stored.")
+        );
+      }
+      data.attachments = attachments;
+    }
+    if (failures.length) {
+      data.attachmentWarning = `Expense updated, but ${failures.length} file${failures.length === 1 ? "" : "s"} could not be uploaded (${failures.join(", ")}).`;
+    }
+  }
+
+  await refreshPettyCashMasters();
+  return data;
+}
+
 export const formatInr = (n) =>
   `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 
 export const formatDate = (value) => {
   if (!value) return "—";
