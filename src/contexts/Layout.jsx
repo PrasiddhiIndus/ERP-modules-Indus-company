@@ -1758,7 +1758,7 @@ const Layout = () => {
               {(maintenanceOpen || isRail) && (
                 <div data-title="Maintenance (M&M)" className="rail-flyout ml-5 mt-1 space-y-0.5 border-l border-sidebar-border pl-2">
                   {canSub("maintenance.dashboard") && (
-                  <NavLink to="/app/maintenance" className={subNavClass}>
+                  <NavLink to="/app/maintenance" end className={subNavClass}>
                     <BarChart3 className="w-4 h-4 shrink-0 text-sidebar-accent" />
                     <span className="type-meta type-truncate min-w-0 flex-1 text-left">Maintenance Dashboard</span>
                   </NavLink>
@@ -2536,6 +2536,8 @@ const Layout = () => {
               ? "erp-app-shell relative flex flex-col flex-1 min-h-0 overflow-hidden p-0"
               : pathname.startsWith("/app/software-subscriptions-reminders")
               ? "erp-app-shell erp-workspace-glow flex-1 overflow-y-auto px-3 py-4 sm:px-4 sm:py-5"
+              : pathname === "/app/maintenance" || pathname === "/app/maintenance/"
+              ? "erp-app-shell erp-workspace-glow flex-1 overflow-y-auto px-2 py-2 sm:px-3 sm:py-3"
               : "erp-app-shell erp-workspace-glow flex-1 overflow-y-auto px-5 py-5 sm:px-8 sm:py-7"
           }
         >
