@@ -12,6 +12,7 @@ import {
 } from "../../../lib/pettyCashR2";
 import { usePettyCashAccess } from "./pettyCashAccess";
 import {
+  activeVendors,
   createVoucher,
   formatDate,
   formatInr,
@@ -44,7 +45,7 @@ function validate(f) {
   const amt = Number(f.amount);
   if (!f.amount || !Number.isFinite(amt) || amt <= 0) e.amount = "Enter a valid amount greater than 0";
   else if (!/^\d+(\.\d{1,2})?$/.test(String(f.amount).trim())) e.amount = "Use at most 2 decimal places";
-  if (!String(f.paidTo).trim()) e.paidTo = "Vendor name is required";
+  if (!String(f.paidTo).trim()) e.paidTo = "Select a vendor";
   return e;
 }
 
@@ -143,7 +144,8 @@ function AttachmentPicker({ files, onChange, disabled }) {
 
 export default function DailyExpenseEntryPage() {
   const { canManageMasters } = usePettyCashAccess();
-  const { overheads, loaded, error: mastersError } = usePettyCashMasters();
+  const { overheads, vendors, loaded, error: mastersError } = usePettyCashMasters();
+  const vendorOptions = useMemo(() => activeVendors(vendors), [vendors]);
 
   const [form, setForm] = useState(blankForm);
   const [files, setFiles] = useState([]);
@@ -165,12 +167,17 @@ export default function DailyExpenseEntryPage() {
   useEffect(() => {
     if (!loaded) return;
     setForm((f) => {
+      let next = f;
       if (f.overheadCategoryId && !overheads.some((o) => String(o.id) === f.overheadCategoryId)) {
-        return { ...f, overheadCategoryId: "" };
+        next = { ...next, overheadCategoryId: "" };
       }
-      return f;
+      // Dropdown only lists active vendors; clear selection if it was deactivated/removed.
+      if (f.paidTo && !vendorOptions.some((v) => v.name === f.paidTo)) {
+        next = { ...next, paidTo: "" };
+      }
+      return next;
     });
-  }, [loaded, overheads]);
+  }, [loaded, overheads, vendorOptions]);
 
   const set = (key) => (e) => {
     const value = e?.target ? e.target.value : e;
@@ -212,23 +219,24 @@ export default function DailyExpenseEntryPage() {
   const enteredToday = useMemo(() => (recent || []).filter((v) => istDate(v.created_at) === today), [recent, today]);
   const enteredTodayTotal = enteredToday.reduce((a, v) => a + (Number(v.amount) || 0), 0);
 
-  const noMasters = loaded && !overheads.length;
+  const noOverheads = loaded && !overheads.length;
+  const noVendors = loaded && !vendorOptions.length;
 
   return (
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(300px,1fr)]">
       <Panel title="New petty cash expense" subtitle={<>Fields marked <span className="text-critical">*</span> are required</>}>
         {mastersError ? <InlineAlert tone="error" className="mb-4">{mastersError}</InlineAlert> : null}
-        {noMasters ? (
+        {noOverheads ? (
           <EmptyState
             title="No overhead categories yet"
-            message="Expenses are recorded against an overhead category. Set them up in the Overhead Master first."
+            message="Expenses are recorded against an overhead category. Set them up in Overhead & Vendor Master first."
             action={
               canManageMasters ? (
                 <Link
                   to={`${PETTY_CASH_APP_PATH}/masters`}
                   className="erp-btn-primary inline-flex h-9 items-center rounded-control px-4 text-[13px] font-medium"
                 >
-                  Open Overhead Master
+                  Open Overhead & Vendor Master
                 </Link>
               ) : (
                 <p className="text-[13px] text-ink-muted">Ask a Petty Cash master manager to add them.</p>
@@ -313,15 +321,31 @@ export default function DailyExpenseEntryPage() {
                   />
                 </div>
               </FormField>
-              <FormField label="Paid To / Vendor Name" required error={errors.paidTo} htmlFor="pc-vendor">
-                <input
+              <FormField
+                label="Paid To / Vendor Name"
+                required
+                error={errors.paidTo}
+                hint={
+                  noVendors
+                    ? "Add vendors in Overhead & Vendor Master"
+                    : "From Overhead & Vendor Master"
+                }
+                htmlFor="pc-vendor"
+              >
+                <select
                   id="pc-vendor"
                   value={form.paidTo}
-                  maxLength={120}
                   onChange={set("paidTo")}
-                  placeholder="Vendor or person"
+                  disabled={noVendors}
                   className={input("paidTo")}
-                />
+                >
+                  <option value="">{noVendors ? "No vendors yet" : "Select vendor"}</option>
+                  {vendorOptions.map((v) => (
+                    <option key={v.id} value={v.name}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
               </FormField>
             </div>
             <FormField label="Remarks" htmlFor="pc-remarks">
@@ -395,6 +419,7 @@ export default function DailyExpenseEntryPage() {
         <Panel title="Entry guidelines">
           <ul className="list-disc space-y-2 pl-5 text-[13px] leading-relaxed text-ink-secondary">
             <li>Choose the overhead category, then type the expense category for this voucher.</li>
+            <li>Select Paid To from vendors maintained in Overhead & Vendor Master (new vendors appear here automatically).</li>
             <li>Attach receipts or bills when available — files are stored in Cloudflare.</li>
             <li>Submitted vouchers are locked and can only be changed by a Petty Cash master manager.</li>
           </ul>
