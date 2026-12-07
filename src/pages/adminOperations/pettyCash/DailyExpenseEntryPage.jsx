@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { FileText, Pencil, Plus, RotateCcw, Send, Upload, X } from "lucide-react";
+import { Download, Eye, FileText, Pencil, Plus, RotateCcw, Send, Trash2, Upload, X } from "lucide-react";
 import FormDateInput from "../../../components/FormDateInput";
 import {
   DenseTable,
@@ -18,6 +18,7 @@ import {
   TinyInput,
   TinySelect,
 } from "../../../components/erpUi";
+import { confirmDialog } from "../../../lib/dialog";
 import toast from "../../../lib/toast";
 import { PETTY_CASH_APP_PATH } from "../../../config/roles";
 import {
@@ -35,6 +36,7 @@ import {
   formatInr,
   listExpenseEntries,
   PAYMENT_MODES,
+  removeVoucherAttachment,
   todayIst,
   updateVoucher,
   usePettyCashMasters,
@@ -469,9 +471,18 @@ export default function DailyExpenseEntryPage() {
         overheads={overheads}
         vendorOptions={vendorOptions}
         ohName={ohName}
-        onSaved={async (updated) => {
+        onSaved={(updated) => {
+          if (!updated?.id) return;
           setDetail(updated);
-          await loadList();
+          // Patch the open register in place — avoid a full re-fetch after every edit.
+          setRows((prev) => {
+            if (!prev) return prev;
+            const idx = prev.findIndex((r) => r.id === updated.id);
+            if (idx < 0) return [updated, ...prev];
+            const next = prev.slice();
+            next[idx] = { ...prev[idx], ...updated };
+            return next;
+          });
         }}
       />
     </div>
@@ -737,38 +748,119 @@ function NewExpenseModal({
   );
 }
 
-function AttachmentLinks({ attachments }) {
+/** Existing bill/receipt actions. View opens inline; Download uses Content-Disposition attachment. */
+function AttachmentLinks({
+  attachments,
+  allowDownload = false,
+  allowRemove = false,
+  voucherId = null,
+  disabled = false,
+  onRemoved,
+}) {
   const list = Array.isArray(attachments) ? attachments : [];
+  const [busyKey, setBusyKey] = useState(null);
   if (!list.length) return <span className="text-ink-muted">None</span>;
 
-  const open = async (att) => {
+  const actionsLocked = disabled || Boolean(busyKey);
+
+  const openAttachment = async (att, { download }) => {
+    const label = fileLabelFromPettyCashAttachment(att);
+    const objectKey = typeof att === "string" ? att : att.objectKey;
+    const busy = `${objectKey || label}:${download ? "dl" : "view"}`;
+    setBusyKey(busy);
     try {
-      const key = typeof att === "string" ? att : att.objectKey;
-      const url = await presignPettyCashR2Get(key, {
-        download: false,
-        fileName: fileLabelFromPettyCashAttachment(att),
-      });
-      window.open(url, "_blank", "noopener,noreferrer");
+      const url = await presignPettyCashR2Get(objectKey, { download, fileName: label });
+      if (download) {
+        const a = document.createElement("a");
+        a.href = url;
+        a.rel = "noopener noreferrer";
+        a.download = label;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
     } catch (err) {
-      toast.error("Could not open file", err.message);
+      toast.error(download ? "Could not download file" : "Could not open file", err.message);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const removeAttachment = async (att) => {
+    if (!allowRemove || !voucherId || disabled) return;
+    const label = fileLabelFromPettyCashAttachment(att);
+    const objectKey = typeof att === "string" ? att : att.objectKey;
+    const ok = await confirmDialog({
+      title: "Remove attachment?",
+      message: `"${label}" will be removed from this expense only. This cannot be undone.`,
+      confirmLabel: "Remove",
+      tone: "danger",
+    });
+    if (!ok) return;
+    const busy = `${objectKey || label}:rm`;
+    setBusyKey(busy);
+    try {
+      const updated = await removeVoucherAttachment(voucherId, objectKey);
+      toast.success("Attachment removed", label);
+      onRemoved?.(updated);
+    } catch (err) {
+      toast.error("Could not remove attachment", err.message);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   return (
-    <ul className="space-y-1">
+    <ul className="divide-y divide-divider rounded-lg border border-border">
       {list.map((att, i) => {
         const label = fileLabelFromPettyCashAttachment(att);
-        const key = typeof att === "string" ? att : att.objectKey || label;
+        const objectKey = typeof att === "string" ? att : att.objectKey || label;
+        const viewBusy = busyKey === `${objectKey}:view`;
+        const dlBusy = busyKey === `${objectKey}:dl`;
+        const rmBusy = busyKey === `${objectKey}:rm`;
         return (
-          <li key={`${key}-${i}`}>
-            <button
-              type="button"
-              onClick={() => open(att)}
-              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-accent hover:underline"
-            >
-              <FileText className="h-3.5 w-3.5" />
-              {label}
-            </button>
+          <li key={`${objectKey}-${i}`} className="flex flex-wrap items-center gap-2 px-3 py-2">
+            <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px] text-ink">
+              <FileText className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+              <span className="truncate" title={label}>
+                {label}
+              </span>
+            </span>
+            <span className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                disabled={actionsLocked}
+                onClick={() => openAttachment(att, { download: false })}
+                className="inline-flex h-7 items-center gap-1 rounded-control border border-border bg-surface px-2 text-[11.5px] font-medium text-ink hover:bg-surface-sunken disabled:opacity-50"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                {viewBusy ? "Opening…" : "View"}
+              </button>
+              {allowDownload ? (
+                <button
+                  type="button"
+                  disabled={actionsLocked}
+                  onClick={() => openAttachment(att, { download: true })}
+                  className="inline-flex h-7 items-center gap-1 rounded-control border border-border bg-surface px-2 text-[11.5px] font-medium text-ink hover:bg-surface-sunken disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {dlBusy ? "…" : "Download"}
+                </button>
+              ) : null}
+              {allowRemove ? (
+                <button
+                  type="button"
+                  disabled={actionsLocked}
+                  onClick={() => removeAttachment(att)}
+                  className="inline-flex h-7 items-center gap-1 rounded-control border border-critical-border bg-critical-soft px-2 text-[11.5px] font-medium text-critical hover:bg-critical hover:text-white disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {rmBusy ? "Removing…" : "Remove"}
+                </button>
+              ) : null}
+            </span>
           </li>
         );
       })}
@@ -785,6 +877,8 @@ function ExpenseDetailDrawer({ voucher, onClose, canEdit, overheads, vendorOptio
   const [saving, setSaving] = useState(false);
   const today = todayIst();
 
+  // Reset edit state when opening a different expense — not when the same row is patched
+  // (e.g. after removing an attachment), so the user stays in Edit mode.
   useEffect(() => {
     if (!voucher) {
       setEditing(false);
@@ -798,7 +892,7 @@ function ExpenseDetailDrawer({ voucher, onClose, canEdit, overheads, vendorOptio
     setForm(formFromVoucher(voucher));
     setFiles([]);
     setErrors({});
-  }, [voucher]);
+  }, [voucher?.id]);
 
   const vendorSelectOptions = useMemo(() => {
     const list = [...(vendorOptions || [])];
@@ -841,7 +935,7 @@ function ExpenseDetailDrawer({ voucher, onClose, canEdit, overheads, vendorOptio
       if (updated?.attachmentWarning) toast.warning(updated.attachmentWarning);
       setEditing(false);
       setFiles([]);
-      await onSaved?.(updated);
+      onSaved?.(updated);
     } catch (ex) {
       toast.error("Could not update expense", ex.message);
     } finally {
@@ -964,7 +1058,14 @@ function ExpenseDetailDrawer({ voucher, onClose, canEdit, overheads, vendorOptio
           </FormField>
           <div className="space-y-2">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Existing attachments</p>
-            <AttachmentLinks attachments={voucher.attachments} />
+            <AttachmentLinks
+              attachments={voucher.attachments}
+              allowDownload={false}
+              allowRemove
+              voucherId={voucher.id}
+              disabled={saving}
+              onRemoved={(updated) => onSaved?.(updated)}
+            />
           </div>
           <FormField label="Add attachments" hint="Optional — new files are added to this expense" htmlFor="pc-edit-files">
             <AttachmentPicker files={files} onChange={setFiles} disabled={saving} />
@@ -1011,7 +1112,7 @@ function ExpenseDetailDrawer({ voucher, onClose, canEdit, overheads, vendorOptio
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Attachments</p>
             <div className="mt-1">
-              <AttachmentLinks attachments={voucher.attachments} />
+              <AttachmentLinks attachments={voucher.attachments} allowDownload />
             </div>
           </div>
         </div>

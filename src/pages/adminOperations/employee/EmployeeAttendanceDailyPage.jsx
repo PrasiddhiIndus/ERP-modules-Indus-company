@@ -133,6 +133,7 @@ const SUMMARY_COLUMNS = [
   { key: "nhph", label: "NH/PH", field: "nhph", decimals: true },
   { key: "ot", label: "OT", field: "ot" },
   { key: "wfh", label: "WFH", field: "wfh", decimals: true },
+  { key: "lwp", label: "LWP", field: "lwp", decimals: true },
   { key: "totalPresent", label: "Total present", field: "totalPresent" },
 ];
 
