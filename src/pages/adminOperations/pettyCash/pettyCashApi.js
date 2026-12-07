@@ -1,8 +1,8 @@
 /**
- * Petty Cash data layer: overhead categories, vouchers, and R2 attachment metadata.
+ * Petty Cash data layer: overhead categories, vendors, vouchers, and R2 attachment metadata.
  *
  * One in-memory store is shared by every Petty Cash screen, so a change made in the
- * Overhead Master shows up straight away in Daily Expense Entry (same tab), and each
+ * Overhead & Vendor Master shows up straight away in Daily Expense Entry (same tab), and each
  * screen also reloads when it mounts or the window regains focus.
  */
 import { useEffect, useSyncExternalStore } from "react";
@@ -11,6 +11,7 @@ import { uploadPettyCashFileToR2 } from "../../../lib/pettyCashR2";
 
 const EMPTY = Object.freeze({
   overheads: [],
+  vendors: [],
   usage: {},
   loading: true,
   loaded: false,
@@ -41,6 +42,7 @@ export function pettyCashErrorMessage(error, fallback = "Something went wrong. P
   if (code === "P0001" && msg) return msg;
   if (code === "23505") {
     if (msg.includes("uq_overhead_category_name")) return "An overhead category with this name already exists.";
+    if (msg.includes("uq_petty_cash_vendor_name")) return "A vendor with this name already exists.";
     return "This record already exists.";
   }
   if (code === "23503") return "This record is still in use and cannot be removed.";
@@ -51,11 +53,12 @@ export function pettyCashErrorMessage(error, fallback = "Something went wrong. P
 }
 
 async function fetchAll() {
-  const [oh, us] = await Promise.all([
+  const [oh, vd, us] = await Promise.all([
     supabase.from("overhead_category").select("id, name, code, created_at").order("name"),
+    supabase.from("petty_cash_vendor").select("id, name, is_active, created_at").order("name"),
     supabase.from("overhead_category_usage").select("overhead_category_id, voucher_count, spent_this_month"),
   ]);
-  const err = oh.error || us.error;
+  const err = oh.error || vd.error || us.error;
   if (err) throw err;
   const usage = {};
   for (const row of us.data || []) {
@@ -64,7 +67,7 @@ async function fetchAll() {
       spentThisMonth: Number(row.spent_this_month) || 0,
     };
   }
-  return { overheads: oh.data || [], usage };
+  return { overheads: oh.data || [], vendors: vd.data || [], usage };
 }
 
 /** Reload masters + usage. Concurrent callers share one request. */
@@ -122,6 +125,32 @@ export function previewNextOverheadCode(overheads) {
     return n ? Math.max(m, Number(n[1])) : m;
   }, 0);
   return `OH-${String(max + 1).padStart(3, "0")}`;
+}
+
+// ---------------------------------------------------------------------------
+// Vendors (Overhead & Vendor Master → Paid To dropdown)
+// ---------------------------------------------------------------------------
+
+export function createVendor(name) {
+  return run(
+    supabase.from("petty_cash_vendor").insert({ name: cleanName(name), is_active: true }).select().single()
+  );
+}
+
+export function updateVendor(id, { name, isActive }) {
+  const patch = {};
+  if (name != null) patch.name = cleanName(name);
+  if (isActive != null) patch.is_active = Boolean(isActive);
+  return run(supabase.from("petty_cash_vendor").update(patch).eq("id", id).select().single());
+}
+
+export function deleteVendor(id) {
+  return run(supabase.from("petty_cash_vendor").delete().eq("id", id));
+}
+
+/** Active vendors for Daily Expense Entry (name is copied onto voucher.paid_to). */
+export function activeVendors(vendors) {
+  return (vendors || []).filter((v) => v.is_active !== false);
 }
 
 // ---------------------------------------------------------------------------

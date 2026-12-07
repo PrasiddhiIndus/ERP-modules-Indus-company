@@ -7,7 +7,7 @@
  * Explicit-only: the Admin module, Admin team and Admin role do NOT grant Petty Cash.
  * Super Admin / Super Admin Pro keep full access. Everyone else needs a User Management tick:
  *   "Petty Cash" (admin.petty-cash)                                       → open Petty Cash, enter expenses, read masters
- *   "Manage Overhead & Expense Masters" (admin.petty-cash.manage-masters) → also add / edit / delete overheads
+ *   "Manage Overhead & Vendor Masters" (admin.petty-cash.manage-masters) → also add / edit / delete overheads and vendors
  * Route access uses the same rule via isPathAllowed / getAccessibleSubModulePaths in config/roles.js.
  */
 import {
