@@ -685,6 +685,9 @@ function mergeLmsAndAdminLeaveRows(lmsRows, adminRows) {
       status: resolveInboxDisplayStatus(leaveStatusFieldsFromRow(row), null),
       overall_status: normalizeWorkflowStatus(row.overall_status) || null,
       leave_type_code: leaveTypeCodeFromRow(row),
+      request_kind: row.request_kind || "leave",
+      regularises_register_date: row.regularises_register_date || null,
+      source_leave_request_id: row.source_leave_request_id || null,
       approver_name: firstNonEmpty(row.approver_name, row.l2_action_by_name, row.l1_action_by_name),
       decided_at: row.decided_at || row.l2_action_at || row.l1_action_at || null,
       _admin_status: row.status,
@@ -727,6 +730,11 @@ function mergeLmsAndAdminLeaveRows(lmsRows, adminRows) {
       ...row,
       ...existing,
       leave_type_code: leaveTypeCodeFromRow(existing) || leaveTypeCodeFromRow(row),
+      request_kind: existing.request_kind || row.request_kind || "leave",
+      regularises_register_date:
+        existing.regularises_register_date || row.regularises_register_date || null,
+      source_leave_request_id:
+        existing.source_leave_request_id || row.source_leave_request_id || null,
       reason: existing.reason || row.reason || "",
       // Indus One owns reschedule: prefer LMS from/to/days over a stale admin mirror.
       from_date: row.from_date || existing.from_date,
@@ -1006,10 +1014,36 @@ export async function fetchLeaveRequests(opts = {}) {
     page = 1,
     pageSize = PAGE_SIZE_DEFAULT,
     forceRefresh = false,
+    /** e.g. ['lwp_regularisation'] — omit from Leave Approvals; LWP tab loads them separately */
+    excludeRequestKinds = [],
+    /** e.g. ['lwp_regularisation'] — only these kinds (LWP Approvals Requested/Approved) */
+    includeRequestKinds = [],
   } = opts;
 
   const { lmsRows, adminRows } = await loadLeaveInboxSourceRows({ force: forceRefresh });
   let merged = mergeLmsAndAdminLeaveRows(lmsRows, adminRows);
+
+  const excludeKinds = new Set(
+    (Array.isArray(excludeRequestKinds) ? excludeRequestKinds : [])
+      .map((k) => String(k || "").trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const includeKinds = new Set(
+    (Array.isArray(includeRequestKinds) ? includeRequestKinds : [])
+      .map((k) => String(k || "").trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (excludeKinds.size) {
+    merged = merged.filter(
+      (row) => !excludeKinds.has(String(row?.request_kind || "leave").trim().toLowerCase())
+    );
+  }
+  if (includeKinds.size) {
+    merged = merged.filter((row) =>
+      includeKinds.has(String(row?.request_kind || "leave").trim().toLowerCase())
+    );
+  }
+
   const statusCounts = countInboxStatuses(merged);
 
   const needle = empSearch.trim();

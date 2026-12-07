@@ -8,6 +8,7 @@ import {
   filterPresentRegisterRowsRespectingMarks,
   filterUpsertsRespectingManualPriority,
   isLeaveMarkSource,
+  isLwpRegularisationMarkSource,
   isManualMarkSource,
   isPunchMarkSource,
   isRegisterTourCompositeMark,
@@ -24,6 +25,8 @@ import {
 
 export {
   isWfhMarkSource,
+  isLeaveMarkSource,
+  isLwpRegularisationMarkSource,
   isRegisterWfhLeaveCompositeMark,
   isRegisterTourCompositeMark,
   REGISTER_TOUR_COMPOSITE_MARKS,
@@ -63,6 +66,15 @@ export function isPurplePresentPunch(punch = {}, { employeeCode = null, departme
 export const REGISTER_MARK_SOURCE_AUTO_WO = "auto_wo";
 export const REGISTER_MARK_SOURCE_AUTO_HOLIDAY = "auto_holiday";
 export const REGISTER_MARK_SOURCE_TOUR = "tour";
+/** Converted LWP → paid leave (Indus One regularisation); distinct cell colour. */
+export const REGISTER_MARK_SOURCE_LWP_REG = "lwp_regularisation";
+
+/** Teal palette for regularised LWP days (still shows PL/SL/CL/CO text). */
+export const REGISTER_LWP_REGULARISED_CELL_COLORS = {
+  bg: "#0f766e",
+  border: "#115e59",
+  text: "white",
+};
 
 /**
  * Departments that work on 3rd Saturday — no auto WO for that day
@@ -1008,6 +1020,14 @@ export function registerPresentDaySummaryCreditForCell(mark, ctx = {}) {
     const iso = registerDateFromDay(monthKeyFromParts(year, month), day);
     if (iso && isRegisterDayBeforeJoining(iso, dateOfJoining)) return 0;
   }
+  // Salary payroll: regularised LWP days are paid as next-month arrears, not in M's P.Days
+  // (avoids double pay when the original LWP month was already short).
+  if (
+    ctx.excludeLwpRegularisationFromPresent &&
+    isLwpRegularisationMarkSource(ctx.markSource)
+  ) {
+    return 0;
+  }
   // Single-punch sky-blue P: 0 Total present / attendance credit (start month onward).
   if (isRegisterSinglePunchBluePresent(mark, ctx)) return 0;
   if (isCoOnWoNhPhDate(mark, ctx)) return 0;
@@ -1535,10 +1555,34 @@ export const REGISTER_MARK_CELL_COLORS = {
 
 export function resolveRegisterMarkCellColors(
   mark,
-  { purplePresent = false, podPresentGreen = false } = {}
+  { purplePresent = false, podPresentGreen = false, lwpRegularised = false } = {}
 ) {
   const m = String(mark ?? "").trim();
   if (!m) return null;
+  // Regularised LWP days keep the leave/present letter but use a distinct teal.
+  if (lwpRegularised) {
+    const base = (() => {
+      if (isRegisterPodPunchCombinedMark(m) || isRegisterCoPunchCombinedMark(m)) {
+        return REGISTER_MARK_CELL_COLORS[m];
+      }
+      const halfDay = canonicalRegisterCompositeMark(m);
+      if (halfDay) return REGISTER_MARK_CELL_COLORS[halfDay];
+      if (REGISTER_MARK_CELL_COLORS[m]) return REGISTER_MARK_CELL_COLORS[m];
+      if (REGISTER_LEAVE_RED_CELL_MARKS.has(m)) return REGISTER_MARK_CELL_COLORS.L;
+      return null;
+    })();
+    if (base?.diagonal) {
+      return {
+        ...base,
+        topLeft: REGISTER_LWP_REGULARISED_CELL_COLORS.bg,
+        bottomRight: REGISTER_LWP_REGULARISED_CELL_COLORS.bg,
+        bg: REGISTER_LWP_REGULARISED_CELL_COLORS.bg,
+        border: REGISTER_LWP_REGULARISED_CELL_COLORS.border,
+        text: "white",
+      };
+    }
+    return { ...REGISTER_LWP_REGULARISED_CELL_COLORS };
+  }
   if (isRegisterPodPunchCombinedMark(m) || isRegisterCoPunchCombinedMark(m)) {
     return REGISTER_MARK_CELL_COLORS[m];
   }
@@ -5367,6 +5411,8 @@ export async function fetchMonthlyRegisterPayrollTotals(supabase, monthValue, { 
     month: monthMeta.month,
     holidayDates: holidaySet,
     markSources: manualMarks.markSources || {},
+    // Payroll uses this path: regularised LWP is paid via next-month Unpaid/Paid arrears.
+    excludeLwpRegularisationFromPresent: true,
     punchByEmpDate: buildPunchLookupByEmpDate(punches),
   });
 
@@ -5423,7 +5469,14 @@ export function computeEmployeeRegisterSummary(
   row,
   manualMarksForEmp = {},
   daysInMonth,
-  { year, month, holidayDates = null, markSourcesForEmp = null, punchByEmpDate = null } = {}
+  {
+    year,
+    month,
+    holidayDates = null,
+    markSourcesForEmp = null,
+    excludeLwpRegularisationFromPresent = false,
+    punchByEmpDate = null,
+  } = {}
 ) {
   const summary = { leave: 0, weekoff: 0, appliedWo: 0, nhph: 0, ot: 0, wfh: 0, lwp: 0, totalPresent: 0 };
   const excludeOffDayWork = isOffDayWorkExcludedFromPresentMonth(year, month);
@@ -5448,6 +5501,7 @@ export function computeEmployeeRegisterSummary(
       holidayDates,
       dateOfJoining,
       markSource: markSourcesForEmp?.[day] ?? markSourcesForEmp?.[String(day)] ?? null,
+      excludeLwpRegularisationFromPresent,
       punchCount,
     };
     const presentMark = excludeOffDayWork
@@ -5470,7 +5524,14 @@ export function attachRegisterRowSummaries(
   rows,
   manualMarks,
   daysInMonth,
-  { year, month, holidayDates = null, markSources = null, punchByEmpDate = null } = {}
+  {
+    year,
+    month,
+    holidayDates = null,
+    markSources = null,
+    excludeLwpRegularisationFromPresent = false,
+    punchByEmpDate = null,
+  } = {}
 ) {
   return rows.map((row) => ({
     ...row,
@@ -5479,6 +5540,7 @@ export function attachRegisterRowSummaries(
       month,
       holidayDates,
       markSourcesForEmp: markSources?.[row.empCode] || null,
+      excludeLwpRegularisationFromPresent,
       punchByEmpDate,
     }),
   }));

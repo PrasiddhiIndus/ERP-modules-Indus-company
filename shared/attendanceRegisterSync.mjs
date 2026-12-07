@@ -236,8 +236,15 @@ export function isManualMarkSource(markSource) {
 }
 
 export function isLeaveMarkSource(markSource, leaveRequestId) {
+  const src = String(markSource ?? '').trim().toLowerCase();
+  if (src === 'lwp_regularisation') return true;
   if (leaveRequestId) return true;
-  return String(markSource ?? '').trim().toLowerCase() === 'leave';
+  return src === 'leave';
+}
+
+/** Approved Indus One convert-LWP → paid leave (distinct register colour + salary arrears). */
+export function isLwpRegularisationMarkSource(markSource) {
+  return String(markSource ?? '').trim().toLowerCase() === 'lwp_regularisation';
 }
 
 export function isTourMarkSource(markSource, tourRequestId) {

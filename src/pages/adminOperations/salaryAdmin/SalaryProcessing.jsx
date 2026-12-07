@@ -857,7 +857,10 @@ function EmployeeSalaryDetailPage({
               />
             </StatementAmt>
           </StatementRow>
-          <StatementRow label="Unpaid / paid" hint="Leave unpaid or extra paid days">
+          <StatementRow
+            label="Unpaid / paid"
+            hint="Includes LWP regularisation arrears (company owes) from Indus One"
+          >
             <span className="hidden sm:block" />
             <StatementAmt>
               <input
