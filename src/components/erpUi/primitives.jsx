@@ -116,13 +116,13 @@ export const KpiTile = ({ label, value, sub, onClick, tone = "border-border/80" 
   <button
     type="button"
     onClick={onClick}
-    className={`erp-kpi-tile text-left w-full rounded-card border ${tone} bg-gradient-to-br from-surface via-surface to-accent-soft/30 shadow-card pl-5 pr-4 py-3.5 transition-[border-color,box-shadow,transform] duration-theme ease-theme ${
+    className={`erp-kpi-tile text-left w-full min-w-0 rounded-card border ${tone} bg-gradient-to-br from-surface via-surface to-accent-soft/30 shadow-card pl-5 pr-4 py-3.5 transition-[border-color,box-shadow,transform] duration-theme ease-theme ${
       onClick ? "cursor-pointer hover:border-accent-border hover:shadow-card-hover hover:-translate-y-0.5" : ""
     }`}
   >
-    <p className="type-mono-caption text-ink-muted">{label}</p>
-    <p className="type-figure text-ink-strong mt-1.5 tracking-tight">{value}</p>
-    {sub && <p className="type-meta text-ink-secondary mt-1.5">{sub}</p>}
+    <p className="type-mono-caption text-ink-muted break-words">{label}</p>
+    <p className="type-figure text-ink-strong mt-1.5 tracking-tight break-words">{value}</p>
+    {sub && <p className="type-meta text-ink-secondary mt-1.5 break-words">{sub}</p>}
   </button>
 );
 
@@ -133,7 +133,7 @@ export const FilterBar = ({ children }) => (
 );
 
 const DEFAULT_FROZEN_COLUMN_WIDTHS = [88, 104, 180, 132];
-const SERIAL_COLUMN_WIDTH = 44;
+const SERIAL_COLUMN_WIDTH = 56;
 
 function renderDenseCell(col, row, rowIndex) {
   if (col.key === "__sn") return resolveSerialCellValue(col, rowIndex);
@@ -247,7 +247,9 @@ function FreezePaneDenseTable({
               <div
                 key={c.key}
                 title={c.headerTitle || c.label}
-                className={`box-border ${headPad} font-semibold text-left whitespace-nowrap overflow-hidden text-ellipsis shrink-0`}
+                className={`erp-dense-header-cell box-border ${headPad} text-left whitespace-nowrap overflow-hidden text-ellipsis shrink-0 ${
+                  c.key === "__sn" ? "text-center normal-case tracking-normal" : ""
+                }`}
                 style={{ width: widths[i], minWidth: widths[i], maxWidth: widths[i] }}
               >
                 {renderDenseHeader(c)}
@@ -259,7 +261,7 @@ function FreezePaneDenseTable({
               <div
                 key={c.key}
                 title={c.headerTitle || undefined}
-                className={`box-border ${headPad} font-semibold text-left whitespace-nowrap shrink-0 overflow-hidden text-ellipsis ${denseHeaderClassName(c)}`}
+                className={`erp-dense-header-cell box-border ${headPad} text-left whitespace-nowrap shrink-0 overflow-hidden text-ellipsis ${denseHeaderClassName(c)}`}
               >
                 {renderDenseHeader(c)}
               </div>
@@ -348,12 +350,14 @@ export const DenseTable = ({
   frozenColumnCount = 0,
   frozenColumnWidths = DEFAULT_FROZEN_COLUMN_WIDTHS,
   showSerialNumber = "auto",
-  serialLabel = "S.No",
+  serialLabel = "Sr.No.",
   serialOffset = 0,
   stickyHeader = false,
   scrollMaxHeight = "calc(100dvh - 22rem)",
   activeRowId = null,
   density = "compact",
+  /** `fixed` fills the card evenly; `auto` sizes to content (default). */
+  layout = "auto",
 }) => {
   const tableColumns = useMemo(
     () => resolveDenseTableColumns(columns, { showSerialNumber, serialLabel, serialOffset }),
@@ -363,6 +367,7 @@ export const DenseTable = ({
   const cellPad = comfortable ? "px-3 py-2.5" : "px-2 py-1.5";
   const headPad = comfortable ? "px-3 py-2.5" : "px-2 py-2";
   const textSize = comfortable ? "text-[12px] leading-snug" : "text-xs";
+  const fixedLayout = layout === "fixed";
 
   if (frozenColumnCount > 0) {
     return (
@@ -394,7 +399,7 @@ export const DenseTable = ({
       style={stickyHeader ? { maxHeight: scrollMaxHeight } : undefined}
     >
       <table
-        className={`w-max min-w-full ${textSize} ${
+        className={`${fixedLayout ? "w-full table-fixed" : "w-max min-w-full"} ${textSize} ${
           stickyHeader ? "border-collapse" : "border-separate border-spacing-0"
         }`}
       >
@@ -408,7 +413,9 @@ export const DenseTable = ({
               <th
                 key={c.key}
                 title={c.headerTitle || undefined}
-                className={`text-left font-semibold ${headPad} whitespace-nowrap bg-surface-sunken ${denseHeaderClassName(c)}`}
+                className={`erp-dense-header-cell text-left ${headPad} whitespace-nowrap bg-surface-sunken ${
+                  c.key === "__sn" ? "text-center normal-case tracking-normal" : ""
+                } ${denseHeaderClassName(c)}`}
               >
                 {renderDenseHeader(c)}
               </th>
