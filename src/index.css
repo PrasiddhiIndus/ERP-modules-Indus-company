@@ -435,6 +435,18 @@ main.erp-app-shell table:not(.erp-table-exempt) td {
   font-style: normal;
 }
 
+/* Serial column stays narrow; global 4.5rem min-width does not apply */
+main.erp-app-shell table:not(.erp-table-exempt) th.max-w-\[3\.25rem\],
+main.erp-app-shell table:not(.erp-table-exempt) td.max-w-\[3\.25rem\],
+main.erp-app-shell table:not(.erp-table-exempt) th.w-\[3\.25rem\],
+main.erp-app-shell table:not(.erp-table-exempt) td.w-\[3\.25rem\] {
+  min-width: 3.25rem !important;
+  max-width: 3.25rem !important;
+  width: 3.25rem !important;
+  padding-left: 0.35rem !important;
+  padding-right: 0.35rem !important;
+}
+
 main.erp-app-shell table:not(.erp-table-exempt) td.erp-numeric,
 main.erp-app-shell table:not(.erp-table-exempt) td[data-numeric='true'] {
   font-family: var(--font-mono);
@@ -557,6 +569,34 @@ input.erp-date-picker-overlay {
 
 main.erp-app-shell .erp-freeze-pane-sticky-header > div > div:first-child .erp-freeze-pane-frozen {
   background-color: var(--surface-sunken);
+}
+
+/* Freeze-pane header cells match billing / DenseTable <th> mono caption style */
+main.erp-app-shell .erp-dense-header-cell {
+  color: var(--text-caption) !important;
+  font-family: var(--font-mono) !important;
+  font-weight: 500 !important;
+  font-size: var(--type-mono-caption-size) !important;
+  letter-spacing: 0.1em !important;
+  text-transform: uppercase !important;
+  line-height: var(--leading-badge) !important;
+  font-variant-numeric: tabular-nums;
+  font-style: normal !important;
+  vertical-align: middle;
+}
+
+main.erp-app-shell .erp-dense-header-cell button {
+  color: inherit !important;
+  font: inherit !important;
+  letter-spacing: inherit !important;
+  text-transform: inherit !important;
+}
+
+/* Keep Sr.No readable — do not force uppercase on the serial column */
+main.erp-app-shell .erp-dense-header-cell.normal-case,
+main.erp-app-shell table:not(.erp-table-exempt) thead th.normal-case {
+  text-transform: none !important;
+  letter-spacing: 0.02em !important;
 }
 
 /* ─── Auth / login screens ─────────────────────────────────────────────── */

@@ -548,7 +548,7 @@ export default function LeadMaster() {
               frozenColumnCount={2}
               frozenColumnWidths={[200, 220]}
               serialOffset={(currentPage - 1) * ITEMS_PER_PAGE}
-              serialLabel="S.No"
+              serialLabel="Sr.No."
               stickyHeader
               scrollMaxHeight="calc(100dvh - 16rem)"
               density="compact"

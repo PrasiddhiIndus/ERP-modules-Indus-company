@@ -8,7 +8,7 @@ import ExcelCostingSheet from './components/ExcelCostingSheet';;
 import FormDateInput from "../../components/FormDateInput";
 import { toast } from '../../lib/toast';
 import { confirmDialog } from "../../lib/dialog";
-import { SortableTh, sortRows } from "./components/tableSort";
+import { MK_TH, MK_TH_ACTIONS, MK_TH_SR, SortableTh, sortRows } from "./components/tableSort";
 
 
 const FollowUpPlanner = () => {
@@ -821,13 +821,13 @@ const FollowUpPlanner = () => {
               <table className="w-full min-w-[900px]">
                 <thead className="bg-gray-100 border-b border-gray-200">
                   <tr>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider w-11">S.No</th>
-                    <SortableTh label="Enquiry/Quotation" column="ref" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
-                    <SortableTh label="Follow-up Date" column="follow" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
-                    <SortableTh label="Current Date" column="current" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
-                    <SortableTh label="Remark" column="remark" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
-                    <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>
+                    <th className={MK_TH_SR}>Sr.No.</th>
+                    <SortableTh label="Enquiry / Quotation" column="ref" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Follow-up Date" column="follow" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Current Date" column="current" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Remark" column="remark" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <th className={MK_TH_ACTIONS}>Actions</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
@@ -1104,15 +1104,15 @@ const FollowUpPlanner = () => {
                   <table className="w-full min-w-[900px]">
                     <thead className="bg-gray-100 border-b border-gray-200">
                       <tr>
-                        <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider w-11">S.No</th>
-                        <SortableTh label="Visitor Name" column="visitor" sort={visitSort} onSort={setVisitSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
-                        <SortableTh label="Company Name" column="company" sort={visitSort} onSort={setVisitSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
-                        <SortableTh label="Client Name" column="client" sort={visitSort} onSort={setVisitSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
-                        <SortableTh label="Location" column="location" sort={visitSort} onSort={setVisitSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
-                        <SortableTh label="Visit Date" column="date" sort={visitSort} onSort={setVisitSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left text-xs font-medium text-gray-500" />
-                        <SortableTh label="Total Amount" column="amount" sort={visitSort} onSort={setVisitSort} align="right" className="px-3 sm:px-6 py-2 sm:py-3 text-right text-xs font-medium text-gray-500" />
-                        <SortableTh label="Status" column="status" sort={visitSort} onSort={setVisitSort} align="center" className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500" />
-                        <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>
+                        <th className={MK_TH_SR}>Sr.No.</th>
+                        <SortableTh label="Visitor Name" column="visitor" sort={visitSort} onSort={setVisitSort} className={MK_TH} />
+                        <SortableTh label="Company Name" column="company" sort={visitSort} onSort={setVisitSort} className={MK_TH} />
+                        <SortableTh label="Client Name" column="client" sort={visitSort} onSort={setVisitSort} className={MK_TH} />
+                        <SortableTh label="Location" column="location" sort={visitSort} onSort={setVisitSort} className={MK_TH} />
+                        <SortableTh label="Visit Date" column="date" sort={visitSort} onSort={setVisitSort} className={MK_TH} />
+                        <SortableTh label="Total Amount" column="amount" sort={visitSort} onSort={setVisitSort} align="right" className={`${MK_TH} text-right`} />
+                        <SortableTh label="Status" column="status" sort={visitSort} onSort={setVisitSort} align="center" className={`${MK_TH} text-center`} />
+                        <th className={MK_TH_ACTIONS}>Actions</th>
                       </tr>
                     </thead>
                     <tbody className="bg-white divide-y divide-gray-200">

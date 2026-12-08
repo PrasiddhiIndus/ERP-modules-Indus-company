@@ -10,17 +10,18 @@ export function columnsHaveSerialNumber(columns) {
   });
 }
 
-export function createSerialColumn(label = "S.No", offset = 0) {
+export function createSerialColumn(label = "Sr.No.", offset = 0) {
   return {
     key: "__sn",
     label,
-    headerClassName: "text-center w-11 min-w-[2.75rem] max-w-[2.75rem]",
-    cellClassName: "text-center text-gray-600 tabular-nums w-11 min-w-[2.75rem]",
+    headerClassName: "text-center w-[3.25rem] min-w-[3.25rem] max-w-[3.25rem]",
+    cellClassName: "text-center text-ink-muted tabular-nums w-[3.25rem] min-w-[3.25rem] max-w-[3.25rem]",
+    headerTitle: label,
     __serialOffset: offset,
   };
 }
 
-export function prependSerialColumn(columns, { label = "S.No", offset = 0, enabled = true } = {}) {
+export function prependSerialColumn(columns, { label = "Sr.No.", offset = 0, enabled = true } = {}) {
   if (!enabled || columnsHaveSerialNumber(columns)) return columns || [];
   return [createSerialColumn(label, offset), ...(columns || [])];
 }

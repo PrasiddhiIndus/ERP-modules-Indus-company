@@ -2,7 +2,7 @@
 
 export const UNSPECIFIED = 'Not specified';
 
-/** Dimensions users can slice leads by. Order drives the dashboard layout. */
+/** Dimensions users can slice leads by. Labels match Lead Master column names. */
 export const LEAD_DIMENSIONS = [
   { key: 'industry', label: 'Industry' },
   { key: 'project_state', label: 'Project state' },
@@ -10,6 +10,17 @@ export const LEAD_DIMENSIONS = [
   { key: 'project_type', label: 'Project type' },
   { key: 'ownership', label: 'Ownership' },
 ];
+
+/** Chart axis titles — keep in sync with Lead Master wording. */
+export const LEAD_AXIS = {
+  leads: 'Number of leads',
+  month: 'Month',
+  industry: 'Industry',
+  project_state: 'Project state',
+  project_stage: 'Project stage',
+  project_type: 'Project type',
+  ownership: 'Ownership',
+};
 
 export function emptyLeadFilters() {
   return LEAD_DIMENSIONS.reduce((acc, d) => ({ ...acc, [d.key]: null }), {});
@@ -88,8 +99,9 @@ export function bucketLeadsByMonth(rows, months = 12, now = new Date()) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     buckets.set(key, {
-      name: `${MONTH_LABELS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`,
+      name: `${MONTH_LABELS[d.getMonth()]} ${d.getFullYear()}`,
       value: 0,
+      monthKey: key,
     });
   }
   for (const row of rows || []) {

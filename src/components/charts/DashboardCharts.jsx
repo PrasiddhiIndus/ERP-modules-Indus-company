@@ -122,7 +122,7 @@ export function ChartPanel({ title, subtitle, right, children, className = "", h
         <div className="erp-card-header border-b border-divider flex items-center justify-between gap-3 min-h-[48px] bg-surface-raised rounded-t-card px-4">
           <div className="min-w-0">
             {title ? <h3 className="type-card-title text-ink type-truncate">{title}</h3> : null}
-            {subtitle ? <p className="type-meta text-ink-muted mt-0.5 type-truncate">{subtitle}</p> : null}
+            {subtitle ? <div className="type-meta text-ink-muted mt-0.5">{subtitle}</div> : null}
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {right}
@@ -285,6 +285,9 @@ export function BarCompareChart({
   showValues = false,
   /** Optional per-row fill: (row, seriesIndex) => color */
   getBarColor = null,
+  /** Axis titles shown under / beside the chart (business labels). */
+  xAxisLabel = "",
+  yAxisLabel = "",
 }) {
   const horizontal = layout === "horizontal";
   const highlight = activeName != null && series.length === 1;
@@ -294,8 +297,13 @@ export function BarCompareChart({
     horizontal && rowPx > 0 ? Math.max(height, (data?.length || 0) * rowPx + 28) : height;
   const compact = chartHeight < 180;
   const axisTick = compact ? { ...AXIS, fontSize: 10 } : AXIS;
+  const axisLabelStyle = { fill: UI_TOKENS.textSecondary, fontSize: 11, fontFamily: AXIS.fontFamily };
   const catTick = (v) => truncateLabel(v, horizontal ? (compact ? 12 : 16) : 12);
-  const yWidth = horizontal ? Math.max(categoryWidth, compact ? 72 : categoryWidth) : 58;
+  const yWidth = horizontal
+    ? Math.max(categoryWidth, compact ? 72 : categoryWidth) + (yAxisLabel ? 10 : 0)
+    : yAxisLabel
+      ? 64
+      : 58;
   const valueLabel = (v) => {
     if (v == null || v === "") return "";
     return formatter ? String(formatter(v)) : String(v);
@@ -310,8 +318,18 @@ export function BarCompareChart({
         barCategoryGap={horizontal ? "18%" : "12%"}
         margin={
           horizontal
-            ? { top: 4, right: showValues ? 36 : 12, left: 4, bottom: 2 }
-            : { top: showValues ? 16 : 8, right: 12, left: 4, bottom: 4 }
+            ? {
+                top: 4,
+                right: showValues ? 36 : 12,
+                left: yAxisLabel ? 10 : 4,
+                bottom: xAxisLabel ? 22 : 2,
+              }
+            : {
+                top: showValues ? 16 : 8,
+                right: 12,
+                left: yAxisLabel ? 8 : 4,
+                bottom: xAxisLabel ? 22 : 4,
+              }
         }
       >
         <CartesianGrid strokeDasharray="3 6" stroke={GRID} horizontal={!horizontal} vertical={horizontal} />
@@ -324,7 +342,10 @@ export function BarCompareChart({
               tickLine={false}
               tickFormatter={moneyAxis}
               tickMargin={6}
-            />
+              height={xAxisLabel ? 40 : 30}
+            >
+              {xAxisLabel ? <Label value={xAxisLabel} position="insideBottom" offset={-2} style={axisLabelStyle} /> : null}
+            </XAxis>
             <YAxis
               type="category"
               dataKey={xKey}
@@ -335,19 +356,33 @@ export function BarCompareChart({
               tickFormatter={catTick}
               tickMargin={6}
               interval={0}
-            />
+            >
+              {yAxisLabel ? <Label value={yAxisLabel} angle={-90} position="insideLeft" offset={0} style={axisLabelStyle} /> : null}
+            </YAxis>
           </>
         ) : (
           <>
-            <XAxis dataKey={xKey} tick={axisTick} axisLine={false} tickLine={false} interval={0} tickFormatter={catTick} />
+            <XAxis
+              dataKey={xKey}
+              tick={axisTick}
+              axisLine={false}
+              tickLine={false}
+              interval={0}
+              tickFormatter={catTick}
+              height={xAxisLabel ? 40 : 30}
+            >
+              {xAxisLabel ? <Label value={xAxisLabel} position="insideBottom" offset={-2} style={axisLabelStyle} /> : null}
+            </XAxis>
             <YAxis
               tick={axisTick}
               axisLine={false}
               tickLine={false}
-              width={58}
+              width={yWidth}
               tickFormatter={moneyAxis}
               tickMargin={6}
-            />
+            >
+              {yAxisLabel ? <Label value={yAxisLabel} angle={-90} position="insideLeft" offset={0} style={axisLabelStyle} /> : null}
+            </YAxis>
           </>
         )}
         <Tooltip

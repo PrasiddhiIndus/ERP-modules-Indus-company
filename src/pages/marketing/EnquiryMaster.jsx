@@ -22,7 +22,7 @@ import {
 } from './utils/workingCostSheets';
 import WorkingCostSheetFilter from './components/WorkingCostSheetFilter';
 import { confirmDialog } from "../../lib/dialog";
-import { SortableTh, sortRows } from "./components/tableSort";
+import { MK_TH, MK_TH_ACTIONS, MK_TH_SR, SortableTh, sortRows } from "./components/tableSort";
 
 const DOCUMENTS_BUCKET = 'marketing-documents';
 const ENQUIRY_DOCUMENTS_TABLE = 'marketing_enquiry_documents';
@@ -945,16 +945,16 @@ const EnquiryMaster = () => {
               <table className="w-full min-w-[1100px] text-xs">
                 <thead className="bg-gray-100 border-b border-gray-200">
                   <tr>
-                    <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider w-11">S.No</th>
-                    <SortableTh label="Enquiry ID" column="number" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                    <SortableTh label="Client Name" column="client" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                    <SortableTh label="Date" column="date" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                    <SortableTh label="Expected Closing Date" column="closing" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                    <SortableTh label="Estimated Value" column="value" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                    <SortableTh label="Working Cost Sheet" column="sheet" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                    <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} align="center" className="px-3 py-2 text-center text-[11px] font-bold text-gray-700" />
-                    <SortableTh label="Enquiry Status" column="po" sort={tableSort} onSort={setTableSort} align="center" className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 whitespace-nowrap" />
-                    <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider">Actions</th>
+                    <th className={MK_TH_SR}>Sr.No.</th>
+                    <SortableTh label="Enquiry ID" column="number" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Client Name" column="client" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Date" column="date" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Expected Closing Date" column="closing" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Estimated Value" column="value" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Working Cost Sheet" column="sheet" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} align="center" className={`${MK_TH} text-center`} />
+                    <SortableTh label="Enquiry Status" column="po" sort={tableSort} onSort={setTableSort} align="center" className={`${MK_TH} text-center whitespace-nowrap`} />
+                    <th className={MK_TH_ACTIONS}>Actions</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-100">

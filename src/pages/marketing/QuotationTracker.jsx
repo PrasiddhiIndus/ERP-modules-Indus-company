@@ -22,7 +22,7 @@ import FormDateInput from "../../components/FormDateInput";
 import { toast } from '../../lib/toast';
 import { PageTaskHeader, PageShell, PrimaryButton, SecondaryButton } from '../../components/erpUi';
 import { confirmDialog } from "../../lib/dialog";
-import { SortableTh, sortRows } from "./components/tableSort";
+import { MK_TH, MK_TH_ACTIONS, MK_TH_SR, SortableTh, sortRows } from "./components/tableSort";
 
 function ItemNameMenu({ names }) {
   const buttonRef = useRef(null);
@@ -2062,15 +2062,15 @@ Marketing Team`;
                       <table className="w-full min-w-[1100px] text-xs">
                         <thead className="border-b border-gray-200 bg-gray-100">
                           <tr>
-                            <th className="w-11 px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-gray-700">S.No</th>
-                            <SortableTh label="Quotation ID" column="number" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                            <SortableTh label="Client Name" column="client" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                            <SortableTh label="Item Name" column="item" sort={pendingSort} onSort={setPendingSort} className="min-w-[200px] px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                            <SortableTh label="Enquiry ID" column="enquiry" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                            <SortableTh label="Total Amount" column="amount" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                            <SortableTh label="Quotation Date" column="date" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                            <SortableTh label="Follow-up Date" column="follow" sort={pendingSort} onSort={setPendingSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                            <th className="px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-gray-700">Quotation Converted to Purchase Order</th>
+                            <th className={MK_TH_SR}>Sr.No.</th>
+                            <SortableTh label="Quotation ID" column="number" sort={pendingSort} onSort={setPendingSort} className={MK_TH} />
+                            <SortableTh label="Client Name" column="client" sort={pendingSort} onSort={setPendingSort} className={MK_TH} />
+                            <SortableTh label="Item Name" column="item" sort={pendingSort} onSort={setPendingSort} className={`${MK_TH} min-w-[200px]`} />
+                            <SortableTh label="Enquiry ID" column="enquiry" sort={pendingSort} onSort={setPendingSort} className={MK_TH} />
+                            <SortableTh label="Total Amount" column="amount" sort={pendingSort} onSort={setPendingSort} className={MK_TH} />
+                            <SortableTh label="Quotation Date" column="date" sort={pendingSort} onSort={setPendingSort} className={MK_TH} />
+                            <SortableTh label="Follow-up Date" column="follow" sort={pendingSort} onSort={setPendingSort} className={MK_TH} />
+                            <th className={MK_TH_ACTIONS}>Converted to Purchase Order</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100 bg-white">
@@ -2132,14 +2132,14 @@ Marketing Team`;
                   <table className="w-full min-w-[1100px] text-xs">
                     <thead className="border-b border-gray-200 bg-gray-100">
                       <tr>
-                        <th className="w-11 px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-gray-700">S.No</th>
-                        <SortableTh label="Quotation ID" column="number" sort={convertedSort} onSort={setConvertedSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                        <SortableTh label="Client Name" column="client" sort={convertedSort} onSort={setConvertedSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                        <SortableTh label="Item Name" column="item" sort={convertedSort} onSort={setConvertedSort} className="min-w-[200px] px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                        <SortableTh label="Enquiry ID" column="enquiry" sort={convertedSort} onSort={setConvertedSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                        <SortableTh label="Total Amount" column="amount" sort={convertedSort} onSort={setConvertedSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                        <SortableTh label="Purchase Order" column="po" sort={convertedSort} onSort={setConvertedSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                        <th className="px-3 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-gray-700">Quotation Converted to Purchase Order</th>
+                        <th className={MK_TH_SR}>Sr.No.</th>
+                        <SortableTh label="Quotation ID" column="number" sort={convertedSort} onSort={setConvertedSort} className={MK_TH} />
+                        <SortableTh label="Client Name" column="client" sort={convertedSort} onSort={setConvertedSort} className={MK_TH} />
+                        <SortableTh label="Item Name" column="item" sort={convertedSort} onSort={setConvertedSort} className={`${MK_TH} min-w-[200px]`} />
+                        <SortableTh label="Enquiry ID" column="enquiry" sort={convertedSort} onSort={setConvertedSort} className={MK_TH} />
+                        <SortableTh label="Total Amount" column="amount" sort={convertedSort} onSort={setConvertedSort} className={MK_TH} />
+                        <SortableTh label="Purchase Order" column="po" sort={convertedSort} onSort={setConvertedSort} className={MK_TH} />
+                        <th className={MK_TH_ACTIONS}>Converted to Purchase Order</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 bg-white">
@@ -2236,16 +2236,16 @@ Marketing Team`;
                 <table className="w-full min-w-[1180px] text-xs">
                   <thead className="bg-gray-100 border-b border-gray-200">
                     <tr>
-                      <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider w-11">S.No</th>
-                      <SortableTh label="Quotation ID" column="number" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                      <SortableTh label="Client Name" column="client" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                      <SortableTh label="Item Name" column="item" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 min-w-[200px]" />
-                      <SortableTh label="Enquiry ID" column="enquiry" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                      <SortableTh label="Total Amount" column="amount" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                      <SortableTh label="Quotation Date" column="date" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                      <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                      <SortableTh label="Quotation Converted to Purchase Order" column="po" sort={tableSort} onSort={setTableSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 min-w-[11rem]" />
-                      <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider">Actions</th>
+                      <th className={MK_TH_SR}>Sr.No.</th>
+                      <SortableTh label="Quotation ID" column="number" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                      <SortableTh label="Client Name" column="client" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                      <SortableTh label="Item Name" column="item" sort={tableSort} onSort={setTableSort} className={`${MK_TH} min-w-[200px]`} />
+                      <SortableTh label="Enquiry ID" column="enquiry" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                      <SortableTh label="Total Amount" column="amount" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                      <SortableTh label="Quotation Date" column="date" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                      <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                      <SortableTh label="Converted to Purchase Order" column="po" sort={tableSort} onSort={setTableSort} className={`${MK_TH} min-w-[11rem]`} />
+                      <th className={MK_TH_ACTIONS}>Actions</th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-100">
@@ -2501,15 +2501,15 @@ Marketing Team`;
                 <table className="w-full border-collapse min-w-full">
                   <thead>
                       <tr className="bg-gray-100 border-b border-gray-200">
-                        <th className="px-2 py-2 text-center text-[11px] font-semibold uppercase tracking-wider w-11">S.No</th>
-                        <SortableTh label="Quotation ID" column="number" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
-                        <SortableTh label="Enquiry ID" column="enquiry" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
-                        <SortableTh label="Working Cost Sheet" column="sheet" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
-                        <SortableTh label="Client Name" column="client" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
-                        <SortableTh label="Create Date" column="created" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
-                        <SortableTh label="Updated" column="updated" sort={costingSort} onSort={setCostingSort} className="px-2 py-2 text-left text-[11px] font-semibold" />
-                        <SortableTh label="Final Amount" column="amount" sort={costingSort} onSort={setCostingSort} align="right" className="px-2 py-2 text-right text-[11px] font-semibold" />
-                        <th className="px-2 py-2 text-center text-[11px] font-semibold uppercase tracking-wider">Actions</th>
+                        <th className={MK_TH_SR}>Sr.No.</th>
+                        <SortableTh label="Quotation ID" column="number" sort={costingSort} onSort={setCostingSort} className={MK_TH} />
+                        <SortableTh label="Enquiry ID" column="enquiry" sort={costingSort} onSort={setCostingSort} className={MK_TH} />
+                        <SortableTh label="Working Cost Sheet" column="sheet" sort={costingSort} onSort={setCostingSort} className={MK_TH} />
+                        <SortableTh label="Client Name" column="client" sort={costingSort} onSort={setCostingSort} className={MK_TH} />
+                        <SortableTh label="Created Date" column="created" sort={costingSort} onSort={setCostingSort} className={MK_TH} />
+                        <SortableTh label="Updated Date" column="updated" sort={costingSort} onSort={setCostingSort} className={MK_TH} />
+                        <SortableTh label="Final Amount" column="amount" sort={costingSort} onSort={setCostingSort} align="right" className={`${MK_TH} text-right`} />
+                        <th className={MK_TH_ACTIONS}>Actions</th>
                     </tr>
                   </thead>
                     <tbody className="bg-white divide-y divide-gray-200">
@@ -2642,15 +2642,15 @@ Marketing Team`;
                 <table className="w-full min-w-[1200px] text-xs">
                   <thead className="bg-gray-100 border-b border-gray-200">
                     <tr>
-                      <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider w-11">S.No</th>
-                      <SortableTh label="Quotation ID" column="number" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                      <SortableTh label="Client Name" column="client" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                      <SortableTh label="Subject" column="subject" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 min-w-[140px]" />
-                      <SortableTh label="Line Description" column="line" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700 min-w-[180px]" />
-                      <SortableTh label="Final Amount" column="amount" sort={internalSort} onSort={setInternalSort} align="right" className="px-3 py-2 text-right text-[11px] font-bold text-gray-700" />
-                      <SortableTh label="Created Date" column="date" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                      <SortableTh label="Status" column="status" sort={internalSort} onSort={setInternalSort} className="px-3 py-2 text-left text-[11px] font-bold text-gray-700" />
-                      <th className="px-3 py-2 text-center text-[11px] font-bold text-gray-700 uppercase tracking-wider">Actions</th>
+                      <th className={MK_TH_SR}>Sr.No.</th>
+                      <SortableTh label="Quotation ID" column="number" sort={internalSort} onSort={setInternalSort} className={MK_TH} />
+                      <SortableTh label="Client Name" column="client" sort={internalSort} onSort={setInternalSort} className={MK_TH} />
+                      <SortableTh label="Subject" column="subject" sort={internalSort} onSort={setInternalSort} className={`${MK_TH} min-w-[140px]`} />
+                      <SortableTh label="Line Description" column="line" sort={internalSort} onSort={setInternalSort} className={`${MK_TH} min-w-[180px]`} />
+                      <SortableTh label="Final Amount" column="amount" sort={internalSort} onSort={setInternalSort} align="right" className={`${MK_TH} text-right`} />
+                      <SortableTh label="Created Date" column="date" sort={internalSort} onSort={setInternalSort} className={MK_TH} />
+                      <SortableTh label="Status" column="status" sort={internalSort} onSort={setInternalSort} className={MK_TH} />
+                      <th className={MK_TH_ACTIONS}>Actions</th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-100">
