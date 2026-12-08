@@ -652,6 +652,7 @@ const UserManagement = () => {
     };
     setEditForm(form);
     setEditAccessBaseline({
+      team: form.team ?? "",
       allowed_modules: [...form.allowed_modules],
       allowed_sub_modules: [...form.allowed_sub_modules],
     });
@@ -782,7 +783,12 @@ const UserManagement = () => {
           return { ...bv, selectedCodes: defaultBillingVerticalCodesForTeam(prev.team) };
         });
       }
-      return { ...prev, allowed_modules: next.allowed_modules, allowed_sub_modules: next.allowed_sub_modules };
+      return {
+        ...prev,
+        allowed_modules: next.allowed_modules,
+        allowed_sub_modules: next.allowed_sub_modules,
+        ...(Object.prototype.hasOwnProperty.call(next, "team") ? { team: next.team ?? "" } : {}),
+      };
     });
   };
 
@@ -795,7 +801,12 @@ const UserManagement = () => {
             : { selectedCodes: defaultBillingVerticalCodesForTeam(prev.team), sourcesByCode: {} }
         );
       }
-      return { ...prev, allowed_modules: next.allowed_modules, allowed_sub_modules: next.allowed_sub_modules };
+      return {
+        ...prev,
+        allowed_modules: next.allowed_modules,
+        allowed_sub_modules: next.allowed_sub_modules,
+        ...(Object.prototype.hasOwnProperty.call(next, "team") ? { team: next.team ?? "" } : {}),
+      };
     });
   };
 
@@ -1567,7 +1578,7 @@ const UserManagement = () => {
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Team (Employee Master department)
+                  Primary team (Employee Master department)
                 </label>
                 <select
                   value={editForm.team}
@@ -1575,13 +1586,32 @@ const UserManagement = () => {
                   disabled={teamDepartmentsLoading}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 >
-                  <option value="">Select team</option>
+                  <option value="">No primary team</option>
                   {teamOptionsForSelect(editForm.team).map((dept) => (
                     <option key={dept} value={dept}>
                       {dept}
                     </option>
                   ))}
                 </select>
+                <label className="mt-2 inline-flex items-start gap-2 text-sm text-gray-700 select-none">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                    checked={Boolean(editForm.team)}
+                    disabled={!editForm.team}
+                    onChange={(e) => {
+                      if (!e.target.checked) {
+                        setEditForm((f) => ({ ...f, team: "" }));
+                      }
+                    }}
+                  />
+                  <span>
+                    Primary team selected
+                    <span className="block text-xs text-gray-500">
+                      Uncheck to remove Primary Team. Module access ticks are not changed.
+                    </span>
+                  </span>
+                </label>
               </div>
 
               <div>
@@ -1904,7 +1934,7 @@ const UserManagement = () => {
                 ) : null}
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Team (Employee Master department)
+                    Primary team (Employee Master department)
                   </label>
                   <select
                     value={createForm.team}
@@ -1912,13 +1942,32 @@ const UserManagement = () => {
                     disabled={teamDepartmentsLoading}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white"
                   >
-                    <option value="">None</option>
+                    <option value="">No primary team</option>
                     {teamOptionsForSelect(createForm.team).map((dept) => (
                       <option key={dept} value={dept}>
                         {dept}
                       </option>
                     ))}
                   </select>
+                  <label className="mt-2 inline-flex items-start gap-2 text-sm text-gray-700 select-none">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                      checked={Boolean(createForm.team)}
+                      disabled={!createForm.team}
+                      onChange={(e) => {
+                        if (!e.target.checked) {
+                          setCreateForm((p) => ({ ...p, team: "" }));
+                        }
+                      }}
+                    />
+                    <span>
+                      Primary team selected
+                      <span className="block text-xs text-gray-500">
+                        Uncheck to remove Primary Team. Module access ticks are not changed.
+                      </span>
+                    </span>
+                  </label>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Role</label>

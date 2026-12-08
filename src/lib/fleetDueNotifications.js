@@ -4,8 +4,10 @@ import { formatDateDdMmYyyy } from '../utils/dateDisplay';
 
 const FLEET_DOCUMENTS_ROUTE = '/app/fire-tender-vehicle-management';
 
-/** Users who can open Fleet Management (Operations module or fleet sub-module). */
+/** Users who can open Fleet Management (Fleet module, legacy full Site Operations, or fleet page grant). */
 export function hasFleetModuleAccess(accessibleModules, profile = null, userMetadata = null) {
+  if (accessibleModules?.has('fleet')) return true;
+  // Legacy: full Site Operations still includes Fleet routes.
   if (accessibleModules?.has('operations')) return true;
   return canSeeSubModule(profile, accessibleModules, 'operations.fleet', userMetadata);
 }
