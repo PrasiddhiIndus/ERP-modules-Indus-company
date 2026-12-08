@@ -243,9 +243,18 @@ export const builtInProviders = [
   },
   {
     id: "operations",
-    meta: { short: "Operations", revenue: false, order: 55, icon: "operations" },
-    linkKeys: ["operations.fleet", "operations.manpower"],
-    note: "Fleet and site work open inside Operations.",
+    meta: { short: "Site Ops", revenue: false, order: 55, icon: "operations" },
+    linkKeys: ["operations.manpower"],
+    note: "Site manpower work opens inside Site Operations.",
+    signals() {
+      return { metrics: [], score: null, attention: false };
+    },
+  },
+  {
+    id: "fleet",
+    meta: { short: "Fleet", revenue: false, order: 56, icon: "operations" },
+    linkKeys: ["operations.fleet"],
+    note: "Vehicle trips and documents open inside Fleet Management.",
     signals() {
       return { metrics: [], score: null, attention: false };
     },

@@ -29,6 +29,8 @@ import {
   IEV_COSTING_NET_TOTAL_KEY,
   IEV_COSTING_SHEET_KEY,
   IEV_COSTING_PAGES,
+  FLEET_MODULE_KEY,
+  FLEET_SUBMODULE_KEY,
 } from "../../../config/roles";
 import { EMPLOYEE_MASTER_SUBMODULE_KEY } from "../../adminOperations/salaryAdmin/salaryAccess";
 import { CALLING_SITE_TYPE_KEYS } from "../../hr/callingMaster/callingSiteTypeAccess";
@@ -67,6 +69,8 @@ export const OPT_IN_SUB_MODULE_KEYS = new Set([
 const MODULE_EXTRA_KEYS = {
   hr: [...SITE_ATTENDANCE_PAGE_KEYS, ...CALLING_SCOPE_KEYS],
   fireTender: IEV_CONFIG_KEYS,
+  // Fleet page key predates the top-level `fleet` module (`operations.fleet`).
+  [FLEET_MODULE_KEY]: [FLEET_SUBMODULE_KEY],
 };
 
 const RECRUITMENT_FAMILIES = {
@@ -261,6 +265,12 @@ export function applyModuleToggle(form, moduleKey) {
           (!s.startsWith(`${moduleKey}.`) && !ALL_RECRUITMENT_TAB_KEYS.includes(s))
       )
     : subs;
+  // Full Fleet covers the legacy page key `operations.fleet` — drop the page tick when granting.
+  if (willAdd && moduleKey === FLEET_MODULE_KEY) {
+    nextSubs = nextSubs.filter(
+      (s) => s !== FLEET_SUBMODULE_KEY && !String(s).startsWith(`${FLEET_SUBMODULE_KEY}.`)
+    );
+  }
   // Fresh full IEV grant defaults Net Total Access on (matches previous "included" behaviour).
   // Existing revoke (key absent while IEV stays granted) is preserved via OPT_IN keep above.
   if (willAdd && moduleKey === "fireTender" && !nextSubs.includes(IEV_COSTING_NET_TOTAL_KEY)) {
@@ -371,6 +381,18 @@ export function clearModule(form, mod) {
   };
 }
 
+/**
+ * Clear Primary Team only. Module / page grants in allowed_modules and allowed_sub_modules
+ * are left untouched so existing explicit access is preserved.
+ */
+export function clearPrimaryTeam(form) {
+  return {
+    allowed_modules: list(form?.allowed_modules),
+    allowed_sub_modules: list(form?.allowed_sub_modules),
+    team: "",
+  };
+}
+
 /** Grant all standard tabs of a page (through its parent key — "all pages of this section"). */
 export function selectAllTabs(form, page) {
   const subs = list(form?.allowed_sub_modules);
@@ -445,10 +467,15 @@ export function accessKeyLabel(key) {
  */
 export function diffAccess(original, current) {
   const diff = (a, b) => list(b).filter((k) => !list(a).includes(k));
+  const teamBefore = String(original?.team || "").trim();
+  const teamAfter = String(current?.team || "").trim();
   return {
     modulesAdded: diff(original?.allowed_modules, current?.allowed_modules),
     modulesRemoved: diff(current?.allowed_modules, original?.allowed_modules),
     subsAdded: diff(original?.allowed_sub_modules, current?.allowed_sub_modules),
     subsRemoved: diff(current?.allowed_sub_modules, original?.allowed_sub_modules),
+    teamChanged: teamBefore !== teamAfter,
+    teamBefore: teamBefore || null,
+    teamAfter: teamAfter || null,
   };
 }

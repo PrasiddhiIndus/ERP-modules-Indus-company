@@ -315,9 +315,16 @@ function collectSubModulePaths(profile, userMetadata = null) {
     }
 
     // --- Standard 2-segment key ---
+    // Prefer the module named by the key's first segment; if the page was moved
+    // (e.g. operations.fleet → top-level fleet), search the whole tree.
     const moduleDef = NAV_MODULE_TREE.find((m) => m.value === moduleKey);
-    if (!moduleDef) continue;
-    const subDef = moduleDef.subModules?.find((s) => s.value === subKey);
+    let subDef = moduleDef?.subModules?.find((s) => s.value === subKey);
+    if (!subDef) {
+      for (const mod of NAV_MODULE_TREE) {
+        subDef = mod.subModules?.find((s) => s.value === subKey);
+        if (subDef) break;
+      }
+    }
     if (subDef?.pathPrefix) paths.add(subDef.pathPrefix);
   }
 
@@ -356,6 +363,14 @@ export function hasFullModuleAccess(accessibleModules, moduleKey) {
 export function canSeeSubModule(profile, accessibleModules, subModuleKey, userMetadata = null) {
   const moduleKey = String(subModuleKey || "").split(".")[0];
   if (!moduleKey) return false;
+
+  // Fleet lives as top-level `fleet` but keeps the stored page key `operations.fleet`.
+  if (
+    (subModuleKey === FLEET_SUBMODULE_KEY || String(subModuleKey).startsWith(`${FLEET_SUBMODULE_KEY}.`)) &&
+    hasFullModuleAccess(accessibleModules, FLEET_MODULE_KEY)
+  ) {
+    return true;
+  }
 
   // Salary Admin: email allowlist is the only gate (not full Admin module).
   if (subModuleKey === SALARY_ADMIN_SUBMODULE_KEY) {
@@ -419,6 +434,14 @@ export function getPartialAccessModuleKeys(profile, userMetadata = null) {
   for (const subKey of getEffectiveAllowedSubModules(profile, userMetadata)) {
     const mod = String(subKey).split(".")[0];
     if (mod && !full.has(mod) && isRoutableModuleKey(mod)) partial.add(mod);
+    // Fleet page key is still `operations.fleet` — also expose top-level `fleet` in the sidebar.
+    if (
+      (subKey === FLEET_SUBMODULE_KEY || String(subKey).startsWith(`${FLEET_SUBMODULE_KEY}.`)) &&
+      !full.has(FLEET_MODULE_KEY) &&
+      isRoutableModuleKey(FLEET_MODULE_KEY)
+    ) {
+      partial.add(FLEET_MODULE_KEY);
+    }
   }
   return partial;
 }
@@ -465,6 +488,24 @@ export const CONFERENCE_ROOMS_ADMIN_KEY = "conferenceRooms.admin";
 export const CONFERENCE_ROOMS_APP_PATH = "/app/conference-rooms";
 export const CONFERENCE_ROOMS_LEGACY_APP_PATH = "/app/admin/conference-rooms";
 
+/**
+ * Fleet Management — top-level module in User Management / access checks.
+ * Sub-module key remains `operations.fleet` so existing profile grants stay valid.
+ */
+export const FLEET_MODULE_KEY = "fleet";
+export const FLEET_SUBMODULE_KEY = "operations.fleet";
+export const FLEET_APP_PATH = "/app/fire-tender-vehicle-management";
+
+export function isFleetAccessKey(key) {
+  const k = String(key || "");
+  return (
+    k === FLEET_MODULE_KEY ||
+    k === FLEET_SUBMODULE_KEY ||
+    k.startsWith(`${FLEET_SUBMODULE_KEY}.`) ||
+    k.startsWith(`${FLEET_MODULE_KEY}.`)
+  );
+}
+
 export function isConferenceRoomsKey(key) {
   const k = String(key || "");
   return k === CONFERENCE_ROOMS_SUBMODULE_KEY || k.startsWith("conferenceRooms.");
@@ -510,7 +551,8 @@ export const TEAMS = [
   { value: "commercial", label: "Commercial" },
   { value: "billing", label: "Billing" },
   { value: "tracking", label: "Tracking" },
-  { value: "operations", label: "Operations" },
+  { value: "operations", label: "Site Operations" },
+  { value: "fleet", label: "Fleet Management" },
   { value: "production", label: "Production " },
   { value: "projects", label: "Projects" },
   { value: "procurement", label: "Procurement" },
@@ -1325,8 +1367,20 @@ export const NAV_MODULE_TREE = [
     value: "operations",
     label: "Site Operations",
     subModules: [
-      { value: "operations.fleet",      label: "Fleet Management",     pathPrefix: "/app/fire-tender-vehicle-management" },
-      { value: "operations.manpower",   label: "Manpower Operations",  pathPrefix: "/app/operations" },
+      { value: "operations.manpower", label: "Manpower Operations", pathPrefix: "/app/operations" },
+    ],
+  },
+  {
+    // Top-level Fleet Management. Page key stays `operations.fleet` so existing
+    // allowed_sub_modules grants keep working without migrating profiles.
+    value: FLEET_MODULE_KEY,
+    label: "Fleet Management",
+    subModules: [
+      {
+        value: FLEET_SUBMODULE_KEY,
+        label: "Fleet Management",
+        pathPrefix: FLEET_APP_PATH,
+      },
     ],
   },
   {
@@ -1532,7 +1586,10 @@ export const MODULE_PATH_PREFIXES = {
   commercialRm: ["/app/commercial/rm-mm-amc-iev"],
   billing: ["/app/billing"],
   tracking: ["/app/billing/tracking"],
+  // Legacy: full Site Operations (`operations`) still covers Fleet routes so existing
+  // allowed_modules grants are not revoked. New grants use the top-level `fleet` module.
   operations: ["/app/operations", "/app/fire-tender-vehicle-management"],
+  [FLEET_MODULE_KEY]: [FLEET_APP_PATH],
   projects: [
     "/app/projects/dashboard",
     "/app/projects/reports",
@@ -1578,6 +1635,7 @@ export const MODULE_LANDING_PATHS = {
   billing: "/app/billing",
   tracking: "/app/billing/tracking",
   operations: "/app/operations",
+  [FLEET_MODULE_KEY]: FLEET_APP_PATH,
   projects: "/app/projects/po/po-entry",
   procurement: "/app/procurement",
   amc: "/app/amc",

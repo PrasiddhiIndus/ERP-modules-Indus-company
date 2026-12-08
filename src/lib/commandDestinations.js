@@ -37,7 +37,7 @@ export const COMMAND_DESTINATIONS = [
   { label: "Create Invoice", path: "/app/billing/create-invoice", group: "Billing", keywords: "make a bill" },
   { label: "Manage Invoices", path: "/app/billing/manage-invoices", group: "Billing", keywords: "all bills" },
   { label: "Site Operations", path: "/app/operations", group: "Site Operations", keywords: "manpower site" },
-  { label: "Fleet Management", path: "/app/fire-tender-vehicle-management", group: "IEV", keywords: "vehicles fleet" },
+  { label: "Fleet Management", path: "/app/fire-tender-vehicle-management", group: "Fleet Management", keywords: "vehicles fleet" },
   { label: "Projects Management", path: "/app/projects-management", group: "Projects", keywords: "" },
   { label: "Projects Enquiry", path: "/app/projects/enquiry", group: "Projects", keywords: "" },
   { label: "Quotation Maker", path: "/app/projects/quotation", group: "Projects", keywords: "" },

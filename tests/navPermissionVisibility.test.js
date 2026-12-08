@@ -60,7 +60,7 @@ describe('canSeeNavPath — only pages the user holds', () => {
     expect(canSeeNavPath('/app/software-subscriptions-reminders', c)).toBe(false);
   });
 
-  it('Site Operations: Fleet alone does not show Manpower Operations', () => {
+  it('Fleet alone does not show Site Operations / Manpower', () => {
     const c = ctx(exec(['operations.fleet']));
     expect(canSeeNavPath('/app/fire-tender-vehicle-management', c)).toBe(true);
     expect(canSeeNavPath('/app/operations', c)).toBe(false);
@@ -75,7 +75,14 @@ describe('canSeeNavPath — only pages the user holds', () => {
 
   it('Super Admin sees every navigation page that is not hard-gated', () => {
     const c = ctx({ role: ROLES.SUPER_ADMIN, team: '', email: 'someone@indusfire.com', allowed_modules: [], allowed_sub_modules: [] });
-    for (const page of NAV_PAGES.filter((p) => !p.value.startsWith('compliance.') && p.value !== 'admin.salary-admin')) {
+    for (const page of NAV_PAGES.filter(
+      (p) =>
+        !p.value.startsWith('compliance.') &&
+        p.value !== 'admin.salary-admin' &&
+        // Petty Cash is opt-in even for Super Admin (same pattern as Salary Admin).
+        p.value !== 'admin.petty-cash' &&
+        !String(p.value).startsWith('admin.petty-cash.')
+    )) {
       expect(canSeeNavPath(page.pathPrefix, c), page.value).toBe(true);
     }
   });

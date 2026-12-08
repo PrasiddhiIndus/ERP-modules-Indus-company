@@ -83,7 +83,7 @@ export const ROUTE_MODULE_MAP = [
   ['/app/admin', 'IN-House HR/Admin'],
   ['/app/accounts-finance/bank-formats', 'Finance · Bank formats'],
   ['/app/accounts-finance', 'Finance / P&L'],
-  ['/app/fire-tender-vehicle-management', 'IEV · Fleet Management'],
+  ['/app/fire-tender-vehicle-management', 'Fleet Management'],
   ['/app/fire-tender', 'IEV'],
   ['/app/operations', 'Site Operations'],
   ['/app/projects/quotation', 'Projects · Quotation Maker'],
