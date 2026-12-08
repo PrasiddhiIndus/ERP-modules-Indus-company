@@ -106,6 +106,8 @@ export const ProjectsEnquiryHub = lazy(() => import("../pages/projects/enquiry/P
 export const ProjectsQuotationHub = lazy(() => import("../pages/projects/quotation/ProjectsQuotationHub"));
 export const AccountsFinance = lazy(() => import("../pages/finance/Finance"));
 export const FinanceMasterPoAtGlance = lazy(() => import("../pages/finance/poAtGlance/MasterPoAtGlance"));
+// Frontend-only P&L redesign prototype (mock data, no backend calls).
+export const FinancePlRedesign = lazy(() => import("../pages/finance/pl-redesign/PlRedesignApp"));
 
 // HR / admin / compliance
 export const PeopleManagement = lazy(() => import("../pages/peopleManagement/PeopleManagement"));

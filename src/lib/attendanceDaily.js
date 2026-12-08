@@ -2795,8 +2795,13 @@ export async function fetchApprovedLeaveMarksForMonth(
       const rightIso = step(1);
       const leftDay = leftIso ? dayOfMonthFromIsoDate(leftIso) : null;
       const rightDay = rightIso ? dayOfMonthFromIsoDate(rightIso) : null;
-      if (registerMarkBlocksWoSandwich(leftDay ? marks[empCode]?.[leftDay] : null)) return true;
-      if (registerMarkBlocksWoSandwich(rightDay ? marks[empCode]?.[rightDay] : null)) return true;
+      const leftMark = leftDay ? marks[empCode]?.[leftDay] : null;
+      const rightMark = rightDay ? marks[empCode]?.[rightDay] : null;
+      // Sat CO + Mon P/OD|Leave/OD|OD/Leave|P/Leave: allow sandwich (incl. punch on Mon).
+      if (isRegisterCoMark(leftMark) && isCoPairedSandwichCompositeMark(rightMark)) return false;
+      if (isRegisterCoMark(rightMark) && isCoPairedSandwichCompositeMark(leftMark)) return false;
+      if (registerMarkBlocksWoSandwich(leftMark)) return true;
+      if (registerMarkBlocksWoSandwich(rightMark)) return true;
       const norm = normalizeAttendanceEmpCode(empCode);
       if (leftIso && presentKeysForApplied.has(`${norm}|${leftIso}`)) return true;
       if (rightIso && presentKeysForApplied.has(`${norm}|${rightIso}`)) return true;
@@ -4345,10 +4350,16 @@ export async function syncApprovedLeaveSandwichToRegister(supabase, fromDate, to
       halfDay: false,
       days: req.days,
       holidayDates,
-      blocksWoSandwichAnchor: (iso) => {
+      blocksWoSandwichPair: (amin, amax) => {
         const dbCode = toRegisterDbEmployeeCode(empCode, masterCodeMap) || empCode;
-        const flank = lookupRegisterRow(existingByKey, empCode, dbCode, iso);
-        return registerMarkBlocksWoSandwich(flank?.mark, flank?.mark_source);
+        const left = lookupRegisterRow(existingByKey, empCode, dbCode, amin);
+        const right = lookupRegisterRow(existingByKey, empCode, dbCode, amax);
+        return registerFlanksBlockWoSandwich(
+          left?.mark,
+          left?.mark_source,
+          right?.mark,
+          right?.mark_source
+        );
       },
     });
 
@@ -4394,8 +4405,12 @@ export async function syncApprovedLeaveSandwichToRegister(supabase, fromDate, to
           ? lookupRegisterRow(existingByKey, empCode, dbCode, rightIso)
           : null;
         if (
-          registerMarkBlocksWoSandwich(leftRow?.mark, leftRow?.mark_source) ||
-          registerMarkBlocksWoSandwich(rightRow?.mark, rightRow?.mark_source)
+          registerFlanksBlockWoSandwich(
+            leftRow?.mark,
+            leftRow?.mark_source,
+            rightRow?.mark,
+            rightRow?.mark_source
+          )
         ) {
           skipped += 1;
           continue;
@@ -6343,6 +6358,41 @@ export function registerMarkBlocksWoSandwich(mark, markSource = null) {
 }
 
 /**
+ * Monday-side composites that still allow WO sandwich when the other flank is full-day CO.
+ * Covers P/OD, Leave/OD, OD/Leave, P/Leave and equivalent stored/display forms
+ * (P(OD), P(OD)+P, P(OD)/PL|CL|SL, P/PL|CL|SL, leave-first mirrors, HD, T).
+ */
+export function isCoPairedSandwichCompositeMark(mark) {
+  const m = String(mark ?? "").trim();
+  if (!m) return false;
+  if (m === "HD" || m === "P/PL" || m === "P/CL" || m === "P/SL") return true;
+  if (m === "PL/P" || m === "CL/P" || m === "SL/P") return true;
+  if (m === "P(OD)" || m === "T" || isRegisterPodPunchCombinedMark(m)) return true;
+  if (canonicalTourLeaveCompositeMark(m)) return true;
+  return false;
+}
+
+/**
+ * Pair-aware WO sandwich flank check. Same as OR of {@link registerMarkBlocksWoSandwich},
+ * except full-day CO on one flank + P/OD|Leave/OD|OD/Leave|P/Leave composite on the
+ * other does not block (Sat CO … Sun WO … Mon composite — existing sandwich still applies).
+ * All other flank combinations keep the prior block rules unchanged.
+ */
+export function registerFlanksBlockWoSandwich(
+  leftMark,
+  leftSource = null,
+  rightMark,
+  rightSource = null
+) {
+  if (isRegisterCoMark(leftMark) && isCoPairedSandwichCompositeMark(rightMark)) return false;
+  if (isRegisterCoMark(rightMark) && isCoPairedSandwichCompositeMark(leftMark)) return false;
+  return (
+    registerMarkBlocksWoSandwich(leftMark, leftSource) ||
+    registerMarkBlocksWoSandwich(rightMark, rightSource)
+  );
+}
+
+/**
  * True when `iso` is a weekoff/NH·PH strictly between the first and last working
  * day of a leave request (a sandwich fill day — not an approved leave endpoint).
  */
@@ -6400,7 +6450,8 @@ export function enumerateApprovedLeaveRegisterDates(fromDate, toDate, options = 
  * include all non-off days, plus WO / NH·PH strictly between the first and last
  * leave working day — unless either side is a half-day leave (no sandwich).
  * WO is also skipped when either flanking working day blocks sandwich
- * (half-day / P/PL|P/SL|P/CL / punch / P(OD)).
+ * (half-day / P/PL|P/SL|P/CL / punch / P(OD)), unless {@link blocksWoSandwichPair}
+ * allows the Sat-CO + Mon composite exception.
  *
  * @param {string} fromDate
  * @param {string} toDate
@@ -6409,6 +6460,7 @@ export function enumerateApprovedLeaveRegisterDates(fromDate, toDate, options = 
  *   days?: number,
  *   holidayDates?: Set<string>|string[],
  *   blocksWoSandwichAnchor?: (iso: string) => boolean,
+ *   blocksWoSandwichPair?: (amin: string, amax: string) => boolean,
  * }} [options]
  */
 export function enumerateLeaveDatesWithSandwich(fromDate, toDate, options = {}) {
@@ -6424,9 +6476,11 @@ export function enumerateLeaveDatesWithSandwich(fromDate, toDate, options = {}) 
   const amin = anchors[0];
   const amax = anchors[anchors.length - 1];
   const blockWo =
-    typeof options?.blocksWoSandwichAnchor === "function" &&
-    (Boolean(options.blocksWoSandwichAnchor(amin)) ||
-      Boolean(options.blocksWoSandwichAnchor(amax)));
+    typeof options?.blocksWoSandwichPair === "function"
+      ? Boolean(options.blocksWoSandwichPair(amin, amax))
+      : typeof options?.blocksWoSandwichAnchor === "function" &&
+        (Boolean(options.blocksWoSandwichAnchor(amin)) ||
+          Boolean(options.blocksWoSandwichAnchor(amax)));
   return all.filter((iso) => {
     if (!isOff(iso)) return true;
     if (!(iso > amin && iso < amax)) return false;

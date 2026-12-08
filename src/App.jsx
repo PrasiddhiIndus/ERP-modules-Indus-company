@@ -96,6 +96,7 @@ import {
   ProjectsQuotationHub,
   AccountsFinance,
   FinanceMasterPoAtGlance,
+  FinancePlRedesign,
   PeopleManagement,
   PeoplePersonProfile,
   IfspEmployeeCompliance,
@@ -794,6 +795,8 @@ function App() {
             <Route path="accounts-finance/bank-formats" element={<AccountsFinance />} />
             <Route path="accounts-finance/settings" element={<AccountsFinance />} />
             <Route path="accounts-finance/po-at-glance" element={<FinanceMasterPoAtGlance />} />
+            {/* P&L redesign prototype — frontend only, mock data; same access as P&L (finance.pl prefix) */}
+            <Route path="accounts-finance/pl-redesign" element={<FinancePlRedesign />} />
 
             {/* Indus LMS / Trainings */}
             <Route path="indus-lms-trainings" element={<IndusLmsTrainings />} />
