@@ -75,6 +75,7 @@ function withEmployeeDetails(slip, emp) {
     pan_card: text(slip.pan_card) || text(emp?.pan_card_no) || text(emp?.pan_no),
     account_no: text(slip.account_no) || text(emp?.bank_account_no),
     ifsc: text(slip.ifsc) || text(emp?.ifsc_code),
+    bank_name: text(slip.bank_name) || text(emp?.bank_name),
     // Salary P.Days already include paid leave (Mon–Sat); the rest of the working days are unpaid.
     weekly_off: slip.weekly_off ?? sundaysInMonth(year, month),
     lop_days:

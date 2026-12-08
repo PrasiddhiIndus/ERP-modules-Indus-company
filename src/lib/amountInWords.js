@@ -59,7 +59,14 @@ export function amountInWords(amount) {
 
 /** e.g. "Rupees Seventeen Thousand Eight Hundred Fifty Eight Only" */
 export function rupeesInWords(amount) {
-  const words = amountInWords(amount);
+  const raw = Number(amount);
+  if (!Number.isFinite(raw)) return "—";
+  const paiseTotal = Math.round(Math.abs(raw) * 100);
+  const rupees = Math.floor(paiseTotal / 100);
+  const paise = paiseTotal % 100;
+  const words = amountInWords(rupees);
   if (!words) return "—";
-  return `Rupees ${words} Only`;
+  if (!paise) return `Rupees ${words} Only`;
+  const paiseWords = twoDigitWords(paise);
+  return `Rupees ${words} and ${paiseWords} Paise Only`;
 }
