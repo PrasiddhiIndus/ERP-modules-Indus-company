@@ -406,7 +406,22 @@ export function isRegisterCoMark(mark) {
     .trim()
     .toUpperCase()
     .replace(/\s+/g, " ");
-  return m === "CO" || m === "C/O" || m === "COMP OFF" || m === "COMPENSATORY OFF";
+  return (
+    m === "CO" ||
+    m === "C/O" ||
+    m === "COMP" ||
+    m === "COMP OFF" ||
+    m === "COMP-OFF" ||
+    m === "COMPOFF" ||
+    m === "COMPENSATORY OFF"
+  );
+}
+
+/** Full-day CO or half-day P/CO — used when dropping stale leave-sourced CO cells. */
+function isRegisterCoLeaveOverlayMark(mark) {
+  if (isRegisterCoMark(mark)) return true;
+  const canonical = normalizeRegisterMarkForDb(mark);
+  return canonical === "CO" || canonical === "P/CO";
 }
 
 export function isRegisterCoPunchCombinedMark(mark) {
@@ -1170,7 +1185,15 @@ export const REGISTER_MARKS_DB_ALLOWED = new Set([
  * Preserves specific leave codes (PL, CL, SL, …) for register display and limits.
  * @returns {string|null} canonical mark, or null to delete the cell
  */
-const REGISTER_COMP_OFF_ALIASES = new Set(["CO", "C/O", "COMP OFF", "COMPENSATORY OFF"]);
+const REGISTER_COMP_OFF_ALIASES = new Set([
+  "CO",
+  "C/O",
+  "COMP",
+  "COMP OFF",
+  "COMP-OFF",
+  "COMPOFF",
+  "COMPENSATORY OFF",
+]);
 
 export function normalizeRegisterMarkForDb(mark) {
   const m = String(mark ?? "").trim();
@@ -1199,6 +1222,68 @@ export function normalizeRegisterMarkForDb(mark) {
   if (REGISTER_COMP_OFF_ALIASES.has(m.toUpperCase().replace(/\s+/g, " "))) return "CO";
   if (m === "A" || m === "LEAVE") return "L";
   return "L";
+}
+
+/** True when an approved leave request is compensatory off (any common leave_type alias). */
+export function isCompOffLeaveTypeCode(leaveTypeCode) {
+  const upper = String(leaveTypeCode ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ");
+  if (!upper) return false;
+  if (REGISTER_COMP_OFF_ALIASES.has(upper)) return true;
+  return normalizeRegisterMarkForDb(upper) === "CO";
+}
+
+/** Stable leave_request_id|ISO key for reverted-day exclusion (UUID string compare). */
+function leaveRequestDayKey(leaveRequestId, isoDate) {
+  const id = leaveRequestId == null ? "" : String(leaveRequestId);
+  const iso = normalizeDbDate(isoDate) || "";
+  return id && iso ? `${id}|${iso}` : "";
+}
+
+/** Dates listed on leave request applied_day_marks JSON (authoritative withdraw trim). */
+function appliedDayMarkDateSet(req) {
+  const rows = req?.applied_day_marks;
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const dates = new Set();
+  for (const row of rows) {
+    const iso = normalizeDbDate(row?.date);
+    if (iso) dates.add(iso);
+  }
+  return dates.size ? dates : null;
+}
+
+/**
+ * Date-range gap-fill must never invent C/O or resurrect a reverted leave mark day.
+ * @returns {boolean}
+ */
+export function canGapFillApprovedLeaveOverlayDay(
+  isoDate,
+  { leaveTypeCode, proposedMark, leaveRequestId, revertedDayKeys } = {}
+) {
+  if (isCompOffLeaveTypeCode(leaveTypeCode)) return false;
+  if (isRegisterCoLeaveOverlayMark(proposedMark)) return false;
+  const key = leaveRequestDayKey(leaveRequestId, isoDate);
+  if (key && revertedDayKeys instanceof Set && revertedDayKeys.has(key)) return false;
+  return true;
+}
+
+/**
+ * Punch+CO fill may only cover days still intended as C/O (not reverted / not trimmed
+ * out of applied_day_marks after a partial withdraw).
+ * @returns {boolean}
+ */
+export function canPunchFillCompOffDay(
+  isoDate,
+  { leaveRequestId, revertedDayKeys, appliedDates } = {}
+) {
+  const iso = normalizeDbDate(isoDate);
+  if (!iso) return false;
+  const key = leaveRequestDayKey(leaveRequestId, iso);
+  if (key && revertedDayKeys instanceof Set && revertedDayKeys.has(key)) return false;
+  if (appliedDates instanceof Set && appliedDates.size > 0 && !appliedDates.has(iso)) return false;
+  return true;
 }
 
 /** Summary table rows (order + labels for month totals). */
@@ -2594,11 +2679,12 @@ export async function fetchApprovedLeaveMarksForMonth(
   // Sundays or reverted days from the request range. Punch days are filled below
   // when punches are supplied (leave-apply historically skipped writing CO there).
   const compOffRequestIds = [...approvedById.values()]
-    .filter((req) => registerMarkFromApprovedLeaveType(req.leave_type_code) === "CO")
+    .filter((req) => isCompOffLeaveTypeCode(req.leave_type_code))
     .map((req) => req.id);
-  const compOffIdSet = new Set(compOffRequestIds);
+  const compOffIdSet = new Set(compOffRequestIds.map((id) => String(id)));
   let compOffMarksAuthoritative = false;
-  const revertedCompOffDayKeys = new Set();
+  /** @type {Set<string>} leave_request_id|ISO — never gap-fill / punch-fill these days */
+  const revertedLeaveDayKeys = new Set();
   if (compOffRequestIds.length) {
     const compOffRows = [];
     let compOffFetchFailed = false;
@@ -2609,7 +2695,7 @@ export async function fetchApprovedLeaveMarksForMonth(
         .select("leave_request_id, employee_code, register_date, applied_mark, reverted")
         .in("leave_request_id", compOffRequestIds.slice(i, i + 100));
       if (error) {
-        console.warn("C/O attendance marks fetch failed; using leave date ranges:", error.message);
+        console.warn("C/O attendance marks fetch failed; non-reverted applied marks only (no C/O date-range fill):", error.message);
         compOffFetchFailed = true;
         break;
       }
@@ -2620,12 +2706,15 @@ export async function fetchApprovedLeaveMarksForMonth(
       for (const row of compOffRows) {
         const date = normalizeDbDate(row.register_date);
         if (!date) continue;
+        const dayKey = leaveRequestDayKey(row.leave_request_id, date);
         if (row.reverted) {
-          revertedCompOffDayKeys.add(`${row.leave_request_id}|${date}`);
+          if (dayKey) revertedLeaveDayKeys.add(dayKey);
           continue;
         }
         if (date < fromDate || date > toDate) continue;
-        const req = approvedById.get(row.leave_request_id);
+        const req =
+          approvedById.get(row.leave_request_id) ||
+          approvedById.get(String(row.leave_request_id));
         if (!req) continue;
         const empCode = normalizeAttendanceEmpCode(req.employee_code);
         if (!empCode) continue;
@@ -2634,18 +2723,21 @@ export async function fetchApprovedLeaveMarksForMonth(
       }
     }
   }
-  const skipCompOffRequest = (req) => compOffMarksAuthoritative && compOffIdSet.has(req?.id);
+  // Never date-range gap-fill C/O — only non-reverted leave_attendance_marks (and
+  // punch+CO below) may paint CO. Prevents withdrawn days from resurfacing when the
+  // leave from→to / applied_day_marks JSON still lists them, or when CO fetch fails.
+  const skipCompOffRequest = (req) => isCompOffLeaveTypeCode(req?.leave_type_code);
 
   // Applied marks are best-effort. Do not send hundreds of leave IDs in one GET
   // `.in(...)` — that URL is too long and Supabase returns 500. Filter by month
-  // here; date-range fill below covers any remaining gaps.
+  // here; date-range fill below covers any remaining gaps (never for C/O).
+  // Include reverted rows so gap-fill can exclude withdrawn days for all leave types.
   const { data: applied, error: appliedErr } = await supabase
     .schema("indus_one")
     .from("admin_leave_attendance_marks")
     .select(
-      "leave_request_id, employee_code, register_date, applied_mark, previous_mark"
+      "leave_request_id, employee_code, register_date, applied_mark, previous_mark, reverted"
     )
-    .eq("reverted", false)
     .gte("register_date", fromDate)
     .lte("register_date", toDate);
 
@@ -2656,13 +2748,20 @@ export async function fetchApprovedLeaveMarksForMonth(
     const appliedWorking = [];
     const deferredWoSandwich = [];
     for (const row of applied || []) {
-      const req = approvedById.get(row.leave_request_id);
+      const req =
+        approvedById.get(row.leave_request_id) ||
+        approvedById.get(String(row.leave_request_id));
       if (!req) continue;
-      if (skipCompOffRequest(req)) continue;
+      const iso = normalizeDbDate(row.register_date);
+      if (row.reverted) {
+        const dayKey = leaveRequestDayKey(row.leave_request_id, iso);
+        if (dayKey) revertedLeaveDayKeys.add(dayKey);
+        continue;
+      }
+      if (skipCompOffRequest(req) && compOffMarksAuthoritative) continue;
       const empCode = normalizeAttendanceEmpCode(req.employee_code);
       if (!empCode) continue;
       if (row.employee_code && !codesMatch(empCode, row.employee_code)) continue;
-      const iso = normalizeDbDate(row.register_date);
       const prevOff = String(row.previous_mark ?? "").trim().toUpperCase();
       const reqFrom = normalizeDbDate(req.from_date);
       const reqTo = normalizeDbDate(req.to_date);
@@ -2719,6 +2818,7 @@ export async function fetchApprovedLeaveMarksForMonth(
   // the Admin cell is HD or a machine punch exists that day.
   // Full-day display uses every calendar day in from→to (incl. weekly off / 3rd Saturday).
   // Sandwich enumeration is leave-balance / WO-fill only — not register display.
+  // Never gap-fill C/O or any day with a reverted leave_attendance_marks row.
   for (const req of approvedById.values()) {
     if (skipCompOffRequest(req)) continue;
     const empCode = normalizeAttendanceEmpCode(req.employee_code);
@@ -2738,22 +2838,35 @@ export async function fetchApprovedLeaveMarksForMonth(
       if (day && marks[empCode]?.[day]) continue;
       const mark = overlayMarkForLeaveRequestDay(req, iso, null);
       if (!mark) continue;
+      if (
+        !canGapFillApprovedLeaveOverlayDay(iso, {
+          leaveTypeCode: req.leave_type_code,
+          proposedMark: mark,
+          leaveRequestId: req.id,
+          revertedDayKeys: revertedLeaveDayKeys,
+        })
+      ) {
+        continue;
+      }
       addLeaveMark(marks, empCode, iso, mark);
     }
   }
 
   // Leave-apply skips writing CO when a punch exists. Still surface CO on those
-  // request days so the register can show CO+P (reverted days stay excluded).
+  // request days so the register can show CO+P (reverted / withdrawn days stay excluded).
   if (compOffMarksAuthoritative && punches?.length) {
     const presentKeys = buildPresentKeysFromPunches(punches);
     for (const req of approvedById.values()) {
-      if (!compOffIdSet.has(req?.id)) continue;
+      if (!compOffIdSet.has(String(req?.id))) continue;
       const empCode = normalizeAttendanceEmpCode(req.employee_code);
       const reqFrom = normalizeDbDate(req.from_date);
       const reqTo = normalizeDbDate(req.to_date);
       if (!empCode || !reqFrom || !reqTo) continue;
       const windowFrom = reqFrom < fromDate ? fromDate : reqFrom;
       const windowTo = reqTo > toDate ? toDate : reqTo;
+      // When applied_day_marks was trimmed after a partial withdraw, only those dates
+      // remain eligible for punch+CO — prevents resurrecting reverted siblings.
+      const appliedDates = appliedDayMarkDateSet(req);
       for (const iso of enumerateLeaveDatesWithSandwich(reqFrom, reqTo, {
         halfDay: isHalfDayLeaveRequest(req),
         days: req.days,
@@ -2766,7 +2879,15 @@ export async function fetchApprovedLeaveMarksForMonth(
         },
       })) {
         if (iso < windowFrom || iso > windowTo) continue;
-        if (revertedCompOffDayKeys.has(`${req.id}|${iso}`)) continue;
+        if (
+          !canPunchFillCompOffDay(iso, {
+            leaveRequestId: req.id,
+            revertedDayKeys: revertedLeaveDayKeys,
+            appliedDates,
+          })
+        ) {
+          continue;
+        }
         const day = dayOfMonthFromIsoDate(iso);
         if (day && marks[empCode]?.[day]) continue;
         const punchKey = `${normalizeAttendanceEmpCode(empCode)}|${iso}`;
@@ -2935,9 +3056,13 @@ export function mergeApprovedLeaveMarksIntoManualMarks(
       const unapprovedLeave =
         !isRegisterHalfDayAttendanceMark(mark) &&
         (leaveSourced || (isRegisterLeaveMark(mark) && !approvedDays?.has(day)));
-      // When register rows were loaded we still keep the stored mark here; the
-      // leave pass below overrides it (including saved manual HD).
-      if (unapprovedLeave && !approvedDays?.has(day) && !registerRows?.length) continue;
+      // Drop unapproved leave when overlay marks are the only source (no register rows).
+      // Also drop leave-sourced C/O that is no longer in approvedLeaveMarks even when
+      // register rows are loaded — reverted/withdrawn CO must not linger on refresh.
+      if (unapprovedLeave && !approvedDays?.has(day)) {
+        if (!registerRows?.length) continue;
+        if (leaveSourced && isRegisterCoLeaveOverlayMark(mark)) continue;
+      }
       next[code][day] = mark;
     }
   }
@@ -2969,6 +3094,17 @@ export function mergeApprovedLeaveMarksIntoManualMarks(
         if (staleTourLeave) canonical = staleTourLeave.slice(6);
         else if (staleWfhLeave) canonical = staleWfhLeave.slice(4);
         else if (stalePresentLeave) canonical = stalePresentLeave.slice(2);
+      }
+
+      // C/O is for working days only (same rule as validateCoMark). Never paint CO /
+      // P/CO (or punch half P/CO) over a saved weekoff or holiday — that caused
+      // emp 9694 Dec-6 WO to snap back to CO after refresh when a stale leave
+      // attendance mark still said CO. PL/CL/SL sandwich onto WO / NH·PH is unchanged.
+      if (
+        isRegisterCoLeaveOverlayMark(canonical) &&
+        (existing === "WO" || isRegisterNhphMark(existing))
+      ) {
+        continue;
       }
 
       // Punch / Admin HD + leave type → P/{TYPE} (including when cell already shows Present).

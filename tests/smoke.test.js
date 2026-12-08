@@ -15,8 +15,11 @@ import {
   applyManualRegisterRowsToMarks,
   buildMonthlyRegisterGrid,
   buildRegisterEmployeeList,
+  canGapFillApprovedLeaveOverlayDay,
+  canPunchFillCompOffDay,
   computeEmployeeRegisterSummary,
   finalizeRegisterMarksAndRemarks,
+  isCompOffLeaveTypeCode,
   isEmployeeRelevantForRegisterMonth,
   isInactiveEmployeeRelevantForRegisterMonth,
   mergeApprovedLeaveMarksIntoManualMarks,
@@ -417,6 +420,96 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
     expect(merged['101'][12]).toBe('SL');
   });
 
+  it('emp 9694 Dec 6–8: WO wins over stale CO overlay; reverted leave-sourced CO is dropped', () => {
+    // Dec 6: register WO (manual or auto) must not snap back to CO from a stale leave mark.
+    // Dec 7–8: leave-sourced CO still on register after withdraw, but not in approved overlay → blank
+    const registerRows = [
+      {
+        employee_code: '9694',
+        register_date: '2026-12-06',
+        mark: 'WO',
+        mark_source: 'manual',
+        leave_request_id: null,
+      },
+      {
+        employee_code: '9694',
+        register_date: '2026-12-07',
+        mark: 'CO',
+        mark_source: 'leave',
+        leave_request_id: 'co-req-1',
+      },
+      {
+        employee_code: '9694',
+        register_date: '2026-12-08',
+        mark: 'CO',
+        mark_source: 'leave',
+        leave_request_id: 'co-req-1',
+      },
+    ];
+    const merged = mergeApprovedLeaveMarksIntoManualMarks(
+      { '9694': { 6: 'WO', 7: 'CO', 8: 'CO' } },
+      { '9694': { 6: 'CO' } },
+      { monthKey: '2026-12', registerRows }
+    );
+    expect(merged['9694'][6]).toBe('WO');
+    expect(merged['9694'][7]).toBeUndefined();
+    expect(merged['9694'][8]).toBeUndefined();
+  });
+
+  it('CO does not overwrite auto weekoff; PL/CL/SL sandwich still can', () => {
+    const registerRows = [
+      {
+        employee_code: '9694',
+        register_date: '2026-12-06',
+        mark: 'WO',
+        mark_source: 'auto_wo',
+        leave_request_id: null,
+      },
+      {
+        employee_code: '101',
+        register_date: '2026-12-06',
+        mark: 'WO',
+        mark_source: 'auto_wo',
+        leave_request_id: null,
+      },
+    ];
+    const merged = mergeApprovedLeaveMarksIntoManualMarks(
+      { '9694': { 6: 'WO' }, '101': { 6: 'WO' } },
+      { '9694': { 6: 'CO' }, '101': { 6: 'PL' } },
+      { monthKey: '2026-12', registerRows }
+    );
+    expect(merged['9694'][6]).toBe('WO');
+    expect(merged['101'][6]).toBe('PL');
+  });
+
+  it('approved CO still applies on a blank working day', () => {
+    const merged = mergeApprovedLeaveMarksIntoManualMarks(
+      { '9694': {} },
+      { '9694': { 5: 'CO' } },
+      { monthKey: '2026-12', registerRows: [] }
+    );
+    expect(merged['9694'][5]).toBe('CO');
+  });
+
+  it('approved non-CO leave on 7–8 wins over cleared CO cells', () => {
+    const registerRows = [
+      {
+        employee_code: '9694',
+        register_date: '2026-12-07',
+        mark: 'CO',
+        mark_source: 'leave',
+        leave_request_id: 'co-old',
+      },
+    ];
+    const merged = mergeApprovedLeaveMarksIntoManualMarks(
+      { '9694': { 7: 'CO' } },
+      { '9694': { 7: 'PL', 8: 'PL' } },
+      { monthKey: '2026-12', registerRows }
+    );
+    expect(merged['9694'][7]).toBe('PL');
+    expect(merged['9694'][8]).toBe('PL');
+  });
+
   it('approved leave replaces a manual weekoff', () => {
     const registerRows = [
       {
@@ -663,6 +756,170 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
       { year: 2026, month: 10 }
     );
     expect(summary.leave).toBe(5.5); // 0.5 + five PLs as shown on the grid
+  });
+});
+
+describe('comp-off balance summary vs detail ledger', () => {
+  it('aggregates Available to Apply by earn month with the same status rules as detail', async () => {
+    const { aggregateCompOffCreditsByEarnMonth, buildCompOffEmployeeRows, mapCompOffCreditDisplayStatus } =
+      await import('../src/lib/compOffBalance.js');
+
+    const credits = [
+      {
+        id: '1',
+        employee_code: '9694',
+        earned_date: '2026-10-04',
+        credit_amount: 1,
+        consumed_amount: 0,
+        remaining_amount: 1,
+        expiry_date: '9999-12-31',
+        status: 'available',
+      },
+      {
+        id: '2',
+        employee_code: '9694',
+        earned_date: '2026-10-12',
+        credit_amount: 1,
+        consumed_amount: 1,
+        remaining_amount: 0,
+        expiry_date: '9999-12-31',
+        status: 'consumed',
+      },
+      {
+        id: '3',
+        employee_code: '9694',
+        earned_date: '2026-09-01',
+        credit_amount: 1,
+        consumed_amount: 0,
+        remaining_amount: 1,
+        expiry_date: '2026-11-01',
+        status: 'expired',
+      },
+    ];
+
+    expect(mapCompOffCreditDisplayStatus(credits[0], '2026-12-08')).toBe('Available');
+    expect(mapCompOffCreditDisplayStatus(credits[1], '2026-12-08')).toBe('Used');
+    expect(mapCompOffCreditDisplayStatus(credits[2], '2026-12-08')).toBe('Expired');
+
+    const byMonth = aggregateCompOffCreditsByEarnMonth(credits, '2026-12-08');
+    expect(byMonth.get('9694|2026-10')).toEqual({
+      earned: 2,
+      used: 1,
+      expired: 0,
+      available: 1,
+    });
+    expect(byMonth.get('9694|2026-09')).toEqual({
+      earned: 1,
+      used: 0,
+      expired: 1,
+      available: 0,
+    });
+
+    const rows = buildCompOffEmployeeRows(
+      [{ empCode: '9694', employeeName: 'Test', department: 'HR' }],
+      [],
+      2026,
+      new Date('2026-12-08T12:00:00+05:30'),
+      { creditRows: credits }
+    );
+    expect(rows[0].monthBalances['2026-10']).toBe(1);
+    expect(rows[0].monthBalances['2026-09']).toBe(0);
+    expect(rows[0].monthStats['2026-10'].available).toBe(1);
+    expect(rows[0].monthStats['2026-09'].expired).toBe(1);
+    expect(rows[0].availableNow).toBe(1);
+  });
+
+  it('does not inflate month cells from earned when monthly summary remaining is 0', async () => {
+    const { buildCompOffEmployeeRows } = await import('../src/lib/compOffBalance.js');
+    const rows = buildCompOffEmployeeRows(
+      [{ empCode: '9694', employeeName: 'Test', department: 'HR' }],
+      [
+        {
+          employee_code: '9694',
+          month_key: '2026-10',
+          earned: 1,
+          used: 0,
+          expired: 1,
+          available: 0,
+          remaining: 0,
+        },
+      ],
+      2026
+    );
+    expect(rows[0].monthBalances['2026-10']).toBe(0);
+  });
+});
+
+describe('comp-off leave overlay reconciliation', () => {
+  it('treats COMP / C/O leave type aliases as CO', () => {
+    expect(isCompOffLeaveTypeCode('CO')).toBe(true);
+    expect(isCompOffLeaveTypeCode('C/O')).toBe(true);
+    expect(isCompOffLeaveTypeCode('COMP')).toBe(true);
+    expect(isCompOffLeaveTypeCode('COMP OFF')).toBe(true);
+    expect(isCompOffLeaveTypeCode('PL')).toBe(false);
+    expect(normalizeRegisterMarkForDb('COMP')).toBe('CO');
+  });
+
+  it('never gap-fills CO or reverted leave days', () => {
+    const reverted = new Set(['req-1|2026-12-07', 'req-1|2026-12-08']);
+    expect(
+      canGapFillApprovedLeaveOverlayDay('2026-12-07', {
+        leaveTypeCode: 'CO',
+        proposedMark: 'CO',
+        leaveRequestId: 'req-1',
+        revertedDayKeys: reverted,
+      })
+    ).toBe(false);
+    expect(
+      canGapFillApprovedLeaveOverlayDay('2026-12-07', {
+        leaveTypeCode: 'PL',
+        proposedMark: 'CO',
+        leaveRequestId: 'req-1',
+        revertedDayKeys: new Set(),
+      })
+    ).toBe(false);
+    expect(
+      canGapFillApprovedLeaveOverlayDay('2026-12-07', {
+        leaveTypeCode: 'PL',
+        proposedMark: 'PL',
+        leaveRequestId: 'req-1',
+        revertedDayKeys: reverted,
+      })
+    ).toBe(false);
+    expect(
+      canGapFillApprovedLeaveOverlayDay('2026-12-06', {
+        leaveTypeCode: 'PL',
+        proposedMark: 'PL',
+        leaveRequestId: 'req-1',
+        revertedDayKeys: reverted,
+      })
+    ).toBe(true);
+  });
+
+  it('punch+CO skips reverted days and dates trimmed from applied_day_marks', () => {
+    const reverted = new Set(['req-1|2026-12-07']);
+    const appliedDates = new Set(['2026-12-06']);
+    expect(
+      canPunchFillCompOffDay('2026-12-07', {
+        leaveRequestId: 'req-1',
+        revertedDayKeys: reverted,
+        appliedDates,
+      })
+    ).toBe(false);
+    expect(
+      canPunchFillCompOffDay('2026-12-08', {
+        leaveRequestId: 'req-1',
+        revertedDayKeys: new Set(),
+        appliedDates,
+      })
+    ).toBe(false);
+    expect(
+      canPunchFillCompOffDay('2026-12-06', {
+        leaveRequestId: 'req-1',
+        revertedDayKeys: reverted,
+        appliedDates,
+      })
+    ).toBe(true);
   });
 });
 
