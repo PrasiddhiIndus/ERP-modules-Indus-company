@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, RefreshCw, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { KpiTile, PageTaskHeader, StatusChip } from '../../components/erpUi';
+import { KpiTile, PageTaskHeader } from '../../components/erpUi';
 import {
   AreaTrendChart,
   BarCompareChart,
@@ -11,6 +11,7 @@ import {
   DonutChart,
 } from '../../components/charts/DashboardCharts';
 import {
+  LEAD_AXIS,
   LEAD_DIMENSIONS,
   activeFilterEntries,
   bucketLeadsByMonth,
@@ -24,39 +25,54 @@ import {
 const MAX_LEADS = 5000;
 
 /** Colour dots + counts under each chart; clicking a row filters the dashboard. */
-function BreakdownList({ rows, activeValue, onPick, colorFrom = 0 }) {
+function BreakdownList({ rows, activeValue, onPick, colorFrom = 0, nameHeader = 'Name' }) {
   if (!rows.length) {
     return <p className="type-meta text-ink-muted px-1 py-2">Nothing recorded yet.</p>;
   }
   return (
-    <ul className="space-y-0.5 max-h-[168px] overflow-y-auto pr-1">
-      {rows.map((row, i) => {
-        const selected = activeValue === row.name;
-        return (
-          <li key={row.name}>
-            <button
-              type="button"
-              onClick={() => onPick(row.name)}
-              disabled={row.__rest}
-              className={`w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
-                selected ? 'bg-accent-soft' : 'hover:bg-row-hover'
-              } ${row.__rest ? 'cursor-default opacity-70' : ''}`}
-              title={row.__rest ? 'Smaller values grouped together' : `Show only ${row.name}`}
-            >
-              <span
-                className="h-2.5 w-2.5 rounded-sm shrink-0"
-                style={{ background: CHART_SERIES[(i + colorFrom) % CHART_SERIES.length] }}
-              />
-              <span className={`type-table-cell truncate ${selected ? 'text-ink font-medium' : 'text-ink-secondary'}`}>
-                {row.name}
-              </span>
-              <span className="type-num ml-auto tabular-nums text-ink">{row.value}</span>
-              <span className="type-meta text-ink-muted w-9 text-right tabular-nums">{row.share}%</span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="min-w-0">
+      <div className="flex items-center gap-2 px-2 pb-1.5 type-mono-caption text-ink-muted">
+        <span className="min-w-0 flex-1 truncate">{nameHeader}</span>
+        <span className="shrink-0 tabular-nums">Leads</span>
+        <span className="w-10 shrink-0 text-right">Share</span>
+      </div>
+      <ul className="min-w-0 space-y-0.5 max-h-[220px] overflow-y-auto pr-1">
+        {rows.map((row, i) => {
+          const selected = activeValue === row.name;
+          return (
+            <li key={row.name} className="min-w-0">
+              <button
+                type="button"
+                onClick={() => onPick(row.name)}
+                disabled={row.__rest}
+                className={`w-full min-w-0 flex items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
+                  selected ? 'bg-accent-soft' : 'hover:bg-row-hover'
+                } ${row.__rest ? 'cursor-default opacity-70' : ''}`}
+                title={row.__rest ? 'Smaller values grouped together' : `Show only ${row.name}`}
+              >
+                <span
+                  className="h-2.5 w-2.5 rounded-sm shrink-0"
+                  style={{ background: CHART_SERIES[(i + colorFrom) % CHART_SERIES.length] }}
+                />
+                <span className={`type-table-cell min-w-0 flex-1 truncate ${selected ? 'text-ink font-medium' : 'text-ink-secondary'}`}>
+                  {row.name}
+                </span>
+                <span className="type-num shrink-0 tabular-nums text-ink">{row.value}</span>
+                <span className="type-meta text-ink-muted w-10 shrink-0 text-right tabular-nums">{row.share}%</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function AxisKey({ y, x }) {
+  return (
+    <span className="block mt-0.5 text-ink-muted">
+      Y-axis: {y} · X-axis: {x}
+    </span>
   );
 }
 
@@ -133,11 +149,11 @@ export default function LeadDashboard() {
   const isEmpty = !loading && !loadError && leads.length === 0;
 
   return (
-    <div className="w-full h-screen overflow-y-auto bg-canvas p-2 sm:p-3 md:p-4 lg:p-6">
-      <div className="mx-auto max-w-[1400px] space-y-4">
+    <div className="w-full min-w-0">
+      <div className="mx-auto max-w-[1400px] min-w-0 space-y-4">
         <PageTaskHeader
           title="Lead Dashboard"
-          subtitle="Where the project leads sit — by industry, state and stage. Click any slice, bar or list row to focus the whole page on it."
+          subtitle="Project leads by industry, project state, project stage, project type and ownership. Click a slice, bar or list row to focus the page."
         >
           <button
             type="button"
@@ -181,43 +197,43 @@ export default function LeadDashboard() {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 min-w-0">
               <KpiTile
-                label="Leads in view"
+                label="Total leads"
                 value={loading ? '…' : summary.leads}
-                sub={activeFilters.length ? `of ${totals.leads} total` : 'All leads'}
+                sub={activeFilters.length ? `of ${totals.leads} in Lead Master` : 'From Lead Master'}
               />
               <KpiTile
                 label="Companies"
                 value={loading ? '…' : summary.companies}
-                sub="Distinct organisations"
+                sub="Distinct company names"
               />
               <KpiTile
-                label="States covered"
+                label="Project states"
                 value={loading ? '…' : summary.states}
-                sub="Project locations"
+                sub="Distinct project states"
               />
               <KpiTile
                 label="Industries"
                 value={loading ? '…' : summary.industries}
-                sub={`${summary.stages} stage${summary.stages === 1 ? '' : 's'} in play`}
+                sub={`${summary.stages} project stage${summary.stages === 1 ? '' : 's'}`}
               />
             </div>
 
             {activeFilters.length ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-accent-border bg-accent-soft px-3 py-2">
-                <span className="type-meta text-ink-secondary">Focused on:</span>
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-accent-border bg-accent-soft px-3 py-2 min-w-0">
+                <span className="type-meta text-ink-secondary shrink-0">Focused on:</span>
                 {activeFilters.map((f) => (
                   <button
                     key={f.key}
                     type="button"
                     onClick={() => setFilters((prev) => ({ ...prev, [f.key]: null }))}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-xs text-ink hover:border-accent"
+                    className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-xs text-ink hover:border-accent"
                     title={`Remove ${f.label} filter`}
                   >
-                    <span className="text-ink-muted">{f.label}:</span>
-                    {f.value}
-                    <X className="w-3 h-3" />
+                    <span className="text-ink-muted shrink-0">{f.label}:</span>
+                    <span className="truncate">{f.value}</span>
+                    <X className="w-3 h-3 shrink-0" />
                   </button>
                 ))}
                 <button
@@ -230,93 +246,140 @@ export default function LeadDashboard() {
               </div>
             ) : null}
 
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch min-w-0">
               <ChartPanel
+                className="min-w-0"
                 title="Project stage"
-                subtitle="Share of leads at each stage"
-                height={190}
+                subtitle={
+                  <>
+                    <span className="block type-truncate">Share of leads by project stage</span>
+                    <AxisKey y={LEAD_AXIS.project_stage} x={LEAD_AXIS.leads} />
+                  </>
+                }
+                height="auto"
                 right={
                   filters.project_stage ? (
-                    <StatusChip label={filters.project_stage} severity="info" />
+                    <span
+                      className="erp-badge max-w-[9rem] overflow-hidden border-info-border bg-info-soft text-info"
+                      title={filters.project_stage}
+                    >
+                      <span className="truncate">{filters.project_stage}</span>
+                    </span>
                   ) : null
                 }
               >
-                <DonutChart
-                  data={stageRows}
-                  height={190}
-                  centerLabel="Leads"
-                  centerValue={stageTotal}
-                  formatter={countFormatter}
-                  activeName={filters.project_stage}
-                  onSliceClick={(d) => d?.name && !d.__rest && pick('project_stage')(d.name)}
-                />
+                <div className="mx-auto w-full max-w-[240px]">
+                  <DonutChart
+                    data={stageRows}
+                    height={200}
+                    centerLabel="Leads"
+                    centerValue={stageTotal}
+                    formatter={countFormatter}
+                    activeName={filters.project_stage}
+                    onSliceClick={(d) => d?.name && !d.__rest && pick('project_stage')(d.name)}
+                  />
+                </div>
+                <div className="mt-3 border-t border-divider pt-3 min-w-0">
+                  <BreakdownList
+                    rows={breakdowns.project_stage || []}
+                    activeValue={filters.project_stage}
+                    onPick={pick('project_stage')}
+                    nameHeader={LEAD_AXIS.project_stage}
+                  />
+                </div>
               </ChartPanel>
 
-              <ChartPanel title="Industry" subtitle="Top industries by lead count" height={190}>
-                <BarCompareChart
-                  data={industryRows}
-                  height={190}
-                  layout="horizontal"
-                  categoryWidth={132}
-                  series={[{ key: 'value', name: 'Leads', color: CHART_SERIES[1] }]}
-                  xTickFormatter={(v) => String(v)}
-                  formatter={countFormatter}
-                  activeName={filters.industry}
-                  onBarClick={(d) => d?.name && !d.__rest && pick('industry')(d.name)}
-                />
+              <ChartPanel
+                className="min-w-0"
+                title="Industry"
+                subtitle={
+                  <>
+                    <span className="block type-truncate">Top industries by number of leads</span>
+                    <AxisKey y={LEAD_AXIS.industry} x={LEAD_AXIS.leads} />
+                  </>
+                }
+                height="auto"
+              >
+                <div className="min-w-0 w-full">
+                  <BarCompareChart
+                    data={industryRows}
+                    height={248}
+                    layout="horizontal"
+                    categoryWidth={100}
+                    series={[{ key: 'value', name: LEAD_AXIS.leads, color: CHART_SERIES[1] }]}
+                    xTickFormatter={(v) => String(v)}
+                    formatter={countFormatter}
+                    activeName={filters.industry}
+                    xAxisLabel={LEAD_AXIS.leads}
+                    onBarClick={(d) => d?.name && !d.__rest && pick('industry')(d.name)}
+                  />
+                </div>
+                <div className="mt-3 border-t border-divider pt-3 min-w-0">
+                  <BreakdownList
+                    rows={breakdowns.industry || []}
+                    activeValue={filters.industry}
+                    onPick={pick('industry')}
+                    colorFrom={1}
+                    nameHeader={LEAD_AXIS.industry}
+                  />
+                </div>
               </ChartPanel>
 
-              <ChartPanel title="Project state" subtitle="Where the projects are" height={190}>
-                <BarCompareChart
-                  data={stateRows}
-                  height={190}
-                  layout="horizontal"
-                  categoryWidth={122}
-                  series={[{ key: 'value', name: 'Leads', color: CHART_SERIES[2] }]}
-                  xTickFormatter={(v) => String(v)}
-                  formatter={countFormatter}
-                  activeName={filters.project_state}
-                  onBarClick={(d) => d?.name && !d.__rest && pick('project_state')(d.name)}
-                />
+              <ChartPanel
+                className="min-w-0"
+                title="Project state"
+                subtitle={
+                  <>
+                    <span className="block type-truncate">Top project states by number of leads</span>
+                    <AxisKey y={LEAD_AXIS.project_state} x={LEAD_AXIS.leads} />
+                  </>
+                }
+                height="auto"
+              >
+                <div className="min-w-0 w-full">
+                  <BarCompareChart
+                    data={stateRows}
+                    height={248}
+                    layout="horizontal"
+                    categoryWidth={100}
+                    series={[{ key: 'value', name: LEAD_AXIS.leads, color: CHART_SERIES[2] }]}
+                    xTickFormatter={(v) => String(v)}
+                    formatter={countFormatter}
+                    activeName={filters.project_state}
+                    xAxisLabel={LEAD_AXIS.leads}
+                    onBarClick={(d) => d?.name && !d.__rest && pick('project_state')(d.name)}
+                  />
+                </div>
+                <div className="mt-3 border-t border-divider pt-3 min-w-0">
+                  <BreakdownList
+                    rows={breakdowns.project_state || []}
+                    activeValue={filters.project_state}
+                    onPick={pick('project_state')}
+                    colorFrom={2}
+                    nameHeader={LEAD_AXIS.project_state}
+                  />
+                </div>
               </ChartPanel>
             </div>
 
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-              <div className="rounded-card border border-border bg-surface shadow-card p-3 sm:p-4">
-                <p className="type-mono-caption text-ink-muted mb-2">All stages</p>
-                <BreakdownList
-                  rows={breakdowns.project_stage || []}
-                  activeValue={filters.project_stage}
-                  onPick={pick('project_stage')}
-                />
-              </div>
-              <div className="rounded-card border border-border bg-surface shadow-card p-3 sm:p-4">
-                <p className="type-mono-caption text-ink-muted mb-2">All industries</p>
-                <BreakdownList
-                  rows={breakdowns.industry || []}
-                  activeValue={filters.industry}
-                  onPick={pick('industry')}
-                  colorFrom={1}
-                />
-              </div>
-              <div className="rounded-card border border-border bg-surface shadow-card p-3 sm:p-4">
-                <p className="type-mono-caption text-ink-muted mb-2">All project states</p>
-                <BreakdownList
-                  rows={breakdowns.project_state || []}
-                  activeValue={filters.project_state}
-                  onPick={pick('project_state')}
-                  colorFrom={2}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 xl:grid-cols-4 gap-4">
-              <ChartPanel title="Project type" subtitle="New vs expansion" height={170}>
-                <div className="flex items-center gap-2 h-full">
-                  <div className="w-[46%] min-w-0">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch min-w-0">
+              <ChartPanel
+                className="min-w-0"
+                title="Project type"
+                subtitle={
+                  <>
+                    <span className="block type-truncate">Share of leads by project type</span>
+                    <AxisKey y={LEAD_AXIS.project_type} x={LEAD_AXIS.leads} />
+                  </>
+                }
+                height="auto"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
+                  <div className="w-full sm:w-44 shrink-0 min-w-0">
                     <DonutChart
                       data={typeRows}
-                      height={166}
+                      height={168}
+                      centerLabel="Leads"
                       formatter={countFormatter}
                       activeName={filters.project_type}
                       onSliceClick={(d) => d?.name && !d.__rest && pick('project_type')(d.name)}
@@ -327,17 +390,29 @@ export default function LeadDashboard() {
                       rows={typeRows}
                       activeValue={filters.project_type}
                       onPick={pick('project_type')}
+                      nameHeader={LEAD_AXIS.project_type}
                     />
                   </div>
                 </div>
               </ChartPanel>
 
-              <ChartPanel title="Ownership" subtitle="Who owns the project" height={170}>
-                <div className="flex items-center gap-2 h-full">
-                  <div className="w-[46%] min-w-0">
+              <ChartPanel
+                className="min-w-0"
+                title="Ownership"
+                subtitle={
+                  <>
+                    <span className="block type-truncate">Share of leads by ownership</span>
+                    <AxisKey y={LEAD_AXIS.ownership} x={LEAD_AXIS.leads} />
+                  </>
+                }
+                height="auto"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
+                  <div className="w-full sm:w-44 shrink-0 min-w-0">
                     <DonutChart
                       data={ownershipRows}
-                      height={166}
+                      height={168}
+                      centerLabel="Leads"
                       formatter={countFormatter}
                       activeName={filters.ownership}
                       onSliceClick={(d) => d?.name && !d.__rest && pick('ownership')(d.name)}
@@ -348,26 +423,36 @@ export default function LeadDashboard() {
                       rows={ownershipRows}
                       activeValue={filters.ownership}
                       onPick={pick('ownership')}
+                      nameHeader={LEAD_AXIS.ownership}
                     />
                   </div>
                 </div>
               </ChartPanel>
+            </div>
 
-              <ChartPanel
-                title="Lead activity"
-                subtitle="Leads by the sheet's Updated On, last 12 months"
-                height={170}
-                className="xl:col-span-2"
-              >
+            <ChartPanel
+              className="min-w-0"
+              title="Lead activity by month"
+              subtitle={
+                <>
+                  <span className="block type-truncate">Leads counted by Updated on date · last 12 months</span>
+                  <AxisKey y={LEAD_AXIS.leads} x={LEAD_AXIS.month} />
+                </>
+              }
+              height="auto"
+            >
+              <div className="min-w-0 w-full">
                 <AreaTrendChart
                   data={trend}
-                  height={170}
-                  series={[{ key: 'value', name: 'Leads', color: CHART_SERIES[0] }]}
+                  height={260}
+                  series={[{ key: 'value', name: LEAD_AXIS.leads, color: CHART_SERIES[0] }]}
                   yTickFormatter={(v) => String(v)}
                   formatter={countFormatter}
+                  xAxisLabel={LEAD_AXIS.month}
+                  yAxisLabel={LEAD_AXIS.leads}
                 />
-              </ChartPanel>
-            </div>
+              </div>
+            </ChartPanel>
           </>
         )}
       </div>

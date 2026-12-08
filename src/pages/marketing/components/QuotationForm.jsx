@@ -7,6 +7,12 @@ import FormDateInput from "../../../components/FormDateInput";
 
 
 import { toast } from "../../../lib/toast";
+import {
+  QUOTATION_STATUS_OPTIONS,
+  formQuotationStatus,
+  syncEnquiryStatusFromQuotation,
+} from "../lib/quotationEnquiryStatus";
+
 const QuotationForm = ({ 
   isOpen, 
   onClose, 
@@ -56,7 +62,7 @@ const QuotationForm = ({
     gst_type: 'IGST',
     gst_percentage: 18,
     terms_and_conditions: '',
-    status: 'Draft',
+    status: 'Sent',
     assigned_to: '',
   });
 
@@ -75,7 +81,7 @@ const QuotationForm = ({
           gst_type: quotation.gst_type || 'IGST',
           gst_percentage: quotation.gst_percentage || 18,
           terms_and_conditions: quotation.terms_and_conditions || 'GST At Actuals',
-          status: quotation.status || 'Draft',
+          status: formQuotationStatus(quotation.status),
           assigned_to: quotation.assigned_to || '',
         });
         setCostingDescription(quotation.payment_terms || '');
@@ -95,7 +101,7 @@ const QuotationForm = ({
           gst_type: 'IGST',
           gst_percentage: 18,
           terms_and_conditions: 'GST At Actuals',
-          status: 'Draft',
+          status: 'Sent',
           assigned_to: '',
         });
         setCostingDescription('');
@@ -650,7 +656,7 @@ const QuotationForm = ({
         gst_type: formData.gst_type || 'IGST',
         gst_percentage: formData.gst_percentage || 18,
         terms_and_conditions: formData.terms_and_conditions || '',
-        status: formData.status || 'Draft',
+        status: formQuotationStatus(formData.status),
         assigned_to: formData.assigned_to || null,
         quotation_number: quotation ? quotation.quotation_number : quotationNumber,
         payment_terms: costingDescription,
@@ -680,6 +686,15 @@ const QuotationForm = ({
           throw error;
         }
         result = data;
+        if (formData.enquiry_id) {
+          await syncEnquiryStatusFromQuotation(supabase, {
+            enquiryId: formData.enquiry_id,
+            quotationId: result.id,
+            quotationStatus: formQuotationStatus(formData.status),
+            userId: user.id,
+            markConverted: true,
+          });
+        }
       } else {
         // Try to insert with retry mechanism for duplicate key errors
         let insertAttempts = 0;
@@ -727,18 +742,15 @@ const QuotationForm = ({
             result = data;
             insertSuccess = true;
 
-            // Mark enquiry as converted only after successful quotation creation
+            // Mark enquiry converted + sync Enquiry Status from quotation status
             if (formData.enquiry_id) {
-              await supabase
-                .from('marketing_enquiries')
-                .update({ 
-                  is_converted_to_quotation: true, 
-                  converted_quotation_id: result.id,
-                  status: 'Converted',
-                  updated_by: user.id,
-                  updated_at: new Date().toISOString(),
-                })
-                .eq('id', formData.enquiry_id);
+              await syncEnquiryStatusFromQuotation(supabase, {
+                enquiryId: formData.enquiry_id,
+                quotationId: result.id,
+                quotationStatus: formQuotationStatus(formData.status),
+                userId: user.id,
+                markConverted: true,
+              });
             }
           } catch (insertError) {
             lastError = insertError;
@@ -1045,19 +1057,21 @@ const QuotationForm = ({
                 Status <span className="text-red-500">*</span>
               </label>
               <select
-                value={formData.status}
+                value={formQuotationStatus(formData.status)}
                 onChange={(e) => setFormData({ ...formData, status: e.target.value })}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500"
                 required
               >
-                <option value="Draft">Draft</option>
-                <option value="Sent">Sent</option>
-                <option value="Rejected">Reject</option>
+                {QUOTATION_STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
               <p className="mt-1 text-xs text-gray-500">
-                {formData.status === 'Draft' && 'Saves only in quotation table'}
-                {formData.status === 'Sent' && 'Saves and allows moving to internal quotation'}
-                {formData.status === 'Rejected' && 'Saves but cannot be moved to internal quotation'}
+                {formData.status === 'Sent' && 'Enquiry stays Open. Conversion to purchase order remains available.'}
+                {formData.status === 'Reject' && 'Enquiry becomes Lost. Conversion to purchase order is blocked.'}
+                {formData.status === 'Cancel' && 'Enquiry becomes Postpone. Conversion to purchase order is blocked.'}
               </p>
             </div>
           </div>

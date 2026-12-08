@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { X, Plus, Edit2, Trash2, MoreVertical, Download, Search, ChevronLeft, ChevronRight, User } from 'lucide-react';
+import { DenseTable, PageTaskHeader } from '../../components/erpUi';
 import { exportToExcel } from './utils/excelExport';
 import { formatDateDdMmYyyy } from '../../utils/dateDisplay';
 import { toast } from "../../lib/toast";
@@ -16,7 +17,7 @@ import {
   clientFormAfterNameEdit,
 } from './lib/clientContacts';
 import { confirmDialog } from "../../lib/dialog";
-import { SortableTh, sortRows } from "./components/tableSort";
+import { SortableHeader, sortRows } from "./components/tableSort";
 
 const ClientMaster = () => {
   const [clients, setClients] = useState([]);
@@ -280,140 +281,247 @@ const ClientMaster = () => {
     setShowForm(true);
   };
 
-  return (
-    <div className="w-full h-screen overflow-y-auto p-2 sm:p-3 md:p-4 lg:p-6">
-      <div className="bg-white shadow p-3 sm:p-4 md:p-6 rounded-lg mb-4 md:mb-6">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4 md:mb-6">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">Client Master</h1>
-            <p className="text-sm sm:text-base text-gray-600 mt-1">Manage all your clients</p>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 w-full sm:w-auto">
-            <div className="relative w-full sm:w-[260px]">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search clients…"
-                className="w-full pl-9 pr-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
-              />
-            </div>
-            <button
-              onClick={handleExport}
-              className="flex items-center justify-center space-x-2 px-3 sm:px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors text-sm sm:text-base"
-            >
-              <Download className="w-4 h-4" />
-              <span className="hidden sm:inline">Export Excel</span>
-              <span className="sm:hidden">Export</span>
-            </button>
-            <button
-              onClick={openNewClient}
-              className="flex items-center justify-center space-x-2 px-3 sm:px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors text-sm sm:text-base"
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Client</span>
-            </button>
-          </div>
-        </div>
+  const closeMenu = () => setMenuOpen(null);
 
-        <div className="bg-white rounded-xl shadow-sm overflow-hidden">
-          {loading ? (
-            <div className="p-4 sm:p-8 text-center text-gray-500">Loading...</div>
-          ) : clients.length === 0 ? (
-            <div className="p-4 sm:p-8 text-center text-gray-500">No clients found</div>
-          ) : (
-            <div className="overflow-x-auto -mx-3 sm:mx-0">
-              <table className="w-full min-w-[800px]">
-                <thead className="bg-gray-100 border-b border-gray-200">
-                  <tr>
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-center text-[11px] font-bold uppercase tracking-wider text-gray-800 w-11">S.No</th>
-                    <SortableTh label="Client Name" column="name" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left" />
-                    <SortableTh label="Industry" column="industry" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left" />
-                    <SortableTh label="City" column="city" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left" />
-                    <SortableTh label="State" column="state" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left" />
-                    <SortableTh label="Contact people" column="people" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left" />
-                    <SortableTh label="Emails" column="emails" sort={tableSort} onSort={setTableSort} className="px-3 sm:px-6 py-2 sm:py-3 text-left hidden lg:table-cell" />
-                    <th className="px-3 sm:px-6 py-2 sm:py-3 text-right text-[11px] font-bold uppercase tracking-wider text-gray-800">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="bg-white divide-y divide-gray-200">
-                  {sortRows(clients, tableSort, (row, key) => {
-                    if (key === "name") return row.client_name || "";
-                    if (key === "industry") return row.industry || "";
-                    if (key === "city") return row.city || "";
-                    if (key === "state") return row.state || "";
-                    if (key === "people") return formatPersonsSummary(row).map((person) => person.name).filter(Boolean).join(", ");
-                    if (key === "emails") return parseStringList(row.contact_emails).join(", ") || row.contact_email || "";
-                    return "";
-                  }).map((client, idx) => {
-                    const people = formatPersonsSummary(client);
-                    return (
-                    <tr key={client.id} className="hover:bg-gray-50">
-                      <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm text-center tabular-nums text-gray-600">{(currentPage - 1) * itemsPerPage + idx + 1}</td>
-                      <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm font-medium text-gray-900">{client.client_name}</td>
-                      <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm text-gray-500">{client.industry || '-'}</td>
-                      <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm text-gray-500">{client.city || '-'}</td>
-                      <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm text-gray-500">{client.state || '-'}</td>
-                      <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm text-gray-700">
-                        {people.length ? (
-                          <div className="space-y-1.5">
-                            {people.map((p, i) => (
-                              <div key={`${client.id}-p-${i}`}>
-                                <div className="font-medium text-gray-900">
-                                  {p.name || 'Contact'}
-                                  {i === 0 ? <span className="ml-1 text-[10px] font-normal uppercase tracking-wide text-purple-600">Primary</span> : null}
-                                </div>
-                                {p.numbers.length ? (
-                                  <div className="text-xs text-gray-500">{p.numbers.join(', ')}</div>
-                                ) : null}
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-gray-400">-</span>
-                        )}
-                      </td>
-                      <td className="px-3 sm:px-6 py-3 sm:py-4 text-sm text-gray-500 hidden lg:table-cell">
-                        {people.flatMap((p) => p.emails).filter(Boolean).join(', ') || '-'}
-                      </td>
-                      <td className="px-3 sm:px-6 py-3 sm:py-4 text-right text-sm font-medium relative">
-                        <button
-                          onClick={() => setMenuOpen(menuOpen === client.id ? null : client.id)}
-                          className="p-2 hover:bg-gray-100 rounded-lg"
-                        >
-                          <MoreVertical className="w-4 h-4" />
-                        </button>
-                        {menuOpen === client.id && (
-                          <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg z-[80] border border-gray-200">
-                            <button
-                              onClick={() => handleEdit(client)}
-                              className="flex items-center space-x-2 w-full px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              onClick={() => handleDelete(client.id)}
-                              className="flex items-center space-x-2 w-full px-4 py-2 text-sm text-red-600 hover:bg-red-50"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                              <span>Delete</span>
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+  const sortedClients = useMemo(
+    () =>
+      sortRows(clients, tableSort, (row, key) => {
+        if (key === 'name') return row.client_name || '';
+        if (key === 'industry') return row.industry || '';
+        if (key === 'city') return row.city || '';
+        if (key === 'state') return row.state || '';
+        if (key === 'people') {
+          return formatPersonsSummary(row)
+            .map((person) => person.name)
+            .filter(Boolean)
+            .join(', ');
+        }
+        if (key === 'emails') {
+          return parseStringList(row.contact_emails).join(', ') || row.contact_email || '';
+        }
+        return '';
+      }),
+    [clients, tableSort]
+  );
+
+  const columns = useMemo(
+    () => [
+      {
+        key: 'client_name',
+        label: 'Client Name',
+        widthClassName: 'w-[18%] min-w-[9.5rem]',
+        headerRender: () => (
+          <SortableHeader label="Client Name" column="name" sort={tableSort} onSort={setTableSort} />
+        ),
+        render: (row) => (
+          <span className="font-medium text-ink block truncate" title={row.client_name || ''}>
+            {row.client_name || '-'}
+          </span>
+        ),
+      },
+      {
+        key: 'industry',
+        label: 'Industry',
+        widthClassName: 'w-[14%] min-w-[7rem]',
+        headerRender: () => (
+          <SortableHeader label="Industry" column="industry" sort={tableSort} onSort={setTableSort} />
+        ),
+        render: (row) => (
+          <span className="block truncate" title={row.industry || ''}>
+            {row.industry || '-'}
+          </span>
+        ),
+      },
+      {
+        key: 'city',
+        label: 'City',
+        widthClassName: 'w-[10%] min-w-[5.5rem]',
+        headerRender: () => (
+          <SortableHeader label="City" column="city" sort={tableSort} onSort={setTableSort} />
+        ),
+        render: (row) => (
+          <span className="block truncate" title={row.city || ''}>
+            {row.city || '-'}
+          </span>
+        ),
+      },
+      {
+        key: 'state',
+        label: 'State',
+        widthClassName: 'w-[10%] min-w-[5.5rem]',
+        headerRender: () => (
+          <SortableHeader label="State" column="state" sort={tableSort} onSort={setTableSort} />
+        ),
+        render: (row) => (
+          <span className="block truncate" title={row.state || ''}>
+            {row.state || '-'}
+          </span>
+        ),
+      },
+      {
+        key: 'contact_people',
+        label: 'Contact Person',
+        widthClassName: 'w-[18%] min-w-[9rem]',
+        headerRender: () => (
+          <SortableHeader label="Contact Person" column="people" sort={tableSort} onSort={setTableSort} />
+        ),
+        render: (row) => {
+          const people = formatPersonsSummary(row);
+          if (!people.length) return <span className="text-ink-muted">-</span>;
+          return (
+            <div className="space-y-0.5 min-w-0">
+              {people.map((p, i) => {
+                const line = [p.name || 'Contact', p.numbers.join(', ')].filter(Boolean).join(' · ');
+                return (
+                  <div key={`${row.id}-p-${i}`} className="min-w-0 truncate" title={line}>
+                    <span className="font-medium text-ink">{p.name || 'Contact'}</span>
+                    {i === 0 ? (
+                      <span className="ml-1 text-[10px] font-normal uppercase tracking-wide text-accent">
+                        Primary
+                      </span>
+                    ) : null}
+                    {p.numbers.length ? (
+                      <span className="text-xs text-ink-muted"> · {p.numbers.join(', ')}</span>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
+          );
+        },
+      },
+      {
+        key: 'emails',
+        label: 'Email',
+        widthClassName: 'w-[16%] min-w-[8rem]',
+        headerRender: () => (
+          <SortableHeader label="Email" column="emails" sort={tableSort} onSort={setTableSort} />
+        ),
+        render: (row) => {
+          const emails = formatPersonsSummary(row)
+            .flatMap((p) => p.emails)
+            .filter(Boolean);
+          const text = emails.length ? emails.join(', ') : '-';
+          return (
+            <span className="block truncate text-ink-secondary" title={emails.length ? text : ''}>
+              {text}
+            </span>
+          );
+        },
+      },
+      {
+        key: 'actions',
+        label: 'Actions',
+        headerClassName: 'text-center',
+        widthClassName: 'w-[4.5rem] min-w-[4.5rem] max-w-[4.5rem]',
+        cellClassName: 'text-center relative overflow-visible',
+        headerRender: () => (
+          <span className="inline-flex w-full justify-center leading-tight">Actions</span>
+        ),
+        render: (row) => (
+          <div className="relative inline-flex justify-center" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setMenuOpen(menuOpen === row.id ? null : row.id)}
+              className="p-1.5 rounded-md text-ink-muted hover:bg-row-hover hover:text-ink"
+              aria-label="Open row actions"
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+            {menuOpen === row.id ? (
+              <div className="absolute right-0 top-full mt-1 w-40 rounded-md border border-border bg-surface shadow-lg z-[80]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeMenu();
+                    handleEdit(row);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-ink hover:bg-row-hover"
+                >
+                  <Edit2 className="w-4 h-4" />
+                  <span>Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeMenu();
+                    handleDelete(row.id);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-critical hover:bg-critical-soft"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ),
+      },
+    ],
+    [tableSort, menuOpen]
+  );
+
+  return (
+    <div className="w-full min-w-0">
+      <div className="mx-auto max-w-[1400px] min-w-0 space-y-4">
+        <PageTaskHeader
+          title="Client Master"
+          subtitle="Companies and contact people used across Marketing."
+        >
+          <div className="relative w-full sm:w-[260px]">
+            <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search clients…"
+              className="w-full pl-9 pr-3 py-2 rounded-lg border border-border bg-surface text-sm text-ink focus:border-accent focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-border bg-surface text-sm text-ink-secondary hover:border-accent-border"
+          >
+            <Download className="w-4 h-4" />
+            Export Excel
+          </button>
+          <button
+            type="button"
+            onClick={openNewClient}
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-accent text-white text-sm hover:bg-accent-deep"
+          >
+            <Plus className="w-4 h-4" />
+            New client
+          </button>
+        </PageTaskHeader>
+
+        <div className="rounded-card border border-border bg-surface shadow-card overflow-hidden">
+          {loading ? (
+            <div className="p-8 text-center text-ink-muted">Loading clients…</div>
+          ) : sortedClients.length === 0 ? (
+            <div className="p-8 text-center text-ink-muted">
+              {searchQuery.trim() ? 'No clients match that search.' : 'No clients yet. Add a client to get started.'}
+            </div>
+          ) : (
+            <DenseTable
+              columns={columns}
+              rows={sortedClients}
+              rowKey="id"
+              frozenColumnCount={0}
+              serialOffset={(currentPage - 1) * itemsPerPage}
+              serialLabel="Sr.No."
+              stickyHeader
+              scrollMaxHeight="calc(100dvh - 16rem)"
+              density="compact"
+              layout="fixed"
+              onRowClick={handleEdit}
+            />
           )}
 
           {!loading && totalCount > itemsPerPage ? (
-            <div className="flex items-center justify-between gap-3 px-3 sm:px-6 py-3 border-t bg-white">
-              <p className="text-xs text-gray-600">
+            <div className="flex items-center justify-between gap-3 px-3 sm:px-6 py-3 border-t border-divider bg-surface">
+              <p className="type-meta text-ink-muted">
                 Showing {(currentPage - 1) * itemsPerPage + 1}-
                 {Math.min(currentPage * itemsPerPage, totalCount)} of {totalCount}
               </p>
@@ -422,7 +530,7 @@ const ClientMaster = () => {
                   type="button"
                   onClick={() => fetchClients(Math.max(1, currentPage - 1))}
                   disabled={currentPage <= 1}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border text-sm disabled:opacity-40"
                 >
                   <ChevronLeft className="w-4 h-4" /> Prev
                 </button>
@@ -430,7 +538,7 @@ const ClientMaster = () => {
                   type="button"
                   onClick={() => fetchClients(currentPage + 1)}
                   disabled={currentPage * itemsPerPage >= totalCount}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border text-sm disabled:opacity-40"
                 >
                   Next <ChevronRight className="w-4 h-4" />
                 </button>

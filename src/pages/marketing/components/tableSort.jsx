@@ -1,5 +1,12 @@
 import React from "react";
 
+/** Shared marketing table header classes — same look as Client Master / DenseTable. */
+export const MK_TH = "erp-dense-header-cell px-2.5 py-2 text-left align-middle";
+export const MK_TH_CENTER = "erp-dense-header-cell px-2.5 py-2 text-center align-middle";
+export const MK_TH_SR =
+  "erp-dense-header-cell px-1.5 py-2 text-center align-middle normal-case tracking-normal w-[3.25rem] min-w-[3.25rem] max-w-[3.25rem]";
+export const MK_TH_ACTIONS = "erp-dense-header-cell px-2.5 py-2 text-center align-middle";
+
 export function toggleSort(current, key) {
   if (current?.key === key) return { key, dir: current.dir === "asc" ? "desc" : "asc" };
   return { key, dir: "asc" };
@@ -28,44 +35,61 @@ export function sortRows(rows, sort, getValue) {
   });
 }
 
-function LineArrow({ dir }) {
+/** Billing-style stacked ▲▼ indicators (same size and colours as invoice tables). */
+function SortIndicator({ active, direction }) {
+  const ascActive = active && direction === "asc";
+  const descActive = active && direction === "desc";
   return (
-    <svg viewBox="0 0 8 14" className="h-3.5 w-2" aria-hidden="true">
-      {dir === "asc" ? (
-        <path d="M4 13 V2 M4 2 L1.2 5 M4 2 L6.8 5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      ) : (
-        <path d="M4 1 V12 M4 12 L1.2 9 M4 12 L6.8 9" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      )}
-    </svg>
-  );
-}
-
-function SortArrow({ dir, active, label, onPick }) {
-  return (
-    <button
-      type="button"
-      aria-label={`Sort ${label} ${dir === "asc" ? "ascending" : "descending"}`}
-      aria-pressed={active}
-      title={dir === "asc" ? `Sort ${label} ascending` : `Sort ${label} descending`}
-      onClick={() => onPick(dir)}
-      className={`flex h-[18px] w-[14px] items-center justify-center rounded-[3px] leading-none ${active ? "bg-purple-600 text-white" : "text-gray-400 hover:bg-gray-200 hover:text-gray-800"}`}
+    <span
+      className="inline-flex flex-col items-center justify-center gap-0 leading-[0.65] ml-1.5 text-[9px] align-middle shrink-0"
+      aria-hidden="true"
     >
-      <LineArrow dir={dir} />
-    </button>
+      <span className={ascActive ? "text-emerald-400" : "text-slate-300"}>▲</span>
+      <span className={descActive ? "text-rose-400" : "text-slate-300"}>▼</span>
+    </span>
   );
 }
 
-export function SortableTh({ label, column, sort, onSort, className = "", align = "left" }) {
+/**
+ * Sortable header cell for marketing DenseTable / tables.
+ * Matches billing pages: mono caption label + stacked ▲▼ arrows.
+ */
+export function SortableTh({ label, column, sort, onSort, className = "", align = "left", as = "th" }) {
   const active = sort?.key === column;
+  const Wrapper = as === "div" ? "div" : "th";
   return (
-    <th className={className}>
-      <span className={`inline-flex max-w-full items-center gap-1.5 ${align === "right" ? "w-full justify-end" : align === "center" ? "w-full justify-center" : "text-left"}`}>
-        <span className="text-[11px] font-bold uppercase tracking-wider text-gray-800">{label}</span>
-        <span className="inline-flex shrink-0 items-center gap-0.5">
-          <SortArrow dir="asc" label={label} active={active && sort.dir === "asc"} onPick={(dir) => onSort({ key: column, dir })} />
-          <SortArrow dir="desc" label={label} active={active && sort.dir === "desc"} onPick={(dir) => onSort({ key: column, dir })} />
-        </span>
-      </span>
-    </th>
+    <Wrapper className={className}>
+      <button
+        type="button"
+        onClick={() => onSort(toggleSort(sort, column))}
+        className={`inline-flex max-w-full items-center gap-0 hover:opacity-90 ${
+          align === "right" ? "w-full justify-end" : align === "center" ? "w-full justify-center" : "text-left"
+        }`}
+        title={
+          active
+            ? `Sorted ${sort.dir === "asc" ? "ascending" : "descending"} — click to reverse`
+            : `Sort by ${label}`
+        }
+        aria-label={`Sort by ${label}`}
+      >
+        <span className="leading-tight whitespace-normal text-left">{label}</span>
+        <SortIndicator active={active} direction={sort?.dir} />
+      </button>
+    </Wrapper>
+  );
+}
+
+/** Compact sort control for DenseTable headerRender (not a full <th>). */
+export function SortableHeader({ label, column, sort, onSort, align = "left" }) {
+  return (
+    <SortableTh
+      label={label}
+      column={column}
+      sort={sort}
+      onSort={onSort}
+      align={align}
+      as="div"
+      className="min-w-0"
+    />
   );
 }
