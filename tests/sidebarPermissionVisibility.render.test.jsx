@@ -74,9 +74,10 @@ describe("sidebar shows only granted modules and pages", () => {
     expect(hrefs.filter((h) => h.startsWith("/app/amc"))).toEqual(["/app/amc/customers"]);
   });
 
-  it("Site Operations: Fleet only → no Manpower Operations", () => {
-    const { hrefs, titles } = renderSidebar(exec(["operations.fleet"]));
+  it("Fleet only → Fleet Management, no Site Operations / Manpower", () => {
+    const { hrefs, titles, nav } = renderSidebar(exec(["operations.fleet"]));
     expect(hrefs).toContain("/app/fire-tender-vehicle-management");
+    expect(nav).toContain("Fleet Management");
     expect(titles).not.toContain("Site Operations");
     expect(hrefs.some((h) => h.startsWith("/app/operations"))).toBe(false);
   });

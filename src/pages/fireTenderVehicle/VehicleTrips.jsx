@@ -104,6 +104,33 @@ const formatKmDisplay = (value) => {
   return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
 };
 
+/** Excel cells prefer blanks over UI em dashes. */
+const formatKmExport = (value) => {
+  if (value === '' || value == null) return '';
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '';
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
+};
+
+const sanitizeExportFileNamePart = (value, fallback = 'export') => {
+  const cleaned = String(value || '')
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned.slice(0, 80) || fallback;
+};
+
+const writeExcelWorkbook = (rows, sheetName, fileName) => {
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  const safeSheet = sanitizeExportFileNamePart(sheetName, 'Sheet1').slice(0, 31);
+  XLSX.utils.book_append_sheet(wb, ws, safeSheet);
+  const safeFile = fileName.endsWith('.xlsx') ? fileName : `${fileName}.xlsx`;
+  XLSX.writeFile(wb, safeFile);
+};
+
 const attachmentFileLabel = (key, index) => {
   const parts = String(key || '').split('/');
   const name = parts[parts.length - 1] || `File ${index + 1}`;
@@ -190,6 +217,29 @@ const formatTripPassengersDisplay = (trip) => {
   if (count != null && Number(count) > 0) return String(count);
   return '';
 };
+
+const buildVehicleTripExportRow = (trip, index) => ({
+  'S.No': index + 1,
+  Created: formatDateDdMmYyyy(trip.created_at) || '',
+  Vehicle: trip.operations_fire_tender_vehicle_master?.registration_number || '',
+  Type: trip.operations_fire_tender_vehicle_master?.vehicle_type || '',
+  Purpose: trip.trip_purpose || '',
+  'Assigned To': trip.issued_to_name || '',
+  Passenger: formatTripPassengersDisplay(trip) || '',
+  Department: trip.issued_to_department || '',
+  Contact: trip.issued_to_contact || '',
+  From: trip.origin_location || '',
+  To: trip.destination_location || '',
+  Out: formatDateTimeAmPmDdMmYyyy(trip.start_date_time) || '',
+  In: formatDateTimeAmPmDdMmYyyy(trip.end_date_time) || '',
+  Difference: getTripTimeDifference(trip) || '',
+  'Km Out': formatKmExport(getTripKmOut(trip)),
+  'Km In': formatKmExport(getTripKmIn(trip)),
+  'Km Diff': getTripOdometerDifference(trip) || '',
+  Status: trip.trip_status || '',
+  Driver: trip.driver_name || '',
+  Remarks: trip.remarks || '',
+});
 
 /** Free-text passenger name with People Master suggestions (full name + department). */
 const PassengerNameSuggestInput = ({ value, onChange, people, placeholder, className }) => {
@@ -296,6 +346,7 @@ const VehicleTrips = ({ vehicleCategory = 'in-house' }) => {
   const [dateTo, setDateTo] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [purposeFilter, setPurposeFilter] = useState('All');
+  const [exportBusy, setExportBusy] = useState(false);
   const [departmentOptions, setDepartmentOptions] = useState(() => mergeEmployeeMasterDepartments([]));
   const [departmentSearch, setDepartmentSearch] = useState('');
   const [peopleMasterOptions, setPeopleMasterOptions] = useState([]);
@@ -1151,49 +1202,82 @@ const VehicleTrips = ({ vehicleCategory = 'in-house' }) => {
     if (reportDetailPage > reportDetailTotalPages) setReportDetailPage(reportDetailTotalPages);
   }, [reportDetailPage, reportDetailTotalPages]);
 
-  const exportReportToExcel = () => {
-    if (reportVehicleId != null) {
-      const rows = reportVehicleTrips.map((trip, index) => ({
-        'S.No': index + 1,
-        Vehicle: trip.operations_fire_tender_vehicle_master?.registration_number || '',
-        Type: trip.operations_fire_tender_vehicle_master?.vehicle_type || '',
-        Purpose: trip.trip_purpose || '',
-        'Assigned To': trip.issued_to_name || '',
-        Passenger: formatTripPassengersDisplay(trip) || '',
-        Department: trip.issued_to_department || '',
-        From: trip.origin_location || '',
-        To: trip.destination_location || '',
-        Out: formatDateTimeAmPmDdMmYyyy(trip.start_date_time) || '',
-        In: formatDateTimeAmPmDdMmYyyy(trip.end_date_time) || '',
-        Difference: getTripTimeDifference(trip) || '',
-        'Km Out': formatKmDisplay(getTripKmOut(trip)),
-        'Km In': formatKmDisplay(getTripKmIn(trip)),
-        'Km Diff': getTripOdometerDifference(trip) || '',
-        Status: trip.trip_status || '',
-      }));
-      const ws = XLSX.utils.json_to_sheet(rows);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Vehicle Trips');
-      const reg = reportSelectedVehicle?.registration || 'vehicle';
-      XLSX.writeFile(wb, `vehicle-trips-${reg}-${reportMonth}.xlsx`);
+  const exportTripsToExcel = () => {
+    if (exportBusy) return;
+    if (!sortedTrips.length) {
+      toast.warning('Nothing to export', 'No trips match the current filters.');
       return;
     }
 
-    const rows = monthlyVehicleReport.map((row, index) => ({
-      'S.No': index + 1,
-      Vehicle: row.registration,
-      Type: row.vehicleType || '',
-      Trips: row.tripCount,
-      Active: row.activeCount,
-      Completed: row.completedCount,
-      Cancelled: row.cancelledCount,
-      'Total Km': formatKmDisplay(row.totalKm),
-      'Total Duration': formatDurationMinutes(row.totalDurationMinutes) || '',
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Monthly Report');
-    XLSX.writeFile(wb, `vehicle-trips-monthly-${reportMonth}.xlsx`);
+    setExportBusy(true);
+    try {
+      const rows = sortedTrips.map((trip, index) => buildVehicleTripExportRow(trip, index));
+      const stamp = new Date().toISOString().slice(0, 10);
+      writeExcelWorkbook(rows, 'Vehicle Trips', `vehicle-trips-${stamp}.xlsx`);
+      toast.success('Export ready', `${rows.length} trip${rows.length === 1 ? '' : 's'} downloaded.`);
+    } catch (err) {
+      console.error('Vehicle trips export failed:', err);
+      toast.error('Export failed', err?.message || 'Could not create the Excel file.');
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  const exportReportToExcel = () => {
+    if (exportBusy) return;
+
+    if (reportVehicleId != null) {
+      if (!reportVehicleTrips.length) {
+        toast.warning('Nothing to export', 'No trips for this vehicle in the selected month.');
+        return;
+      }
+
+      setExportBusy(true);
+      try {
+        const rows = reportVehicleTrips.map((trip, index) => buildVehicleTripExportRow(trip, index));
+        const reg = sanitizeExportFileNamePart(
+          reportSelectedVehicle?.registration || 'vehicle',
+          'vehicle'
+        );
+        const monthPart = sanitizeExportFileNamePart(reportMonth, 'month');
+        writeExcelWorkbook(rows, 'Vehicle Trips', `vehicle-trips-${reg}-${monthPart}.xlsx`);
+        toast.success('Export ready', `${rows.length} trip${rows.length === 1 ? '' : 's'} downloaded.`);
+      } catch (err) {
+        console.error('Vehicle trips report export failed:', err);
+        toast.error('Export failed', err?.message || 'Could not create the Excel file.');
+      } finally {
+        setExportBusy(false);
+      }
+      return;
+    }
+
+    if (!monthlyVehicleReport.length) {
+      toast.warning('Nothing to export', 'No monthly summary rows for the selected month.');
+      return;
+    }
+
+    setExportBusy(true);
+    try {
+      const rows = monthlyVehicleReport.map((row, index) => ({
+        'S.No': index + 1,
+        Vehicle: row.registration,
+        Type: row.vehicleType || '',
+        Trips: row.tripCount,
+        Active: row.activeCount,
+        Completed: row.completedCount,
+        Cancelled: row.cancelledCount,
+        'Total Km': formatKmExport(row.totalKm),
+        'Total Duration': formatDurationMinutes(row.totalDurationMinutes) || '',
+      }));
+      const monthPart = sanitizeExportFileNamePart(reportMonth, 'month');
+      writeExcelWorkbook(rows, 'Monthly Report', `vehicle-trips-monthly-${monthPart}.xlsx`);
+      toast.success('Export ready', `${rows.length} vehicle${rows.length === 1 ? '' : 's'} downloaded.`);
+    } catch (err) {
+      console.error('Vehicle trips monthly export failed:', err);
+      toast.error('Export failed', err?.message || 'Could not create the Excel file.');
+    } finally {
+      setExportBusy(false);
+    }
   };
 
   const renderPaginationBar = ({ page, totalPages, totalItems, pageSize, onPageChange }) => {
@@ -1361,14 +1445,15 @@ const VehicleTrips = ({ vehicleCategory = 'in-house' }) => {
                   type="button"
                   onClick={exportReportToExcel}
                   disabled={
-                    reportVehicleId != null
+                    exportBusy ||
+                    (reportVehicleId != null
                       ? reportVehicleTrips.length === 0
-                      : monthlyVehicleReport.length === 0
+                      : monthlyVehicleReport.length === 0)
                   }
                   className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-gray-700 px-4 text-sm font-medium text-white hover:bg-gray-800 disabled:cursor-not-allowed disabled:bg-gray-300"
                 >
                   <Download className="h-4 w-4" />
-                  Export Excel
+                  {exportBusy ? 'Exporting…' : 'Export Excel'}
                 </button>
               </div>
             </div>
@@ -1613,10 +1698,17 @@ const VehicleTrips = ({ vehicleCategory = 'in-house' }) => {
             </label>
             <button
               type="button"
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-gray-600 px-4 text-sm font-medium text-white hover:bg-gray-700"
+              onClick={exportTripsToExcel}
+              disabled={exportBusy || sortedTrips.length === 0}
+              title={
+                sortedTrips.length === 0
+                  ? 'No trips match the current filters'
+                  : `Export ${sortedTrips.length} filtered trip${sortedTrips.length === 1 ? '' : 's'} to Excel`
+              }
+              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-gray-600 px-4 text-sm font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:bg-gray-300"
             >
               <Download className="h-4 w-4" />
-              <span>Export</span>
+              <span>{exportBusy ? 'Exporting…' : 'Export'}</span>
             </button>
           </div>
         </div>
