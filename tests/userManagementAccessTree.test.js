@@ -16,6 +16,7 @@ import {
   applySubToggle,
   selectAllPagesInModule,
   clearModule,
+  clearPrimaryTeam,
   selectAllTabs,
   clearTabs,
   moduleState,
@@ -30,16 +31,21 @@ const LEGACY_OPT_IN = new Set([
 ]);
 function legacyToggleModule(prev, value) {
   const willAdd = !prev.allowed_modules.includes(value);
+  let nextSubs = willAdd
+    ? prev.allowed_sub_modules.filter(
+        (s) =>
+          LEGACY_OPT_IN.has(s) ||
+          ALL_ADMIN_RECRUITMENT_TAB_KEYS.includes(s) ||
+          (!s.startsWith(`${value}.`) && !ALL_RECRUITMENT_TAB_KEYS.includes(s))
+      )
+    : prev.allowed_sub_modules;
+  // Full Fleet covers the legacy page key `operations.fleet`.
+  if (willAdd && value === 'fleet') {
+    nextSubs = nextSubs.filter((s) => s !== 'operations.fleet' && !String(s).startsWith('operations.fleet.'));
+  }
   return {
     allowed_modules: willAdd ? [...prev.allowed_modules, value] : prev.allowed_modules.filter((m) => m !== value),
-    allowed_sub_modules: willAdd
-      ? prev.allowed_sub_modules.filter(
-          (s) =>
-            LEGACY_OPT_IN.has(s) ||
-            ALL_ADMIN_RECRUITMENT_TAB_KEYS.includes(s) ||
-            (!s.startsWith(`${value}.`) && !ALL_RECRUITMENT_TAB_KEYS.includes(s))
-        )
-      : prev.allowed_sub_modules,
+    allowed_sub_modules: nextSubs,
   };
 }
 function legacyToggleSub(prev, subValue) {
@@ -122,10 +128,23 @@ describe('access editor keeps the existing toggle rules', () => {
 describe('opening and saving without edits changes nothing', () => {
   it('reports no differences for an untouched form, even if order differs', () => {
     for (const form of SAMPLE_FORMS) {
-      expect(diffAccess(form, { ...form })).toEqual({ modulesAdded: [], modulesRemoved: [], subsAdded: [], subsRemoved: [] });
-      const reordered = { allowed_modules: [...form.allowed_modules].reverse(), allowed_sub_modules: [...form.allowed_sub_modules].reverse() };
+      expect(diffAccess(form, { ...form })).toEqual({
+        modulesAdded: [],
+        modulesRemoved: [],
+        subsAdded: [],
+        subsRemoved: [],
+        teamChanged: false,
+        teamBefore: String(form.team || '').trim() || null,
+        teamAfter: String(form.team || '').trim() || null,
+      });
+      const reordered = {
+        team: form.team,
+        allowed_modules: [...form.allowed_modules].reverse(),
+        allowed_sub_modules: [...form.allowed_sub_modules].reverse(),
+      };
       expect(diffAccess(form, reordered).subsAdded).toEqual([]);
       expect(diffAccess(form, reordered).subsRemoved).toEqual([]);
+      expect(diffAccess(form, reordered).teamChanged).toBe(false);
     }
   });
 
@@ -133,6 +152,31 @@ describe('opening and saving without edits changes nothing', () => {
     for (const key of ALL_SUB_KEYS) expect(accessKeyLabel(key)).not.toBe(key);
     expect(accessKeyLabel('site-attendance-page.sites')).toMatch(/Site Attendance/);
     expect(accessKeyLabel('iev-config.price-master')).toMatch(/Configuration/);
+  });
+});
+
+describe('clear Primary Team', () => {
+  it('clears team without changing module grants', () => {
+    const form = {
+      team: 'HR',
+      allowed_modules: ['billing'],
+      allowed_sub_modules: ['finance.pl', 'hr.calling-master'],
+    };
+    const next = clearPrimaryTeam(form);
+    expect(next.team).toBe('');
+    expect(next.allowed_modules).toEqual(['billing']);
+    expect(next.allowed_sub_modules).toEqual(['finance.pl', 'hr.calling-master']);
+  });
+
+  it('shows Primary Team clear in the change summary', () => {
+    const original = { team: 'HR', allowed_modules: ['billing'], allowed_sub_modules: [] };
+    const current = { team: '', allowed_modules: ['billing'], allowed_sub_modules: [] };
+    const diff = diffAccess(original, current);
+    expect(diff.teamChanged).toBe(true);
+    expect(diff.teamBefore).toBe('HR');
+    expect(diff.teamAfter).toBe(null);
+    expect(diff.modulesAdded).toEqual([]);
+    expect(diff.modulesRemoved).toEqual([]);
   });
 });
 

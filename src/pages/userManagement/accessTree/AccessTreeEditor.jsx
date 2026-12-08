@@ -13,6 +13,7 @@ import {
   applyIevCostingNetTotalToggle,
   selectAllPagesInModule,
   clearModule,
+  clearPrimaryTeam,
   selectAllTabs,
   clearTabs,
   selectGroupKeys,
@@ -92,7 +93,7 @@ const matches = (label, q) => !q || String(label || "").toLowerCase().includes(q
  * Props
  *   form      — { team, role, allowed_modules, allowed_sub_modules }
  *   original  — the same shape as loaded from the database (edit mode) for the change summary
- *   onChange  — (next: { allowed_modules, allowed_sub_modules }) => void
+ *   onChange  — (next: { allowed_modules, allowed_sub_modules, team? }) => void
  */
 export default function AccessTreeEditor({ form, original = null, onChange }) {
   const tree = useMemo(() => buildAccessTree(form?.team), [form?.team]);
@@ -115,7 +116,12 @@ export default function AccessTreeEditor({ form, original = null, onChange }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree, grantSignature]);
 
-  const emit = (next) => onChange?.({ allowed_modules: next.allowed_modules, allowed_sub_modules: next.allowed_sub_modules });
+  const emit = (next) =>
+    onChange?.({
+      allowed_modules: next.allowed_modules,
+      allowed_sub_modules: next.allowed_sub_modules,
+      ...(Object.prototype.hasOwnProperty.call(next, "team") ? { team: next.team } : {}),
+    });
   const toggleExpand = (key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const visibleTree = useMemo(() => {
@@ -141,7 +147,11 @@ export default function AccessTreeEditor({ form, original = null, onChange }) {
   const roleInfo = ROLE_CAPABILITIES[form?.role] || null;
   const changes = original ? diffAccess(original, form) : null;
   const changeCount = changes
-    ? changes.modulesAdded.length + changes.modulesRemoved.length + changes.subsAdded.length + changes.subsRemoved.length
+    ? changes.modulesAdded.length +
+      changes.modulesRemoved.length +
+      changes.subsAdded.length +
+      changes.subsRemoved.length +
+      (changes.teamChanged ? 1 : 0)
     : 0;
 
   const totals = useMemo(() => {
@@ -257,6 +267,7 @@ export default function AccessTreeEditor({ form, original = null, onChange }) {
                     emit({
                       allowed_modules: [...(original.allowed_modules || [])],
                       allowed_sub_modules: [...(original.allowed_sub_modules || [])],
+                      team: original.team ?? "",
                     })
                   }
                   className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 hover:underline"
@@ -267,10 +278,18 @@ export default function AccessTreeEditor({ form, original = null, onChange }) {
               <ChangeList sign="+" tone="text-emerald-700" items={[
                 ...changes.modulesAdded.map((k) => `${accessKeyLabel(k)} (full module)`),
                 ...changes.subsAdded.map(accessKeyLabel),
+                ...(changes.teamChanged && changes.teamAfter
+                  ? [`Primary team → ${changes.teamAfter}`]
+                  : []),
               ]} />
               <ChangeList sign="−" tone="text-red-700" items={[
                 ...changes.modulesRemoved.map((k) => `${accessKeyLabel(k)} (full module)`),
                 ...changes.subsRemoved.map(accessKeyLabel),
+                ...(changes.teamChanged && changes.teamBefore && !changes.teamAfter
+                  ? [`Primary team (${changes.teamBefore})`]
+                  : changes.teamChanged && changes.teamBefore && changes.teamAfter
+                    ? [`Primary team (${changes.teamBefore})`]
+                    : []),
               ]} />
             </div>
           )}
@@ -343,7 +362,12 @@ function ModuleRow({ mod, st, pages, form, subs, q, isOpen, expanded, onToggleEx
           {isOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
         </button>
         {team ? (
-          <span className="w-4 shrink-0" aria-hidden />
+          <TriCheckbox
+            id={`acc-mod-${mod.key}`}
+            checked
+            onChange={() => emit(clearPrimaryTeam(form))}
+            title="Remove Primary Team — module page grants stay as they are"
+          />
         ) : (
           <TriCheckbox
             id={`acc-mod-${mod.key}`}
@@ -353,17 +377,26 @@ function ModuleRow({ mod, st, pages, form, subs, q, isOpen, expanded, onToggleEx
             title={full ? `Remove full ${mod.label} access` : `Grant full ${mod.label} access (every page, incl. future pages)`}
           />
         )}
-        <label htmlFor={team ? undefined : `acc-mod-${mod.key}`} className="text-sm font-semibold text-gray-800 cursor-pointer select-none">
+        <label htmlFor={`acc-mod-${mod.key}`} className="text-sm font-semibold text-gray-800 cursor-pointer select-none">
           {mod.label}
         </label>
         <span className="inline-flex flex-wrap items-center gap-1">{statusBadge}</span>
         <span className="flex-1" />
-        {!full && hasPages && realPages.length > 0 ? (
+        {!full && !team && hasPages && realPages.length > 0 ? (
           <LinkButton
             onClick={() => emit(selectAllPagesInModule(form, mod))}
             title="Tick every standard page of this module individually (opt-in pages are not included)"
           >
             Select all pages
+          </LinkButton>
+        ) : null}
+        {team ? (
+          <LinkButton
+            tone="red"
+            onClick={() => emit(clearPrimaryTeam(form))}
+            title="Clear Primary Team without changing module page grants"
+          >
+            Remove primary team
           </LinkButton>
         ) : null}
         {st.status !== "none" && !(team && st.ownedKeys === 0) ? (
@@ -377,7 +410,9 @@ function ModuleRow({ mod, st, pages, form, subs, q, isOpen, expanded, onToggleEx
         <p className="ml-14 mr-3 -mt-1 pb-1.5 text-[11px] text-gray-500">
           {full
             ? `Full access: includes every page${mod.key === "admin" ? " except opt-in items (Recruitment, Rules Console)" : " except opt-in items"}. Untick ${mod.label} to choose pages one by one.`
-            : teamNote}
+            : team
+              ? `${teamNote} Uncheck to remove Primary Team; existing module ticks are kept.`
+              : teamNote}
         </p>
       ) : null}
 

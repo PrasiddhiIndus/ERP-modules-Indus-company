@@ -166,6 +166,7 @@ const NAV_GROUP_ICONS = {
   Commercial: Briefcase,
   "HR Site": UserCheck,
   "Site Operations": HardHat,
+  "Fleet Management": Car,
   Projects: FolderKanban,
   Maintenance: Wrench,
   Marketing: TrendingUp,
@@ -308,6 +309,7 @@ function workspaceFromModuleLabel(label) {
     Marketing: "Go-to-market",
     Operations: "Site Operations",
     "Site Operations": "Site Operations",
+    "Fleet Management": "Fleet Management",
     Compliance: "Compliance",
     Settings: "System",
     Dashboard: "Overview",
@@ -354,7 +356,7 @@ function resolveWorkspaceContext(pathname) {
     [/\/app\/maintenance/, "Service", "Maintenance"],
     [/\/app\/projects-billing/, "Projects", "Billing"],
     [/\/app\/billing/, "Finance", "Billing"],
-    [/\/app\/fire-tender-vehicle/, "IEV", "Fleet Management"],
+    [/\/app\/fire-tender-vehicle/, "Fleet Management", "Vehicles"],
     [/\/app\/operations/, "Site Operations", "Sites & manpower"],
     [/\/app\/fire-tender-manufacturing|\/app\/fire-tender/, "IEV", "FT Costing"],
     [/\/app\/projects/, "Projects", "Delivery & costing"],
@@ -883,7 +885,7 @@ const Layout = () => {
     misScopedOnly;
   const showIevGroup =
     ievVisible ||
-    (can("operations") && navHas.operationsFleet) ||
+    ((can("fleet") || can("operations")) && navHas.operationsFleet) ||
     ((can("commercialRm") || can("sales")) && navHas.commercialRm) ||
     (can("amc") && navHas.amc);
   const qaNavVisible =
@@ -2204,7 +2206,7 @@ const Layout = () => {
             </div>
             )}
 
-            {can("operations") && navHas.operationsFleet && (
+            {(can("fleet") || can("operations")) && navHas.operationsFleet && (
             <NavLink to="fire-tender-vehicle-management" className={topNavClass} title="Fleet Management">
               <Car className="w-4 h-4 shrink-0" />
               <span className="type-body-medium type-truncate min-w-0 flex-1 text-left">Fleet Management</span>
