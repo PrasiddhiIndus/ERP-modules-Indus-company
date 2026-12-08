@@ -23,6 +23,11 @@ import {
 import WorkingCostSheetFilter from './components/WorkingCostSheetFilter';
 import { confirmDialog } from "../../lib/dialog";
 import { MK_TH, MK_TH_ACTIONS, MK_TH_SR, SortableTh, sortRows } from "./components/tableSort";
+import {
+  displayEnquiryLifecycleStatus,
+  enquiryLifecycleBadgeClass,
+  enquiryStatusFromQuotationStatus,
+} from "./lib/quotationEnquiryStatus";
 
 const DOCUMENTS_BUCKET = 'marketing-documents';
 const ENQUIRY_DOCUMENTS_TABLE = 'marketing_enquiry_documents';
@@ -173,10 +178,36 @@ const EnquiryMaster = () => {
 
       if (error) throw error;
       const closedEnquiryIds = await loadEnquiryIdsWithPurchaseOrder();
-      setEnquiries((data || []).map((enquiry) => ({
-        ...enquiry,
-        enquiryPoStatus: closedEnquiryIds.has(enquiry.id) ? 'Closed' : 'Open',
-      })));
+      const rows = data || [];
+      const enquiryIds = rows.map((row) => row.id).filter(Boolean);
+      let latestQuoteByEnquiry = new Map();
+      if (enquiryIds.length) {
+        const { data: quotes, error: quoteError } = await supabase
+          .from('marketing_quotations')
+          .select('enquiry_id, status, updated_at')
+          .in('enquiry_id', enquiryIds)
+          .order('updated_at', { ascending: false });
+        if (quoteError) {
+          console.error('Error loading quotation statuses for enquiries:', quoteError);
+        } else {
+          for (const quote of quotes || []) {
+            if (!quote?.enquiry_id || latestQuoteByEnquiry.has(quote.enquiry_id)) continue;
+            latestQuoteByEnquiry.set(quote.enquiry_id, quote.status);
+          }
+        }
+      }
+      setEnquiries(rows.map((enquiry) => {
+        const closed = closedEnquiryIds.has(enquiry.id);
+        const fromQuote = enquiryStatusFromQuotationStatus(latestQuoteByEnquiry.get(enquiry.id));
+        const lifecycleStatus = closed
+          ? 'Closed'
+          : fromQuote || displayEnquiryLifecycleStatus({ ...enquiry, enquiryPoStatus: 'Open' });
+        return {
+          ...enquiry,
+          enquiryPoStatus: closed ? 'Closed' : 'Open',
+          enquiryLifecycleStatus: lifecycleStatus,
+        };
+      }));
       setLoading(false);
     } catch (error) {
       console.error('Error fetching enquiries:', error);
@@ -782,9 +813,9 @@ const EnquiryMaster = () => {
         'Assigned To': assignedTo,
         'Estimated Value (₹)': enquiry.estimated_value || '-',
         'Expected Closing Date': enquiry.expected_closing_date || '-',
-        'Working Cost Sheet': workingCostSheetLabel(enquiry.cost_sheet_type) || '-',
-        'Status': enquiry.status,
-        'Enquiry Status': enquiry.enquiryPoStatus === 'Closed' ? 'Closed' : 'Open',
+        'Enquiry Of': enquiry.description || '-',
+        'Status': enquiry.is_converted_to_quotation ? 'Converted to quotation' : 'Open',
+        'Enquiry Status': enquiry.enquiryLifecycleStatus || displayEnquiryLifecycleStatus(enquiry),
         'Converted to Quotation': enquiry.is_converted_to_quotation ? 'Yes' : 'No',
         'Created At': formatDateDdMmYyyy(enquiry.created_at),
       };
@@ -951,7 +982,7 @@ const EnquiryMaster = () => {
                     <SortableTh label="Date" column="date" sort={tableSort} onSort={setTableSort} className={MK_TH} />
                     <SortableTh label="Expected Closing Date" column="closing" sort={tableSort} onSort={setTableSort} className={MK_TH} />
                     <SortableTh label="Estimated Value" column="value" sort={tableSort} onSort={setTableSort} className={MK_TH} />
-                    <SortableTh label="Working Cost Sheet" column="sheet" sort={tableSort} onSort={setTableSort} className={MK_TH} />
+                    <SortableTh label="Enquiry Of" column="enquiryOf" sort={tableSort} onSort={setTableSort} className={MK_TH} />
                     <SortableTh label="Status" column="status" sort={tableSort} onSort={setTableSort} align="center" className={`${MK_TH} text-center`} />
                     <SortableTh label="Enquiry Status" column="po" sort={tableSort} onSort={setTableSort} align="center" className={`${MK_TH} text-center whitespace-nowrap`} />
                     <th className={MK_TH_ACTIONS}>Actions</th>
@@ -967,13 +998,13 @@ const EnquiryMaster = () => {
                       const enquiryNumber = enquiry.enquiry_number?.toLowerCase() || '';
                       const clientName = enquiry.marketing_clients?.client_name?.toLowerCase() || '';
                       const contactPerson = enquiry.contact_person?.toLowerCase() || '';
-                      const sheetLabel = workingCostSheetLabel(enquiry.cost_sheet_type).toLowerCase();
-                      const poStatus = (enquiry.enquiryPoStatus || 'Open').toLowerCase();
+                      const enquiryOf = String(enquiry.description || '').toLowerCase();
+                      const lifecycle = String(enquiry.enquiryLifecycleStatus || displayEnquiryLifecycleStatus(enquiry)).toLowerCase();
                       return enquiryNumber.includes(query) || 
                              clientName.includes(query) || 
                              contactPerson.includes(query) ||
-                             sheetLabel.includes(query) ||
-                             poStatus.includes(query);
+                             enquiryOf.includes(query) ||
+                             lifecycle.includes(query);
                     });
                     
                     const sortedEnquiries = sortRows(filteredEnquiries, tableSort, (row, key) => {
@@ -982,9 +1013,9 @@ const EnquiryMaster = () => {
                       if (key === "date") return row.enquiry_date || "";
                       if (key === "closing") return row.expected_closing_date || "";
                       if (key === "value") return Number(row.estimated_value) || 0;
-                      if (key === "sheet") return workingCostSheetLabel(row.cost_sheet_type) || "";
+                      if (key === "enquiryOf") return row.description || "";
                       if (key === "status") return row.is_converted_to_quotation ? "Converted to quotation" : "Open";
-                      if (key === "po") return row.enquiryPoStatus === "Closed" ? "Closed" : "Open";
+                      if (key === "po") return row.enquiryLifecycleStatus || displayEnquiryLifecycleStatus(row);
                       return "";
                     });
                     const startIndex = (currentPage - 1) * itemsPerPage;
@@ -1023,18 +1054,13 @@ const EnquiryMaster = () => {
                           {enquiry.estimated_value ? `₹${parseFloat(enquiry.estimated_value).toLocaleString('en-IN')}` : '-'}
                         </span>
                       </td>
-                      <td className="px-3 py-2">
-                        {enquiry.cost_sheet_type === 'domestic' ? (
-                          <span className="inline-flex px-2 py-0.5 text-[10px] font-semibold rounded-full bg-sky-100 text-sky-900 border border-sky-200 whitespace-nowrap">
-                            Domestic Procurement
-                          </span>
-                        ) : enquiry.cost_sheet_type === 'international' ? (
-                          <span className="inline-flex px-2 py-0.5 text-[10px] font-semibold rounded-full bg-amber-100 text-amber-900 border border-amber-200 whitespace-nowrap">
-                            International Procurement
-                          </span>
-                        ) : (
-                          <span className="text-xs text-gray-400">-</span>
-                        )}
+                      <td className="px-3 py-2 max-w-[16rem]">
+                        <span
+                          className="block text-xs text-gray-700 truncate"
+                          title={enquiry.description || ''}
+                        >
+                          {enquiry.description || <span className="text-gray-400">-</span>}
+                        </span>
                       </td>
                       <td className="px-3 py-2 text-center">
                         {enquiry.is_converted_to_quotation ? (
@@ -1056,18 +1082,25 @@ const EnquiryMaster = () => {
                         )}
                       </td>
                       <td className="px-3 py-2 text-center whitespace-nowrap">
-                        <span
-                          className={`inline-flex px-2.5 py-1 text-[10px] font-semibold rounded-full border ${
-                            enquiry.enquiryPoStatus === 'Closed'
-                              ? 'bg-gray-200 text-gray-700 border-gray-300'
-                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          }`}
-                          title={enquiry.enquiryPoStatus === 'Closed'
-                            ? 'A purchase order has been generated for this enquiry'
-                            : 'No purchase order has been generated for this enquiry'}
-                        >
-                          {enquiry.enquiryPoStatus === 'Closed' ? 'Closed' : 'Open'}
-                        </span>
+                        {(() => {
+                          const label = enquiry.enquiryLifecycleStatus || displayEnquiryLifecycleStatus(enquiry);
+                          return (
+                            <span
+                              className={`inline-flex px-2.5 py-1 text-[10px] font-semibold rounded-full border ${enquiryLifecycleBadgeClass(label)}`}
+                              title={
+                                label === 'Closed'
+                                  ? 'A purchase order has been generated for this enquiry'
+                                  : label === 'Lost'
+                                    ? 'Linked quotation was rejected'
+                                    : label === 'Postpone'
+                                      ? 'Linked quotation was cancelled'
+                                      : 'Enquiry is open'
+                              }
+                            >
+                              {label}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-3 py-2 text-center" style={{ position: 'relative', overflow: 'visible' }}>
                         <div className="relative inline-block text-center" style={{ zIndex: menuOpen === enquiry.id ? 1000 : 'auto' }}>
@@ -1409,10 +1442,11 @@ const EnquiryMaster = () => {
                 </div>
 
                 <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Description</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Enquiry Of</label>
                   <textarea
                     value={formData.description}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                    aria-label="Enquiry Of"
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
                     rows={4}
                   />
@@ -1928,11 +1962,11 @@ const EnquiryMaster = () => {
                 </div>
               </div>
 
-              {/* Location & Description Section */}
+              {/* Location & Enquiry Of Section */}
               <div className="bg-gray-50 rounded-lg p-4 sm:p-5">
                 <h3 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
                   <MapPin className="w-5 h-5 text-purple-600" />
-                  Location & Description
+                  Location & Enquiry Of
                 </h3>
                 <div className="space-y-4">
                   <div>
@@ -1944,7 +1978,7 @@ const EnquiryMaster = () => {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-gray-500 mb-1.5">Description</label>
+                    <label className="block text-xs font-medium text-gray-500 mb-1.5">Enquiry Of</label>
                     <div className="bg-white border border-gray-200 rounded-lg px-3 py-2.5 min-h-[100px]">
                       <p className="text-sm text-gray-900 whitespace-pre-wrap">
                         {viewingEnquiry.description || <span className="text-gray-400 italic">Not provided</span>}

@@ -23,6 +23,13 @@ import { toast } from '../../lib/toast';
 import { PageTaskHeader, PageShell, PrimaryButton, SecondaryButton } from '../../components/erpUi';
 import { confirmDialog } from "../../lib/dialog";
 import { MK_TH, MK_TH_ACTIONS, MK_TH_SR, SortableTh, sortRows } from "./components/tableSort";
+import {
+  formQuotationStatus,
+  isQuotationBlockedFromPo,
+  normalizeQuotationStatus,
+  quotationStatusBadgeClass,
+  syncEnquiryStatusFromQuotation,
+} from "./lib/quotationEnquiryStatus";
 
 function ItemNameMenu({ names }) {
   const buttonRef = useRef(null);
@@ -146,7 +153,8 @@ function quotationMatchesSearch(quotation, searchQuery) {
     || poRef.includes(query);
 }
 
-function QuotationConvertButton({ converted, onClick }) {
+function QuotationConvertButton({ converted, onClick, blocked = false }) {
+  if (blocked) return null;
   return (
     <button
       type="button"
@@ -380,7 +388,7 @@ const QuotationTracker = () => {
     gst_percentage: 18,
     payment_terms: '',
     terms_and_conditions: '',
-    status: 'Draft',
+    status: 'Sent',
     assigned_to: '',
   });
 
@@ -980,6 +988,7 @@ const QuotationTracker = () => {
         client_id: formData.client_id || null,
         enquiry_id: formData.enquiry_id || null,
         assigned_to: formData.assigned_to || null,
+        status: formQuotationStatus(formData.status),
         // Convert empty date strings to null
         quotation_date: formData.quotation_date || null,
         valid_until: formData.valid_until || null,
@@ -1006,6 +1015,15 @@ const QuotationTracker = () => {
           throw error;
         }
         quotationId = data.id;
+        if (formData.enquiry_id) {
+          await syncEnquiryStatusFromQuotation(supabase, {
+            enquiryId: formData.enquiry_id,
+            quotationId,
+            quotationStatus: submitData.status,
+            userId: user.id,
+            markConverted: true,
+          });
+        }
       } else {
         // Try to insert with retry mechanism for duplicate key errors
         let insertAttempts = 0;
@@ -1050,18 +1068,15 @@ const QuotationTracker = () => {
             quotationId = data.id;
             insertSuccess = true;
 
-            // Mark enquiry as converted only after successful quotation creation
+            // Mark enquiry converted + sync Enquiry Status from quotation status
             if (formData.enquiry_id) {
-              await supabase
-                .from('marketing_enquiries')
-                .update({ 
-                  is_converted_to_quotation: true, 
-                  converted_quotation_id: quotationId,
-                  status: 'Converted',
-                  updated_by: user.id,
-                  updated_at: new Date().toISOString(),
-                })
-                .eq('id', formData.enquiry_id);
+              await syncEnquiryStatusFromQuotation(supabase, {
+                enquiryId: formData.enquiry_id,
+                quotationId,
+                quotationStatus: formQuotationStatus(formData.status || submitData.status),
+                userId: user.id,
+                markConverted: true,
+              });
             }
           } catch (insertError) {
             if (insertError.message.includes('duplicate key') || insertError.message.includes('unique constraint') || insertError.code === '23505') {
@@ -1420,6 +1435,15 @@ const QuotationTracker = () => {
 
   const openPurchaseOrderForQuotation = (quotation) => {
     if (!quotation?.id) return;
+    if (isQuotationBlockedFromPo(quotation.status)) {
+      const status = normalizeQuotationStatus(quotation.status);
+      toast.warning(
+        status === 'Reject'
+          ? 'This quotation was rejected, so it cannot be converted to a purchase order.'
+          : 'This quotation was cancelled, so it cannot be converted to a purchase order.'
+      );
+      return;
+    }
     if (quotation.convertedToPurchaseOrder && quotation.purchaseOrder?.id) {
       navigate(`/app/marketing/purchase-orders?contract_id=${quotation.purchaseOrder.id}`);
       return;
@@ -2108,10 +2132,14 @@ Marketing Team`;
                                   {overdue && <p className="mt-1 text-[10px] font-semibold text-red-700">Overdue</p>}
                                 </td>
                                 <td className="px-3 py-2 text-center">
-                                  <QuotationConvertButton
-                                    converted={false}
-                                    onClick={() => openPurchaseOrderForQuotation(quotation)}
-                                  />
+                                  {isQuotationBlockedFromPo(quotation.status) ? (
+                                    <span className="text-xs text-ink-muted">—</span>
+                                  ) : (
+                                    <QuotationConvertButton
+                                      converted={false}
+                                      onClick={() => openPurchaseOrderForQuotation(quotation)}
+                                    />
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -2295,32 +2323,26 @@ Marketing Team`;
                             </span>
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap">
-                            <span className={`inline-flex px-2 py-0.5 text-[10px] font-semibold rounded-full ${
-                              quotation.status === 'Sent' 
-                                ? 'bg-green-100 text-green-700 border border-green-200' 
-                                : quotation.status === 'Accepted' 
-                                ? 'bg-red-100 text-red-800 border border-red-200'
-                                : quotation.status === 'Draft'
-                                ? 'bg-gray-100 text-gray-700 border border-gray-200'
-                                : quotation.status === 'Approved'
-                                ? 'bg-purple-100 text-purple-700 border border-purple-200'
-                                : 'bg-yellow-100 text-yellow-700 border border-yellow-200'
-                            }`}>
-                              {quotation.status}
+                            <span className={`inline-flex px-2 py-0.5 text-[10px] font-semibold rounded-full ${quotationStatusBadgeClass(quotation.status)}`}>
+                              {normalizeQuotationStatus(quotation.status)}
                             </span>
                           </td>
                           <td className="px-3 py-2">
-                            <div className="flex flex-col items-start gap-1">
-                              <QuotationConvertButton
-                                converted={quotation.convertedToPurchaseOrder}
-                                onClick={() => openPurchaseOrderForQuotation(quotation)}
-                              />
-                              {quotation.convertedToPurchaseOrder && (
-                                <span className="max-w-[9rem] text-[10px] font-medium leading-tight text-gray-500">
-                                  {quotation.purchaseOrder?.po_number || quotation.purchaseOrder?.contract_number || 'Purchase order'}
-                                </span>
-                              )}
-                            </div>
+                            {isQuotationBlockedFromPo(quotation.status) ? (
+                              <span className="text-xs text-ink-muted">—</span>
+                            ) : (
+                              <div className="flex flex-col items-start gap-1">
+                                <QuotationConvertButton
+                                  converted={quotation.convertedToPurchaseOrder}
+                                  onClick={() => openPurchaseOrderForQuotation(quotation)}
+                                />
+                                {quotation.convertedToPurchaseOrder && (
+                                  <span className="max-w-[9rem] text-[10px] font-medium leading-tight text-gray-500">
+                                    {quotation.purchaseOrder?.po_number || quotation.purchaseOrder?.contract_number || 'Purchase order'}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="px-3 py-2 text-center" style={{ position: 'relative', overflow: 'visible' }}>
                             <div className="relative inline-block text-center" style={{ zIndex: menuOpen === quotation.id ? 1000 : 'auto' }}>
