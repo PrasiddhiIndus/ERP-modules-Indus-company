@@ -180,6 +180,7 @@ export default function SalaryProcessReport() {
       });
       const pan = emp.pan_card_no || slip.pan_card_no || slip.pan_card || "";
       const ifsc = emp.ifsc || slip.ifsc || slip.ifsc_code || emp.line?.ifsc || "";
+      const bankName = emp.bank_name || slip.bank_name || emp.line?.bank_name || "";
       setPreview({
         ...slip,
         employee_code: emp.employee_code || slip.employee_code || "",
@@ -191,6 +192,7 @@ export default function SalaryProcessReport() {
         pan_card: pan,
         ifsc,
         ifsc_code: ifsc,
+        bank_name: bankName,
       });
     },
     [report]
