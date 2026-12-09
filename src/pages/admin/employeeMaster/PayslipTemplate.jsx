@@ -904,20 +904,20 @@ function SlipFigure({ value, strong = false, tilde = false }) {
       {showTilde ? (
         <span style={{ fontWeight: 400, marginLeft: 1, fontSize: 10.5 }}>~</span>
       ) : (
-        <span
-          aria-hidden={n >= 0}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "flex-start",
-            width: 9,
-            flex: "0 0 9px",
-            height: 12,
-            marginLeft: 1,
-          }}
-        >
-          {n < 0 ? <SlipMinus /> : null}
-        </span>
+      <span
+        aria-hidden={n >= 0}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "flex-start",
+          width: 9,
+          flex: "0 0 9px",
+          height: 12,
+          marginLeft: 1,
+        }}
+      >
+        {n < 0 ? <SlipMinus /> : null}
+      </span>
       )}
     </span>
   );

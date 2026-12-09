@@ -205,6 +205,8 @@ export function mapEmployeeMasterImportHeader(key) {
     empcode: "employee_code",
     full_name: "full_name",
     name_of_employee: "full_name",
+    name_of_member: "full_name",
+    member_name: "full_name",
     employee_name: "full_name",
     name: "full_name",
     gender: "gender",
@@ -335,6 +337,14 @@ function cellText(v) {
   return String(v).trim();
 }
 
+/** ESIC "NA" / "Exempted" must store as Exempted, not as blank. */
+function coerceEsicImportValue(raw) {
+  const s = cellText(raw).replace(/\s+/g, " ").trim();
+  if (!s || s === "-" || /^null$/i.test(s) || /^nil$/i.test(s) || /^#+$/.test(s)) return null;
+  if (/^n\/?a$/i.test(s) || /^exempted$/i.test(s)) return "Exempted";
+  return s;
+}
+
 export function parseExcelDateValue(v) {
   if (v == null || v === "") return null;
   if (typeof v === "string") {
@@ -387,24 +397,28 @@ export function parseExcelDateValue(v) {
   return null;
 }
 
-function findEmployeeByCode(list, code) {
-  const raw = cellText(code);
-  if (!raw) return null;
+function importEmpCodeKey(code) {
+  const raw = String(code ?? "").trim();
+  if (!raw) return "";
   const norm = normalizeAttendanceEmpCode(raw);
-  const normKey = /^\d+$/.test(norm)
-    ? norm
-    : norm.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^([A-Z]+)(\d+)$/, "$1-$2");
-  const hits = (list || []).filter((e) => {
-    const cRaw = String(e.employee_code || "").trim();
-    if (!cRaw) return false;
-    const c = normalizeAttendanceEmpCode(cRaw);
-    const cKey = /^\d+$/.test(c)
-      ? c
-      : c.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^([A-Z]+)(\d+)$/, "$1-$2");
-    return cKey === normKey;
-  });
+  if (!norm) return "";
+  if (/^\d+$/.test(norm)) return norm; // 0001 and 1 → "1"
+  return norm
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .replace(/^([A-Z]+)(\d+)$/, "$1-$2");
+}
+
+function findEmployeeByCode(list, code) {
+  const want = importEmpCodeKey(code);
+  if (!want) return null;
+  const hits = (list || []).filter((e) => importEmpCodeKey(e.employee_code) === want);
   if (!hits.length) return null;
   hits.sort((a, b) => {
+    // Prefer the stored master formatting (e.g. 0001 over 1, FTC-41 over FTC 41).
+    const aPad = /^0\d+$/.test(String(a.employee_code || "").trim()) ? 1 : 0;
+    const bPad = /^0\d+$/.test(String(b.employee_code || "").trim()) ? 1 : 0;
+    if (bPad !== aPad) return bPad - aPad;
     const aH = String(a.employee_code || "").includes("-") ? 1 : 0;
     const bH = String(b.employee_code || "").includes("-") ? 1 : 0;
     return bH - aH;
@@ -435,6 +449,7 @@ function normalizeComparable(field, value) {
 }
 
 function coerceImportValue(field, raw) {
+  if (field === "esic_no") return coerceEsicImportValue(raw);
   if (blankImportVal(raw)) return null;
   if (DATE_FIELDS.has(field)) return parseExcelDateValue(raw);
   if (field === "status") {
@@ -448,6 +463,7 @@ function coerceImportValue(field, raw) {
     const n = Number(raw);
     return Number.isFinite(n) ? n : null;
   }
+  if (field === "uan_no") return cellText(raw).replace(/\s+/g, "");
   return cellText(raw);
 }
 
@@ -500,7 +516,9 @@ export function buildEmployeeMasterImportPreview(rawRows, employees) {
         if (EMPLOYEE_MASTER_IMPORT_COMPUTED_FIELDS.has(field)) continue;
         // Code, name, machine ID, and department stay as saved. Edit on the profile changes code and name.
         if (EMPLOYEE_MASTER_IMPORT_PRESERVE_ON_UPDATE.has(field)) continue;
-        if (blankImportVal(out[field])) continue;
+        // ESIC "NA" / "Exempted" must still apply; blankImportVal would drop NA.
+        if (field !== "esic_no" && blankImportVal(out[field])) continue;
+        if (field === "esic_no" && (out[field] == null || String(out[field]).trim() === "")) continue;
         const nextVal = coerceImportValue(field, out[field]);
         if (nextVal == null || nextVal === "") continue;
         let prevRaw = existing[field];
@@ -525,7 +543,8 @@ export function buildEmployeeMasterImportPreview(rawRows, employees) {
       if (changes.length) {
         updates.push({
           employeeId: existing.id,
-          employeeCode: empCode,
+          // Always show the master code/name (e.g. 0001) — never rewrite from the sheet.
+          employeeCode: String(existing.employee_code || empCode).trim() || empCode,
           fullName: existing.full_name || empCode,
           existing,
           changes,
