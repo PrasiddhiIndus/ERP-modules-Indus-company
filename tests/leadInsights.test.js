@@ -83,7 +83,7 @@ describe('leadInsights', () => {
 
   it('buckets activity by month, falling back to created date', () => {
     const months = bucketLeadsByMonth(LEADS, 3, new Date(2026, 7, 25));
-    expect(months.map((m) => m.name)).toEqual(['Jun 26', 'Jul 26', 'Aug 26']);
+    expect(months.map((m) => m.name)).toEqual(['Jun 2026', 'Jul 2026', 'Aug 2026']);
     expect(months[1].value).toBe(1);
     expect(months[2].value).toBe(3);
   });

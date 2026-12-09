@@ -26,6 +26,8 @@ const HEADER_ALIASES = {
     "name",
     "employee name",
     "name of employee",
+    "name of member",
+    "member name",
     "employee",
     "full name",
     "emp name",
@@ -465,10 +467,12 @@ export function buildMasterPatchFromBankRow(row) {
   const patch = {
     updated_at: new Date().toISOString(),
   };
+  // Identity stays locked on update. Only account / statutory fields are written.
   if (row.accountNo) patch.bank_account_no = row.accountNo;
   if (row.ifsc) patch.ifsc_code = row.ifsc;
   if (row.uanNo) patch.uan_no = row.uanNo;
   if (row.esicNo) patch.esic_no = row.esicNo;
+  // Date / left flags only when the sheet actually carries those columns.
   if (row.dateOfJoining) patch.date_of_joining = row.dateOfJoining;
   if (row.confirmationDate) patch.confirmation_date = row.confirmationDate;
   if (row.leftDate) {

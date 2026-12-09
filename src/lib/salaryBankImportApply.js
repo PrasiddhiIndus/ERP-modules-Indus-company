@@ -165,6 +165,10 @@ export async function applySalaryBankImportToMaster(parsed, options = {}) {
 
     const patch = buildMasterPatchFromBankRow(row);
     if (user?.email) patch.updated_by = user.email;
+    // Existing profiles: never rewrite employee_code or full_name (e.g. keep 0001 / FTC 06).
+    delete patch.employee_code;
+    delete patch.full_name;
+    delete patch.employee_id;
 
     const dataKeys = Object.keys(patch).filter(
       (k) => k !== "updated_at" && k !== "updated_by"
@@ -223,11 +227,11 @@ export async function applySalaryBankImportToMaster(parsed, options = {}) {
       const employee_id = nextEmployeeSystemId(working, employment_type);
       const todayYmd = new Date().toISOString().slice(0, 10);
       const insertPayload = {
-        // Always store normalized code (FTC-41) so profile + import stay aligned
-        employee_code: normalizedCode,
+        // Keep sheet code text (0001, FTC 06). Matching still uses normalized keys.
+        employee_code: String(empCode).trim() || normalizedCode,
         employee_id,
         employment_type,
-        full_name: row.employeeName || `Employee ${normalizedCode}`,
+        full_name: row.employeeName || `Employee ${String(empCode).trim() || normalizedCode}`,
         designation: row.designation || "Other",
         department: safeImportDepartment(row.department),
         date_of_joining: row.dateOfJoining || todayYmd,

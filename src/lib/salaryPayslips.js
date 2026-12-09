@@ -6,6 +6,7 @@
 import { supabase } from "./supabase";
 import { salaryFiguresHidden } from "../pages/adminOperations/salaryAdmin/salaryPrivacy";
 import { resolveStatutoryIdsForEmployee } from "./employeeStatutoryIds";
+import { lwpArrearsFromPreviousLine, round2 as roundPaise } from "./salaryLwpCalc";
 
 const PAYSLIP_KEY = "admin_salary_payslips_v1";
 export const PAYSLIPS_TABLE = "admin_salary_payslips";
@@ -54,6 +55,58 @@ function num(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
+function shiftMonthKey(monthKey, delta) {
+  const m = String(monthKey || "").slice(0, 7).match(/^(\d{4})-(\d{2})$/);
+  if (!m) return "";
+  const d = new Date(Number(m[1]), Number(m[2]) - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function isArrearEarningLabel(label) {
+  const s = String(label || "").trim();
+  return /^(arr\.?\s+|arrears?\s+of\s+)/i.test(s) || /-adj$/i.test(s);
+}
+
+/**
+ * Previous month had LWP → this slip shows Prev. adj. days and paise arrears.
+ * Previous month LWP 0 → slip is unchanged (original layout).
+ * Current month LWP stays a day count; its money waits until the following month.
+ */
+export function applyPreviousLwpArrears(slip, previousLine) {
+  if (!slip) return slip;
+  const built = lwpArrearsFromPreviousLine(previousLine);
+  if (!built) return slip;
+  const keep = (slip.extra_earnings || []).filter((row) => !isArrearEarningLabel(row?.label));
+  const earnAdd = roundPaise(built.earnings.reduce((sum, row) => sum + num(row.amount), 0));
+  const dedAdd = roundPaise(num(built.pfArrear) + num(built.esicArrear));
+  return {
+    ...slip,
+    prev_adj_days: built.prevAdjDays,
+    extra_earnings: [...keep, ...built.earnings],
+    ...(built.pfArrear ? { pf_arrear: built.pfArrear } : {}),
+    ...(built.esicArrear ? { esic_arrear: built.esicArrear } : {}),
+    gross_wages: roundPaise(num(slip.gross_wages) + earnAdd),
+    total_ded: roundPaise(num(slip.total_ded) + dedAdd),
+    net_salary: roundPaise(num(slip.net_salary) + earnAdd - dedAdd),
+    bank_amount: roundPaise(num(slip.bank_amount != null ? slip.bank_amount : slip.net_salary) + earnAdd - dedAdd),
+  };
+}
+
+function overlayComputedArrears(slip, computed) {
+  if (!slip || !computed || !num(computed.prev_adj_days)) return slip;
+  return {
+    ...slip,
+    prev_adj_days: computed.prev_adj_days,
+    extra_earnings: computed.extra_earnings,
+    pf_arrear: computed.pf_arrear,
+    esic_arrear: computed.esic_arrear,
+    gross_wages: computed.gross_wages,
+    total_ded: computed.total_ded,
+    net_salary: computed.net_salary,
+    bank_amount: computed.bank_amount,
+  };
+}
+
 function round0(v) {
   return Math.round(num(v));
 }
@@ -97,12 +150,87 @@ export function todayProcessDate() {
   return `${y}-${m}-${day}`;
 }
 
-/** Employee-specific CTC components on a processed line → [{ label, amount }] for this month. */
+/** Employee-specific CTC components on a processed line → [{ label, amount, full? }] for this month. */
 function extraLines(line, key) {
   const list = Array.isArray(line?.computed_json?.[key]) ? line.computed_json[key] : [];
   return list
-    .map((c) => ({ label: String(c?.label || "").trim(), amount: num(c?.earned) }))
-    .filter((c) => c.label && c.amount > 0);
+    .map((c) => {
+      const amount = num(c?.earned ?? c?.amount);
+      const full = num(c?.full ?? c?.monthly);
+      return {
+        label: String(c?.label || "").trim(),
+        amount,
+        ...(full > 0 ? { full } : {}),
+      };
+    })
+    .filter((c) => c.label && c.amount !== 0);
+}
+
+function pickFiniteNumber(...vals) {
+  for (const v of vals) {
+    if (v == null || v === "") continue;
+    const n = Number(String(v).replace(/,/g, ""));
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+function lineJsonBags(line) {
+  const cj = line?.computed_json && typeof line.computed_json === "object" ? line.computed_json : {};
+  const snap =
+    line?.source_snapshot_json && typeof line.source_snapshot_json === "object"
+      ? line.source_snapshot_json
+      : {};
+  return { cj, snap };
+}
+
+/**
+ * Previous-month LWP days adjusted on this slip.
+ * Stored positive day counts are shown as a minus (October's 10 LWP → −10 in November).
+ */
+function prevAdjDaysFromLine(line) {
+  const { cj, snap } = lineJsonBags(line);
+  const explicit = pickFiniteNumber(
+    line?.prev_adj_days,
+    cj.prev_adj_days,
+    snap.prev_adj_days,
+    cj.lwp_prev_adj_days
+  );
+  if (explicit != null) {
+    if (explicit === 0) return 0;
+    return explicit < 0 ? explicit : -Math.abs(explicit);
+  }
+  const days = pickFiniteNumber(
+    line?.lwp_arrear_days,
+    cj.lwp_arrear_days,
+    cj.arrear_lwp_days,
+    snap.lwp_arrear_days
+  );
+  if (days != null && days !== 0) return -Math.abs(days);
+  return null;
+}
+
+function arrearAmountFromLine(line, keys) {
+  const { cj, snap } = lineJsonBags(line);
+  for (const key of keys) {
+    const n = pickFiniteNumber(line?.[key], cj[key], snap[key]);
+    if (n != null && n !== 0) return n;
+  }
+  return 0;
+}
+
+function lineNum(line, key) {
+  const cj = line?.computed_json && typeof line.computed_json === "object" ? line.computed_json : {};
+  const snap =
+    line?.source_snapshot_json && typeof line.source_snapshot_json === "object"
+      ? line.source_snapshot_json
+      : {};
+  const ax = cj.annexure && typeof cj.annexure === "object" ? cj.annexure : {};
+  const snapAx = snap.annexure && typeof snap.annexure === "object" ? snap.annexure : {};
+  for (const src of [line, cj, snap, ax, snapAx]) {
+    if (src?.[key] != null && src[key] !== "") return num(src[key]);
+  }
+  return 0;
 }
 
 /**
@@ -137,6 +265,15 @@ export function buildPayslipFromLine(run, line, opts = {}) {
         ? Boolean(line.computed_json.show_month_remarks)
         : false;
   const monthRemarks = showMonthRemarks ? monthRemarksRaw : "";
+
+  const prevAdjDays = prevAdjDaysFromLine(line);
+  const pfArrear = arrearAmountFromLine(line, ["pf_arrear", "emp_pf_arrear", "arr_pf", "ee_pf_arrear"]);
+  const esicArrear = arrearAmountFromLine(line, [
+    "esic_arrear",
+    "emp_esic_arrear",
+    "arr_esic",
+    "ee_esic_arrear",
+  ]);
 
   const statutory = resolveStatutoryIdsForEmployee({
     employeeCode: line.employee_code || opts.employeeCode || "",
@@ -197,10 +334,22 @@ export function buildPayslipFromLine(run, line, opts = {}) {
     hra_earned: num(line.hra_earned),
     special_full: num(line.special_full),
     special_allowance: num(line.special_allowance),
+    conveyance_full: lineNum(line, "conveyance_full"),
     conveyance_earned: num(line.conveyance_earned ?? line.computed_json?.conveyance_earned),
+    stat_bonus_full: lineNum(line, "stat_bonus_full"),
     stat_bonus_earned: num(line.stat_bonus_earned ?? line.computed_json?.stat_bonus_earned),
+    medical_full: lineNum(line, "medical_full"),
     medical_earned: num(line.medical_earned ?? line.computed_json?.medical_earned),
+    perf_incentive_full: lineNum(line, "perf_incentive_full"),
     perf_incentive_earned: num(line.perf_incentive_earned ?? line.computed_json?.perf_incentive_earned),
+    ...(line.lwp_days != null && line.lwp_days !== ""
+      ? { lwp_days: num(line.lwp_days) }
+      : line.computed_json?.lwp_days != null && line.computed_json.lwp_days !== ""
+        ? { lwp_days: num(line.computed_json.lwp_days) }
+        : {}),
+    ...(prevAdjDays != null && prevAdjDays !== 0 ? { prev_adj_days: prevAdjDays } : {}),
+    ...(pfArrear ? { pf_arrear: pfArrear } : {}),
+    ...(esicArrear ? { esic_arrear: esicArrear } : {}),
     extra_earnings: extraLines(line, "extra_earnings"),
     extra_deductions: extraLines(line, "extra_deductions"),
     annexure_structure: Boolean(line.computed_json?.annexure),
@@ -484,10 +633,54 @@ export function payslipRevisionList(slip) {
  * Build + save payslips for selected lines, preserving revision history when regenerating.
  * @param {{ skipExisting?: boolean, forceRevision?: boolean, note?: string, revisedBy?: string }} opts
  */
+async function fetchLinesByEmployeeForMonth(monthKey, employeeIds) {
+  const mk = String(monthKey || "").slice(0, 7);
+  const ids = [...new Set((employeeIds || []).filter((id) => id != null))];
+  const map = new Map();
+  if (!/^\d{4}-\d{2}$/.test(mk) || !ids.length) return map;
+  const { data: runs, error } = await supabase
+    .from("admin_salary_month_runs")
+    .select("id, status, is_locked, updated_at")
+    .eq("month_key", mk);
+  if (error || !runs?.length) {
+    if (error) console.warn("Salary slips: previous month unavailable", error);
+    return map;
+  }
+  const { data: monthLines, error: lineErr } = await supabase
+    .from("admin_salary_month_lines")
+    .select("*")
+    .in(
+      "run_id",
+      runs.map((run) => run.id)
+    )
+    .in("employee_master_id", ids);
+  if (lineErr || !monthLines?.length) {
+    if (lineErr) console.warn("Salary slips: previous month lines unavailable", lineErr);
+    return map;
+  }
+  const runById = new Map(runs.map((run) => [String(run.id), run]));
+  const score = (line) => {
+    const run = runById.get(String(line.run_id)) || {};
+    const processed = String(run.status || "").toLowerCase() === "processed" ? 0 : 1;
+    const locked = run.is_locked ? 0 : 1;
+    return processed * 10 + locked;
+  };
+  for (const line of monthLines) {
+    const id = String(line.employee_master_id);
+    const prev = map.get(id);
+    if (!prev || score(line) < score(prev)) map.set(id, line);
+  }
+  return map;
+}
+
 export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
   if (!run || !Array.isArray(lines) || !lines.length) return [];
   const monthKeyValue =
     run.month_key || `${run.pay_year}-${String(run.pay_month).padStart(2, "0")}`;
+  const previousLines = await fetchLinesByEmployeeForMonth(
+    shiftMonthKey(monthKeyValue, -1),
+    lines.map((line) => line.employee_master_id)
+  );
   const existing = await fetchPayslipsForMonthFromDb(monthKeyValue);
   const byEmp = new Map(existing.map((s) => [String(s.employee_master_id), s]));
   const local = readAll().filter((s) => String(s.month_key).slice(0, 7) === String(monthKeyValue).slice(0, 7));
@@ -513,7 +706,7 @@ export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
     if (opts.skipExisting && prev && !opts.forceRevision) continue;
 
     const master = masterStatutoryById.get(empId) || {};
-    const base = buildPayslipFromLine(run, line, {
+    const built = buildPayslipFromLine(run, line, {
       processedOn: prev?.processed_on || processedOn,
       generatedAt,
       monthRemarks: opts.remarksByEmp?.get?.(empId) ?? line.computed_json?.month_remarks ?? "",
@@ -522,6 +715,7 @@ export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
       uan_no: master.uan_no || line.uan_no,
       esic_no: master.esic_no || line.esic_no,
     });
+    const base = applyPreviousLwpArrears(built, previousLines.get(empId));
     if (!base) continue;
 
     const slip =
@@ -570,7 +764,7 @@ export async function fetchPayslipsFromMonthLines(employeeMasterId) {
     return [];
   }
   const runById = new Map((runs || []).map((r) => [String(r.id), r]));
-  const out = [];
+  const built = [];
   for (const line of lines || []) {
     const run = runById.get(String(line.run_id));
     if (!run || run.status !== "processed") continue;
@@ -585,9 +779,12 @@ export async function fetchPayslipsFromMonthLines(employeeMasterId) {
       ).slice(0, 10) || undefined,
       generatedAt: run.summary_json?.processed_at || run.updated_at || line.updated_at || undefined,
     });
-    if (slip) out.push(slip);
+    if (slip) built.push({ slip, line, monthKey: String(run.month_key || slip.month_key || "").slice(0, 7) });
   }
-  return out;
+  const lineByMonth = new Map(built.map((row) => [row.monthKey, row.line]));
+  return built.map((row) =>
+    applyPreviousLwpArrears(row.slip, lineByMonth.get(shiftMonthKey(row.monthKey, -1)) || null)
+  );
 }
 
 export async function listPayslipsForEmployeeAsync(employeeMasterId) {
@@ -601,14 +798,20 @@ export async function listPayslipsForEmployeeAsync(employeeMasterId) {
   const { resolveEffectiveMonthRemarks } = await import(
     "../pages/adminOperations/salaryAdmin/salaryMonthRemarksDb"
   ).catch(() => ({ resolveEffectiveMonthRemarks: null }));
+  const computedByMonth = new Map(
+    (fromLines || [])
+      .filter((slip) => num(slip?.prev_adj_days))
+      .map((slip) => [String(slip.month_key || "").slice(0, 7), slip])
+  );
   const merged = mergePayslips(fromTable, fromLines, listPayslipsForEmployee(employeeMasterId)).map(
     (slip) => {
-      if (typeof resolveEffectiveMonthRemarks !== "function") return slip;
       const mk = String(slip?.month_key || "").slice(0, 7);
+      const withArrears = overlayComputedArrears(slip, computedByMonth.get(mk));
+      if (typeof resolveEffectiveMonthRemarks !== "function") return withArrears;
       const eff = resolveEffectiveMonthRemarks(remarksRows || [], mk);
       const show = Boolean(eff.showOnPayslip && eff.remarks);
       return {
-        ...slip,
+        ...withArrears,
         month_remarks: show ? eff.remarks : "",
         show_month_remarks: show,
       };

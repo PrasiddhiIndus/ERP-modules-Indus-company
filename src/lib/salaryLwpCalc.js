@@ -26,6 +26,22 @@ export function round0(v) {
   return Math.round(n);
 }
 
+/** Paise only. Salary “round off” is whole rupees; arrear lines on the slip keep 2 decimals. */
+export function round2(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+
+/** rate × LWP days / working days, in paise. No whole-rupee round off. */
+export function arrearPaise(rate, days, divisorDays) {
+  const full = num(rate);
+  const d = num(days);
+  const div = num(divisorDays);
+  if (!(full > 0) || !(d > 0) || !(div > 0)) return 0;
+  return round2((full * d) / div);
+}
+
 export function num(v, fallback = 0) {
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
@@ -677,4 +693,120 @@ export function extractFullComponentRates(line, onlyKeys = null) {
     out[k] = v;
   }
   return out;
+}
+
+function lineBags(line) {
+  const cj = line?.computed_json && typeof line.computed_json === "object" ? line.computed_json : {};
+  const snap =
+    line?.source_snapshot_json && typeof line.source_snapshot_json === "object"
+      ? line.source_snapshot_json
+      : {};
+  const ax =
+    cj.annexure && typeof cj.annexure === "object"
+      ? cj.annexure
+      : snap.annexure && typeof snap.annexure === "object"
+        ? snap.annexure
+        : {};
+  return { cj, snap, ax };
+}
+
+function pickNum(...vals) {
+  for (const v of vals) {
+    if (v == null || v === "") continue;
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+/** LWP days stored on a processed month line. 0 when that month had none. */
+export function lwpDaysOnLine(line) {
+  const { cj, snap } = lineBags(line);
+  const n = pickNum(line?.lwp_days, cj.lwp_days, snap.lwp_days);
+  return n != null && n > 0 ? n : 0;
+}
+
+/** Working-day divisor used when that month’s salary was prorated. */
+export function arrearDivisorDays(line) {
+  const { cj, snap } = lineBags(line);
+  const n = pickNum(
+    line?.total_days,
+    cj.total_days,
+    snap.total_days,
+    line?.working_days,
+    line?.month_days,
+    cj.month_days
+  );
+  if (n != null && n > 0) return n;
+  const mk = String(line?.month_key || cj.pay_month_key || snap.pay_month_key || "").slice(0, 7);
+  return calendarDaysInYm(mk) || 0;
+}
+
+function fullRate(full, earned, lwp, divisor) {
+  if (full != null && full > 0) return full;
+  const paid = num(divisor) - num(lwp);
+  if (earned != null && earned > 0 && paid > 0 && num(lwp) > 0) return (earned * num(divisor)) / paid;
+  return 0;
+}
+
+/**
+ * Next month’s arrear slip from the previous month’s LWP.
+ * Returns null when the previous month had no LWP — that month keeps the original slip.
+ * Amounts are paise (rate × LWP days / working days), not rounded to a rupee.
+ */
+export function lwpArrearsFromPreviousLine(previousLine) {
+  if (!previousLine) return null;
+  const lwp = lwpDaysOnLine(previousLine);
+  if (!(lwp > 0)) return null;
+  const divisor = arrearDivisorDays(previousLine);
+  if (!(divisor > 0)) return null;
+  const { cj, snap, ax } = lineBags(previousLine);
+  const specs = [
+    ["Basic", "basic_full", "basic_earned"],
+    ["HRA", "hra_full", "hra_earned"],
+    ["Conveyance Allowance", "conveyance_full", "conveyance_earned"],
+    ["Advance Against Statutory Bonus", "stat_bonus_full", "stat_bonus_earned"],
+    ["Medical Allowance", "medical_full", "medical_earned"],
+    ["Special Allowance", "special_full", "special_allowance"],
+    ["Performance Incentive", "perf_incentive_full", "perf_incentive_earned"],
+  ];
+  const earnings = [];
+  for (const [label, fullKey, earnedKey] of specs) {
+    const rate = fullRate(
+      pickNum(previousLine[fullKey], cj[fullKey], snap[fullKey], ax[fullKey]),
+      pickNum(previousLine[earnedKey], cj[earnedKey], snap[earnedKey]),
+      lwp,
+      divisor
+    );
+    const amount = arrearPaise(rate, lwp, divisor);
+    if (amount > 0) earnings.push({ label: `Arrears of ${label}`, amount });
+  }
+  const pfArrear = arrearPaise(
+    fullRate(
+      pickNum(ax.ee_pf_full, cj.ee_pf_full, previousLine.ee_pf_full, cj.emp_pf_full),
+      pickNum(previousLine.emp_pf, cj.emp_pf),
+      lwp,
+      divisor
+    ),
+    lwp,
+    divisor
+  );
+  const esicArrear = arrearPaise(
+    fullRate(
+      pickNum(ax.ee_esic_full, cj.ee_esic_full, previousLine.ee_esic_full),
+      pickNum(previousLine.emp_esic, cj.emp_esic),
+      lwp,
+      divisor
+    ),
+    lwp,
+    divisor
+  );
+  return {
+    prevAdjDays: -Math.abs(lwp),
+    lwpDays: lwp,
+    divisorDays: divisor,
+    earnings,
+    pfArrear,
+    esicArrear,
+  };
 }

@@ -1466,7 +1466,7 @@ async function fetchMasterPayrollFieldsByIds(ids = []) {
     const chunk = unique.slice(i, i + 200);
     const { data, error } = await supabase
       .from(EMPLOYEE_MASTER_TABLE)
-      .select("id, employee_id, employee_code, full_name, date_of_joining, bank_account_no, ifsc_code, uan_no, esic_no, pan_card_no")
+      .select("id, employee_id, employee_code, full_name, date_of_joining, bank_name, bank_account_no, ifsc_code, uan_no, esic_no, pan_card_no")
       .in("id", chunk);
     if (error) throw error;
     for (const row of data || []) {
@@ -3568,6 +3568,7 @@ export async function buildSalaryProcessReport({ year, month } = {}) {
       esic_no: esicNo,
       pan_card_no: panNo,
       ifsc: ifscNo,
+      bank_name: master.bank_name || "",
       present_days: line.present_days,
       gross_wages: line.gross_wages,
       total_ded: line.total_ded,

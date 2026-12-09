@@ -535,6 +535,14 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
     return String(v).trim();
   };
 
+  /** ESIC NA / Exempted → store Exempted; blank stays blank. */
+  const normEsicField = (v) => {
+    const s = cellText(v).replace(/\s+/g, ' ').trim();
+    if (!s || s === '-' || /^null$/i.test(s) || /^nil$/i.test(s) || /^#+$/.test(s)) return '';
+    if (/^n\/?a$/i.test(s) || /^exempted$/i.test(s)) return 'Exempted';
+    return s;
+  };
+
   const normAccountField = (v, { upper = false } = {}) => {
     if (blankImportVal(v)) return '';
     const s = cellText(v).replace(/\s+/g, ' ');
@@ -579,6 +587,8 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
       timestamp: 'timestamp',
       full_name: 'full_name',
       name_of_employee: 'full_name',
+      name_of_member: 'full_name',
+      member_name: 'full_name',
       employee_name: 'full_name',
       name: 'full_name',
       gender: 'gender',
@@ -703,8 +713,8 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
       }
 
       const incoming = {
-        uan_no: normAccountField(out.uan_no),
-        esic_no: normAccountField(out.esic_no),
+        uan_no: normAccountField(out.uan_no).replace(/\s+/g, ''),
+        esic_no: normEsicField(out.esic_no),
         bank_account_no: normAccountField(out.bank_account_no).replace(/\s+/g, ''),
         ifsc_code: normAccountField(out.ifsc_code, { upper: true }).replace(/\s+/g, ''),
       };
@@ -723,6 +733,7 @@ const IfspEmployeeMaster = ({ embedded = false }) => {
           const employment_type = normalizeEmploymentType(inferTypeFromCode(empCodeRaw));
           const employee_id = nextEmployeeSystemId(existing, employment_type);
           const insertPayload = {
+            // Keep sheet code as typed (0001 / FTC 06). Do not rewrite later on update.
             employee_code: empCodeRaw,
             employee_id,
             employment_type,

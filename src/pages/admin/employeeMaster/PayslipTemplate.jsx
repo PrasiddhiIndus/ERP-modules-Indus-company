@@ -58,8 +58,10 @@ export default function PayslipTemplate({
             ]),
         ...(payslip.custom_components || [])
           .filter((c) => c.kind === "earning")
-          .map((c) => ({ label: c.name || c.code || "Earning", amount: c.amount })),
-      ].filter((r) => r?.label && Number(r.amount) > 0);
+          .map((c) => ({ label: c.name || c.code || "Earning", amount: c.amount ?? c.earned })),
+      ]
+        .map(normalizeMoneyRow)
+        .filter(Boolean);
 
   const dedRows = takeHomeOnly
     ? []
@@ -74,8 +76,10 @@ export default function PayslipTemplate({
         ...(payslip.extra_deductions || []),
         ...(payslip.custom_components || [])
           .filter((c) => c.kind === "deduction")
-          .map((c) => ({ label: c.name || c.code || "Deduction", amount: c.amount })),
-      ].filter((r) => r?.label && Number(r.amount) > 0);
+          .map((c) => ({ label: c.name || c.code || "Deduction", amount: c.amount ?? c.earned })),
+      ]
+        .map(normalizeMoneyRow)
+        .filter(Boolean);
 
   const monthDays = Number(payslip.month_days) || 0;
   const presentDays = Number(payslip.present_days) || 0;
@@ -89,6 +93,13 @@ export default function PayslipTemplate({
           )
         : 0;
   const lwpDays = Number(payslip.lwp_days || 0);
+  const prevAdjDays = parseSlipAmount(payslip.prev_adj_days);
+  const showPrevAdj = prevAdjDays != null && prevAdjDays !== 0;
+  // October (LWP deducted this month) keeps the original slip.
+  // November (previous LWP paid back) uses the two-column arrear sheet.
+  const arrearLayout = !takeHomeOnly && payslipUsesArrearLayout(payslip);
+  const pairedEarn = arrearLayout ? arrangeLwpEarnings(earnRows) : earnRows;
+  const pairedDed = arrearLayout ? arrangeLwpDeductions(dedRows, payslip) : dedRows;
 
   const workLocation = payslip.work_location || "Head Office";
   const hidePay = salaryFiguresHidden();
@@ -276,42 +287,64 @@ export default function PayslipTemplate({
             <MetaRow label="Present days" value={presentDays || "—"} />
             <MetaRow label="Weekly off" value={weeklyOff} />
             <MetaRow label="LWP" value={lwpDays} />
+            {showPrevAdj ? (
+              <MetaRow label="Prev. adj. days" value={<SignedDays value={prevAdjDays} />} />
+            ) : null}
           </MetaPanel>
         </div>
       </div>
 
-      {/* Earnings / Deductions tables */}
-      <div
-        style={{
-          padding: "12px 22px 0",
-          display: "grid",
-          gridTemplateColumns: takeHomeOnly ? "1fr" : "1fr 1fr",
-          gap: 12,
-        }}
-      >
-        <MoneyTable
-          title={takeHomeOnly ? "Payable" : "Earnings"}
-          rows={earnRows}
-          footerLabel={takeHomeOnly ? "Net Salary" : "Total gross earnings"}
-          footerValue={takeHomeOnly ? payslip.net_salary : payslip.gross_wages}
-          afterFooter={[
-            {
-              label: "Voucher amount",
-              amount: Number(payslip.voucher_amount) || 0,
-            },
-          ]}
-          whiteHeader={whiteHeader}
-        />
-        {!takeHomeOnly ? (
-          <MoneyTable
-            title="Deductions"
-            rows={dedRows}
-            footerLabel="Total deductions"
-            footerValue={payslip.total_ded}
+      {/* Original two tables, unless this month pays previous LWP as arrears. */}
+      {arrearLayout ? (
+        <div style={{ padding: "12px 22px 0" }}>
+          <PairedMoneyTable
+            earnRows={pairedEarn}
+            dedRows={pairedDed}
+            earnFooterLabel="Total gross earnings"
+            earnFooterValue={payslip.gross_wages}
+            dedFooterLabel="Total deductions"
+            dedFooterValue={payslip.total_ded}
+            afterEarn={
+              Number(payslip.voucher_amount)
+                ? [{ label: "Voucher amount", amount: Number(payslip.voucher_amount) }]
+                : []
+            }
             whiteHeader={whiteHeader}
           />
-        ) : null}
-      </div>
+        </div>
+      ) : (
+        <div
+          style={{
+            padding: "12px 22px 0",
+            display: "grid",
+            gridTemplateColumns: takeHomeOnly ? "1fr" : "1fr 1fr",
+            gap: 12,
+          }}
+        >
+          <MoneyTable
+            title={takeHomeOnly ? "Payable" : "Earnings"}
+            rows={earnRows}
+            footerLabel={takeHomeOnly ? "Net Salary" : "Total gross earnings"}
+            footerValue={takeHomeOnly ? payslip.net_salary : payslip.gross_wages}
+            afterFooter={[
+              {
+                label: "Voucher amount",
+                amount: Number(payslip.voucher_amount) || 0,
+              },
+            ]}
+            whiteHeader={whiteHeader}
+          />
+          {!takeHomeOnly ? (
+            <MoneyTable
+              title="Deductions"
+              rows={dedRows}
+              footerLabel="Total deductions"
+              footerValue={payslip.total_ded}
+              whiteHeader={whiteHeader}
+            />
+          ) : null}
+        </div>
+      )}
 
       {/* Amount in words + Net pay — invoice total style */}
       <div style={{ padding: "12px 22px 0" }}>
@@ -555,15 +588,386 @@ function MetaRow({ label, value, mutedFallback = false }) {
   );
 }
 
+const EARN_CANON = [
+  { key: "basic", names: ["basic", "basic pay", "earned basic"], arr: "Arr. Basic" },
+  { key: "hra", names: ["hra", "house rent allowance", "house rent allow"], arr: "Arr. HRA" },
+  { key: "conveyance", names: ["conveyance", "conveyance allowance"], arr: "Arr. Conveyance" },
+  {
+    key: "bonus",
+    names: ["advance against statutory bonus", "statutory bonus", "stat bonus"],
+    arr: "Arr. Statutory Bonus",
+  },
+  { key: "medical", names: ["medical", "medical allowance"], arr: "Arr. Medical" },
+  { key: "special", names: ["special allowance", "other allowances"], arr: "Arr. Special Allowance" },
+  { key: "perf", names: ["performance incentive"], arr: "Arr. Performance Incentive" },
+];
+
+const DED_CANON = [
+  { key: "pf", names: ["employee pf", "ee pf", "ee pf contribution", "pf", "epf"], arr: "Arr. PF" },
+  { key: "esic", names: ["esic", "employee esic", "ee esic"], arr: "Arr. ESIC" },
+  { key: "pt", names: ["professional tax", "prof tax", "pt"], arr: "Arr. Professional tax" },
+];
+
+/** "Arrears of Basic", "Arr. Basic", "Arr Basic", "Basic-ADJ" are arrear lines. */
+export function isArrearLineLabel(label) {
+  const s = String(label || "").trim();
+  return /^(arr\.?\s+|arrears?\s+of\s+)/i.test(s) || /-adj$/i.test(s);
+}
+
+function arrearStem(label) {
+  return String(label || "")
+    .trim()
+    .replace(/-adj$/i, "")
+    .replace(/^arrears?\s+of\s+/i, "")
+    .replace(/^arr\.?\s+/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function canonHit(label, table) {
+  const stem = isArrearLineLabel(label)
+    ? arrearStem(label)
+    : String(label || "").trim().toLowerCase();
+  return table.find((c) => c.names.includes(stem)) || null;
+}
+
+function arrDisplayLabel(label, table) {
+  const hit = canonHit(label, table);
+  if (hit) return hit.arr;
+  const stem = arrearStem(label);
+  if (!stem) return "Arr.";
+  const titled = stem.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+  return `Arr. ${titled}`;
+}
+
+function arrangeWithArrears(rows, table) {
+  const regular = [];
+  const arrears = [];
+  for (const raw of rows || []) {
+    if (!raw?.label) continue;
+    const amount = parseSlipAmount(raw.amount ?? raw.earned ?? raw.value);
+    if (amount == null || amount === 0) continue;
+    const label = String(raw.label).trim();
+    if (isArrearLineLabel(label)) {
+      const hit = canonHit(label, table);
+      arrears.push({
+        key: hit?.key || `other:${arrearStem(label)}`,
+        label: arrDisplayLabel(label, table),
+        amount,
+        tilde: true,
+      });
+    } else {
+      regular.push({ label, amount, key: canonHit(label, table)?.key || null });
+    }
+  }
+  const summed = [];
+  for (const row of arrears) {
+    const prev = summed.find((s) => s.key === row.key && s.label === row.label);
+    if (prev) prev.amount = Math.round((prev.amount + row.amount) * 100) / 100;
+    else summed.push({ ...row, tilde: true });
+  }
+  const used = new Set();
+  const out = [];
+  for (const row of regular) {
+    out.push({ label: row.label, amount: row.amount });
+    if (!row.key) continue;
+    summed.forEach((rowArrear, index) => {
+      if (rowArrear.key === row.key && !used.has(index)) {
+        out.push({ label: rowArrear.label, amount: rowArrear.amount, tilde: true });
+        used.add(index);
+      }
+    });
+  }
+  summed.forEach((rowArrear, index) => {
+    if (!used.has(index)) out.push({ label: rowArrear.label, amount: rowArrear.amount, tilde: true });
+  });
+  return out;
+}
+
+/**
+ * Earnings for the arrear slip: each pay head, then "Arr. …" directly under it.
+ * Only rows with an amount are kept. The LWP month itself is not rewritten.
+ */
+export function arrangeLwpEarnings(rows) {
+  return arrangeWithArrears(rows, EARN_CANON);
+}
+
+/** Deductions for the arrear slip, with Arr. PF (and Arr. ESIC) under the parent head. */
+export function arrangeLwpDeductions(rows, payslip = {}) {
+  const extra = [];
+  const pf = parseSlipAmount(payslip?.pf_arrear ?? payslip?.emp_pf_arrear);
+  const hasPf = (rows || []).some(
+    (row) => isArrearLineLabel(row?.label) && canonHit(row.label, DED_CANON)?.key === "pf"
+  );
+  if (pf != null && pf !== 0 && !hasPf) extra.push({ label: "Arrears of PF", amount: pf });
+  const esic = parseSlipAmount(payslip?.esic_arrear ?? payslip?.emp_esic_arrear);
+  const hasEsic = (rows || []).some(
+    (row) => isArrearLineLabel(row?.label) && canonHit(row.label, DED_CANON)?.key === "esic"
+  );
+  if (esic != null && esic !== 0 && !hasEsic) extra.push({ label: "Arrears of ESIC", amount: esic });
+  return arrangeWithArrears([...(rows || []), ...extra], DED_CANON);
+}
+
+/**
+ * New two-column slip only when this month carries previous LWP
+ * (prev. adj. days, component arrears, or PF / ESIC arrears).
+ * A month that only deducts LWP keeps the original slip.
+ */
+export function payslipUsesArrearLayout(payslip) {
+  if (!payslip || payslip.take_home_structure) return false;
+  const prev = parseSlipAmount(payslip.prev_adj_days);
+  if (prev != null && prev !== 0) return true;
+  const pf = parseSlipAmount(payslip.pf_arrear ?? payslip.emp_pf_arrear);
+  if (pf != null && pf !== 0) return true;
+  const esic = parseSlipAmount(payslip.esic_arrear ?? payslip.emp_esic_arrear);
+  if (esic != null && esic !== 0) return true;
+  const bags = [
+    ...(payslip.extra_earnings || []),
+    ...(payslip.extra_deductions || []),
+    ...(payslip.custom_components || []),
+  ];
+  return bags.some((row) => {
+    const label = row?.label || row?.name || "";
+    if (!isArrearLineLabel(label)) return false;
+    const amount = parseSlipAmount(row.amount ?? row.earned ?? row.value);
+    return amount != null && amount !== 0;
+  });
+}
+
+/** Digits for the slip figure. The minus is drawn separately so PDF capture cannot turn it into "~". */
+export function slipFigureModel(value) {
+  const n = parseSlipAmount(value);
+  if (n == null) return { negative: false, text: "" };
+  return { negative: n < 0, text: formatInrAmount(Math.abs(n)) };
+}
+
+/**
+ * Arrear slip only. One sheet, two columns — name, amount, name, amount —
+ * so earnings and deductions share the same rows and the totals line up.
+ * Letterhead, employee block, and net pay stay on the regular slip.
+ */
+function PairedMoneyTable({
+  earnRows,
+  dedRows,
+  earnFooterLabel,
+  earnFooterValue,
+  dedFooterLabel,
+  dedFooterValue,
+  afterEarn = [],
+  whiteHeader,
+}) {
+  const left = visibleAmountRows(earnRows, true);
+  const right = visibleAmountRows(dedRows, true);
+  const count = Math.max(left.length, right.length, 1);
+  const extra = (afterEarn || []).filter((r) => r && r.label);
+  const split = { borderLeft: `2px solid ${BLUE_DEEP}` };
+  const nameCell = {
+    border: `1px solid ${LINE}`,
+    padding: "6px 10px",
+    textAlign: "left",
+    verticalAlign: "middle",
+    color: MUTED,
+    fontWeight: 400,
+    fontSize: 10.5,
+    lineHeight: 1.3,
+    fontFamily: "Arial, Helvetica, sans-serif",
+    whiteSpace: "normal",
+    overflowWrap: "break-word",
+    wordBreak: "normal",
+    hyphens: "manual",
+  };
+  const amtCell = {
+    border: `1px solid ${LINE}`,
+    padding: "6px 8px 6px 6px",
+    textAlign: "right",
+    verticalAlign: "middle",
+    color: INK,
+    whiteSpace: "nowrap",
+    fontFamily: "Arial, Helvetica, sans-serif",
+    width: "18%",
+  };
+  const headCell = {
+    ...whiteHeader,
+    padding: "8px 10px",
+    fontWeight: 700,
+    letterSpacing: "0.06em",
+    textTransform: "uppercase",
+    fontSize: 9,
+    fontFamily: "Arial, Helvetica, sans-serif",
+    border: `1px solid ${LINE}`,
+    textAlign: "left",
+    verticalAlign: "middle",
+    background: BLUE,
+  };
+  return (
+    <table
+      className="erp-table-exempt"
+      style={{
+        width: "100%",
+        borderCollapse: "collapse",
+        tableLayout: "fixed",
+        border: `1px solid ${LINE}`,
+        fontSize: 10.5,
+        fontFamily: "Arial, Helvetica, sans-serif",
+      }}
+    >
+      <colgroup>
+        <col style={{ width: "32%" }} />
+        <col style={{ width: "18%" }} />
+        <col style={{ width: "32%" }} />
+        <col style={{ width: "18%" }} />
+      </colgroup>
+      <thead>
+        <tr style={{ background: BLUE, ...whiteHeader }}>
+          <th style={headCell}>Earnings</th>
+          <th style={{ ...headCell, textAlign: "right" }}>Amount (₹)</th>
+          <th style={{ ...headCell, ...split }}>Deductions</th>
+          <th style={{ ...headCell, textAlign: "right" }}>Amount (₹)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Array.from({ length: count }, (_, i) => {
+          const earn = left[i] || null;
+          const ded = right[i] || null;
+          const bg = i % 2 === 0 ? "#fff" : BLUE_ROW;
+          return (
+            <tr key={`pair-${i}`} style={{ background: bg }}>
+              <td style={{ ...nameCell, background: bg }}>{earn ? earn.label : "\u00a0"}</td>
+              <td style={{ ...amtCell, background: bg }}>
+                {earn ? <SlipFigure value={earn.amount} tilde={earn.tilde} /> : "\u00a0"}
+              </td>
+              <td style={{ ...nameCell, background: bg, ...split }}>{ded ? ded.label : "\u00a0"}</td>
+              <td style={{ ...amtCell, background: bg }}>
+                {ded ? <SlipFigure value={ded.amount} tilde={ded.tilde} /> : "\u00a0"}
+              </td>
+            </tr>
+          );
+        })}
+        <tr style={{ background: BLUE_SOFT }}>
+          <td style={{ ...nameCell, background: BLUE_SOFT, fontWeight: 700, color: BLUE }}>
+            {earnFooterLabel}
+          </td>
+          <td style={{ ...amtCell, background: BLUE_SOFT }}>
+            <SlipFigure value={earnFooterValue} strong />
+          </td>
+          <td style={{ ...nameCell, background: BLUE_SOFT, fontWeight: 700, color: BLUE, ...split }}>
+            {dedFooterLabel}
+          </td>
+          <td style={{ ...amtCell, background: BLUE_SOFT }}>
+            <SlipFigure value={dedFooterValue} strong />
+          </td>
+        </tr>
+        {extra.map((r) => (
+          <tr key={`after-${r.label}`} style={{ background: "#fff" }}>
+            <td style={{ ...nameCell, background: "#fff" }}>{r.label}</td>
+            <td style={{ ...amtCell, background: "#fff" }}>
+              <SlipFigure value={r.amount ?? 0} />
+            </td>
+            <td style={{ ...nameCell, background: "#fff", ...split }}>{"\u00a0"}</td>
+            <td style={{ ...amtCell, background: "#fff" }}>{"\u00a0"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/**
+ * Amount on the LWP sheet. Negatives read as 1,868.70- (minus after the
+ * paise). The dash is drawn, not typed: a font hyphen was captured as "~".
+ * The sign sits in a fixed slot so every decimal lines up.
+ */
+function SlipFigure({ value, strong = false, tilde = false }) {
+  const n = parseSlipAmount(value);
+  if (salaryFiguresHidden()) return n == null ? "—" : MASKED_SECRET;
+  if (n == null) return "—";
+  const showTilde = Boolean(tilde);
+  return (
+    <span
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "flex-end",
+        width: "100%",
+        whiteSpace: "nowrap",
+        fontFamily: "Arial, Helvetica, sans-serif",
+        fontWeight: strong ? 700 : 400,
+        fontSize: 10.5,
+        fontVariantNumeric: "tabular-nums",
+        fontVariantLigatures: "none",
+        letterSpacing: 0,
+        color: INK,
+      }}
+    >
+      <span style={{ letterSpacing: 0, fontWeight: strong ? 700 : 400 }}>{formatInrAmount(Math.abs(n))}</span>
+      {showTilde ? (
+        <span style={{ fontWeight: 400, marginLeft: 1, fontSize: 10.5 }}>~</span>
+      ) : (
+      <span
+        aria-hidden={n >= 0}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "flex-start",
+          width: 9,
+          flex: "0 0 9px",
+          height: 12,
+          marginLeft: 1,
+        }}
+      >
+        {n < 0 ? <SlipMinus /> : null}
+      </span>
+      )}
+    </span>
+  );
+}
+
+/** Solid hyphen after the figure. No "-" character, so PDF capture cannot turn it into "~". */
+function SlipMinus() {
+  return (
+    <svg width="7" height="12" viewBox="0 0 7 12" aria-hidden="true" style={{ display: "block" }}>
+      <rect x="0" y="5.15" width="6.5" height="1.7" fill={INK} />
+    </svg>
+  );
+}
+
+/** Prev. adj. days. The hyphen is the same weight as the number. */
+function SignedDays({ value }) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  const abs = Math.abs(n);
+  const text =
+    Math.abs(abs - Math.round(abs)) < 1e-6 ? String(Math.round(abs)) : String(Math.round(abs * 10) / 10);
+  return (
+    <span style={{ fontWeight: 400, fontVariantNumeric: "tabular-nums" }}>
+      {n < 0 ? "-" : ""}
+      {text}
+    </span>
+  );
+}
+
+function visibleAmountRows(rows, allowNegative = false) {
+  return (rows || []).filter((r) => {
+    if (!r?.label) return false;
+    if (r.label === "Net Salary") return parseSlipAmount(r.amount) != null;
+    const n = parseSlipAmount(r.amount);
+    if (n == null) return false;
+    return allowNegative ? n !== 0 : n > 0;
+  });
+}
+
 function MoneyTable({ title, rows, footerLabel, footerValue, afterFooter = null, whiteHeader }) {
   const extraRows = Array.isArray(afterFooter) ? afterFooter.filter((r) => r && r.label) : [];
   return (
     <table
+      className="erp-table-exempt"
       style={{
         width: "100%",
         borderCollapse: "collapse",
         border: `1px solid ${LINE}`,
         fontSize: 10.5,
+        fontFamily: "Arial, Helvetica, sans-serif",
       }}
     >
       <thead>
@@ -601,8 +1005,11 @@ function MoneyTable({ title, rows, footerLabel, footerValue, afterFooter = null,
       </thead>
       <tbody>
         {rows
-          .filter((r) => r?.label && (r.amount != null && r.amount !== ""))
-          .filter((r) => Number(r.amount) > 0 || r.label === "Net Salary")
+          .filter((r) => r?.label && (parseSlipAmount(r.amount) != null))
+          .filter((r) => {
+            const n = parseSlipAmount(r.amount);
+            return r.label === "Net Salary" || (n != null && n > 0);
+          })
           .map((r, i) => (
           <tr key={`${r.label}-${i}`} style={{ background: i % 2 === 0 ? "#fff" : BLUE_ROW }}>
             <td
@@ -688,13 +1095,59 @@ function MoneyTable({ title, rows, footerLabel, footerValue, afterFooter = null,
   );
 }
 
+/**
+ * Read a slip amount. Payroll sheets sometimes store a cut as "1,868.70-" or "~1868.70".
+ * Those become a normal negative number so the slip never prints a tilde.
+ */
+function parseSlipAmount(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (v == null) return null;
+  let s = String(v).trim().replace(/₹/g, "").replace(/,/g, "").replace(/\s+/g, "");
+  if (!s || s === "—" || s === "-" || s === "~" || s === "–" || s === "−") return null;
+  let neg = false;
+  if (s.startsWith("(") && s.endsWith(")")) {
+    neg = true;
+    s = s.slice(1, -1);
+  }
+  if (/[-~–−]$/.test(s)) {
+    neg = true;
+    s = s.slice(0, -1);
+  }
+  if (/^[-~–−]/.test(s)) {
+    neg = true;
+    s = s.slice(1);
+  }
+  if (!s || !/^\d+(\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n)) return null;
+  return neg ? -n : n;
+}
+
+function normalizeMoneyRow(row) {
+  if (!row?.label) return null;
+  const amount = parseSlipAmount(row.amount ?? row.earned ?? row.value);
+  if (amount == null || amount === 0) return null;
+  return { label: String(row.label).trim(), amount };
+}
+
+/** ASCII digits only — a unicode minus was rendering as "~" on the LWP slip. */
+function formatInrAmount(n) {
+  const neg = n < 0;
+  const [intRaw, dec] = Math.abs(n).toFixed(2).split(".");
+  let grouped = intRaw;
+  if (intRaw.length > 3) {
+    const last3 = intRaw.slice(-3);
+    const rest = intRaw.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+    grouped = `${rest},${last3}`;
+  }
+  return `${neg ? "-" : ""}${grouped}.${dec}`;
+}
+
 function money2(v) {
-  if (salaryFiguresHidden()) return v == null || v === "" || Number.isNaN(Number(v)) ? "—" : MASKED_SECRET;
-  if (v == null || v === "" || Number.isNaN(Number(v))) return "—";
-  return Number(v).toLocaleString("en-IN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  const n = parseSlipAmount(v);
+  if (salaryFiguresHidden()) return n == null ? "—" : MASKED_SECRET;
+  if (n == null) return "—";
+  return formatInrAmount(n);
 }
 
 function firstFilled(...values) {
