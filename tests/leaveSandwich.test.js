@@ -13,6 +13,8 @@ const {
   isStrictLeaveSandwichOffDate,
   isHalfDayLeaveRequest,
   registerMarkBlocksWoSandwich,
+  registerFlanksBlockWoSandwich,
+  isCoPairedSandwichCompositeMark,
   mergeApprovedLeaveMarksIntoManualMarks,
   isThirdSaturdayOfMonth,
 } = await import("../src/lib/attendanceDaily.js");
@@ -148,5 +150,36 @@ describe("registerMarkBlocksWoSandwich", () => {
         blocksWoSandwichAnchor: (iso) => iso === "2026-10-09",
       })
     ).toEqual(["2026-10-09", "2026-10-10", "2026-10-12"]);
+  });
+
+  it("Sat CO + Mon P/Leave|P(OD)|OD/Leave composites do not block WO sandwich", () => {
+    expect(isCoPairedSandwichCompositeMark("P/PL")).toBe(true);
+    expect(isCoPairedSandwichCompositeMark("P(OD)")).toBe(true);
+    expect(isCoPairedSandwichCompositeMark("P(OD)/PL")).toBe(true);
+    expect(isCoPairedSandwichCompositeMark("PL/P(OD)")).toBe(true);
+    expect(isCoPairedSandwichCompositeMark("P/P(OD)")).toBe(true);
+    expect(isCoPairedSandwichCompositeMark("PL")).toBe(false);
+
+    // Sat CO + Mon P/PL → allow sandwich
+    expect(registerFlanksBlockWoSandwich("CO", null, "P/PL", null)).toBe(false);
+    expect(registerFlanksBlockWoSandwich("CO", null, "P(OD)", null)).toBe(false);
+    expect(registerFlanksBlockWoSandwich("CO", null, "P(OD)/CL", null)).toBe(false);
+    expect(registerFlanksBlockWoSandwich("CO", null, "CL/P(OD)", null)).toBe(false);
+    // Unrelated flanks still block
+    expect(registerFlanksBlockWoSandwich("P/PL", null, "PL", null)).toBe(true);
+    expect(registerFlanksBlockWoSandwich("P", "punch", "PL", null)).toBe(true);
+
+    // Sat 2026-10-03 CO … Sun WO … Mon 2026-10-05 P/PL — Sunday stays in sandwich set
+    expect(
+      enumerateLeaveDatesWithSandwich("2026-10-03", "2026-10-05", {
+        blocksWoSandwichPair: (amin, amax) =>
+          registerFlanksBlockWoSandwich(
+            amin === "2026-10-03" ? "CO" : null,
+            null,
+            amax === "2026-10-05" ? "P/PL" : null,
+            null
+          ),
+      })
+    ).toEqual(["2026-10-03", "2026-10-04", "2026-10-05"]);
   });
 });

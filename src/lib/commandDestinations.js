@@ -43,6 +43,7 @@ export const COMMAND_DESTINATIONS = [
   { label: "Quotation Maker", path: "/app/projects/quotation", group: "Projects", keywords: "" },
   { label: "AMC Dashboard", path: "/app/amc", group: "AMC", keywords: "service" },
   { label: "Finance / Site Ledger", path: "/app/accounts-finance", group: "Finance", keywords: "p&l pl" },
+  { label: "Finance / P&L (Redesign prototype)", path: "/app/accounts-finance/pl-redesign", group: "Finance", keywords: "p&l pl redesign prototype mock" },
   { label: "IEV / Fire Tender", path: "/app/fire-tender", group: "IEV", keywords: "fire tender" },
   { label: "Mail Outreach", path: "/app/crm-outreach", group: "Internal Utilities", keywords: "mail client in-house" },
   { label: "User Management", path: "/app/user-management", group: "IT / IS", keywords: "roles access" },

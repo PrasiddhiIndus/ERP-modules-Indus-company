@@ -6,6 +6,7 @@
  * screen also reloads when it mounts or the window regains focus.
  */
 import { useEffect, useSyncExternalStore } from "react";
+import { actorLabel, fetchActivityActors } from "../../../lib/activityLogView";
 import { supabase } from "../../../lib/supabase";
 import { deletePettyCashR2Object, uploadPettyCashFileToR2 } from "../../../lib/pettyCashR2";
 
@@ -160,7 +161,29 @@ export function activeVendors(vendors) {
 export const PAYMENT_MODES = ["Cash", "UPI", "Bank", "Other"];
 
 const VOUCHER_SELECT =
-  "id, voucher_no, expense_date, payment_mode, overhead_category_id, expense_category_name, description, amount, paid_to, remarks, attachments, created_at";
+  "id, voucher_no, expense_date, payment_mode, overhead_category_id, expense_category_name, description, amount, paid_to, remarks, attachments, created_at, created_by";
+
+/**
+ * Map each voucher's created_by (auth user id) → display name via profiles + Employee Master.
+ * Sets `added_by_name` on each row for the Expense Register details view.
+ */
+export async function enrichVouchersWithAddedBy(vouchers) {
+  const rows = Array.isArray(vouchers) ? vouchers : [];
+  if (!rows.length) return rows;
+  const ids = [...new Set(rows.map((v) => v?.created_by).filter(Boolean))];
+  if (!ids.length) {
+    return rows.map((v) => ({ ...v, added_by_name: v?.added_by_name || null }));
+  }
+  const actors = await fetchActivityActors(ids);
+  return rows.map((v) => {
+    if (!v?.created_by) return { ...v, added_by_name: v?.added_by_name || null };
+    const { who } = actorLabel({ user_id: v.created_by }, actors);
+    const name = String(who || "").trim();
+    const added_by_name =
+      !name || name === "Unknown user" || name === "Someone" ? null : name;
+    return { ...v, added_by_name };
+  });
+}
 
 export async function listRecentVouchers(limit = 25) {
   const { data, error } = await supabase
@@ -169,7 +192,7 @@ export async function listRecentVouchers(limit = 25) {
     .order("created_at", { ascending: false })
     .limit(limit);
   if (error) throw new Error(pettyCashErrorMessage(error, "Could not load vouchers."));
-  return data || [];
+  return enrichVouchersWithAddedBy(data || []);
 }
 
 /** Vouchers whose expense date falls in [fromIso, toIso] (inclusive), read in pages of 1000. */
@@ -213,7 +236,7 @@ export async function listExpenseEntries({ fromIso, toIso, maxRows = 20000 } = {
     out.push(...(data || []));
     if (!data || data.length < PAGE) break;
   }
-  return out;
+  return enrichVouchersWithAddedBy(out);
 }
 
 async function uploadVoucherFiles(voucherId, files) {
@@ -351,12 +374,13 @@ export async function updateVoucher(id, input) {
     .single();
   if (error) throw new Error(pettyCashErrorMessage(error, "Could not update the expense."));
 
+  const [enriched] = await enrichVouchersWithAddedBy([data]);
   if (failures.length) {
-    data.attachmentWarning = `Expense updated, but ${failures.length} file${failures.length === 1 ? "" : "s"} could not be uploaded (${failures.join(", ")}).`;
+    enriched.attachmentWarning = `Expense updated, but ${failures.length} file${failures.length === 1 ? "" : "s"} could not be uploaded (${failures.join(", ")}).`;
   }
 
   void refreshPettyCashMasters();
-  return data;
+  return enriched;
 }
 
 /**
@@ -396,7 +420,8 @@ export async function removeVoucherAttachment(voucherId, objectKey) {
     console.warn("Petty cash R2 delete after attachment remove failed:", err?.message || err);
   }
 
-  return data;
+  const [enriched] = await enrichVouchersWithAddedBy([data]);
+  return enriched;
 }
 
 export const formatInr = (n) =>

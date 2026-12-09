@@ -18,11 +18,14 @@ import {
   compOffCutoffMonthKey,
   compOffCurrentMonthKey,
   fetchCompOffCreditLedger,
+  fetchCompOffCreditsForYear,
   fetchCompOffMonthlySummary,
   formatCompOffError,
   saveCompOffAllMonthBalances,
   sortCompOffEmployeeRows,
+  subscribeCompOffRealtime,
 } from "../../../lib/compOffBalance";
+import { normalizeAttendanceEmpCode } from "../../../lib/attendanceDaily";
 import { formatDateDdMmYyyy } from "../../../utils/dateDisplay";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
@@ -58,6 +61,7 @@ export default function EmployeeCoBalanceTab({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [summaryRows, setSummaryRows] = useState([]);
+  const [yearCreditRows, setYearCreditRows] = useState([]);
   const [search, setSearch] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("");
   const [page, setPage] = useState(1);
@@ -71,6 +75,7 @@ export default function EmployeeCoBalanceTab({
   const [creditRows, setCreditRows] = useState([]);
   const [creditsLoading, setCreditsLoading] = useState(false);
   const [creditsError, setCreditsError] = useState("");
+  const realtimeTimerRef = useRef(null);
 
   const monthKeys = useMemo(() => allCalendarMonthKeysForYear(year), [year]);
   const cutoffLabel = compOffCutoffMonthKey();
@@ -86,11 +91,22 @@ export default function EmployeeCoBalanceTab({
     setLoading(true);
     setError("");
     try {
-      const rows = await fetchCompOffMonthlySummary(supabase, year);
-      setSummaryRows(rows);
+      // Prefer year credit ledger (same source as the detail modal). Fall back to
+      // monthly summary RPC if the table select is unavailable.
+      try {
+        const credits = await fetchCompOffCreditsForYear(supabase, year);
+        setYearCreditRows(credits);
+        setSummaryRows([]);
+      } catch (creditErr) {
+        console.warn("C/O year credits fetch failed; using monthly summary:", creditErr?.message || creditErr);
+        const rows = await fetchCompOffMonthlySummary(supabase, year);
+        setSummaryRows(rows);
+        setYearCreditRows([]);
+      }
     } catch (err) {
       setError(formatCompOffError(err));
       setSummaryRows([]);
+      setYearCreditRows([]);
     } finally {
       setLoading(false);
     }
@@ -99,6 +115,31 @@ export default function EmployeeCoBalanceTab({
   useEffect(() => {
     loadSummary();
   }, [loadSummary]);
+
+  // Soft realtime: refresh summary shortly after credit/deduction changes (debounced).
+  useEffect(() => {
+    const unsub = subscribeCompOffRealtime(supabase, () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      realtimeTimerRef.current = setTimeout(() => {
+        void loadSummary();
+      }, 600);
+    });
+    return () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      unsub();
+    };
+  }, [loadSummary]);
+
+  const patchYearCreditsForEmployee = useCallback((empCode, rows) => {
+    const code = normalizeAttendanceEmpCode(empCode);
+    if (!code) return;
+    setYearCreditRows((prev) => {
+      const others = (prev || []).filter(
+        (r) => normalizeAttendanceEmpCode(r.employeeCode) !== code
+      );
+      return [...others, ...(rows || [])];
+    });
+  }, []);
 
   const loadCredits = useCallback(async (empCode) => {
     if (!empCode) {
@@ -111,13 +152,15 @@ export default function EmployeeCoBalanceTab({
     try {
       const rows = await fetchCompOffCreditLedger(supabase, empCode, year);
       setCreditRows(rows);
+      // Keep the main grid in lockstep with the detail breakdown.
+      patchYearCreditsForEmployee(empCode, rows);
     } catch (err) {
       setCreditRows([]);
       setCreditsError(formatCompOffError(err));
     } finally {
       setCreditsLoading(false);
     }
-  }, [year]);
+  }, [patchYearCreditsForEmployee, year]);
 
   useEffect(() => {
     if (selectedEmp?.empCode) void loadCredits(selectedEmp.empCode);
@@ -137,8 +180,11 @@ export default function EmployeeCoBalanceTab({
   }, []);
 
   const gridRows = useMemo(
-    () => buildCompOffEmployeeRows(employees, summaryRows, year),
-    [employees, summaryRows, year]
+    () =>
+      buildCompOffEmployeeRows(employees, summaryRows, year, new Date(), {
+        creditRows: yearCreditRows.length ? yearCreditRows : null,
+      }),
+    [employees, summaryRows, year, yearCreditRows]
   );
 
   const departmentOptions = useMemo(() => {
@@ -278,12 +324,20 @@ export default function EmployeeCoBalanceTab({
             onChange={(e) => setMonthDraft(mk, e.target.value)}
             onClick={(e) => e.stopPropagation()}
             disabled={editSaving}
-            aria-label={`${compOffMonthYearLabel(mk)} remaining`}
+            aria-label={`${compOffMonthYearLabel(mk)} available to apply`}
             className="h-6 w-12 max-w-[52px] rounded border border-gray-300 px-1 text-[11px] leading-tight text-center tabular-nums"
           />
         );
       }
-      return fmtCell(row.monthBalances?.[mk]);
+      const stats = row.monthStats?.[mk];
+      const title = stats
+        ? `${compOffMonthYearLabel(mk)} · Earned ${fmtCell(stats.earned)} · Used ${fmtCell(stats.used)} · Expired ${fmtCell(stats.expired)} · Available to Apply ${fmtCell(stats.available)}`
+        : `${compOffMonthYearLabel(mk)} available to apply`;
+      return (
+        <span title={title} className="tabular-nums">
+          {fmtCell(row.monthBalances?.[mk])}
+        </span>
+      );
     },
     [canEditBalances, editDrafts, editSaving, editableMonthKeys, editingCode, setMonthDraft]
   );
@@ -395,11 +449,11 @@ export default function EmployeeCoBalanceTab({
       }
     >
       <p className="text-xs text-gray-600 mb-3">
-        Each month shows remaining C/O <strong>earned in that month</strong> (by work date on WO/NH/PH). Marking CO
-        reduces that month&apos;s remaining value; credits are not copied into later months. Unused amounts expire 2
-        months after the earning date. System earning still starts from{" "}
-        <strong>{compOffMonthYearLabel(cutoffLabel)}</strong>; admins can set January–December balances for the year.
-        Click an employee row to open date boxes showing each C/O earned that day.
+        Each month shows <strong>Available to Apply</strong> for C/O <strong>earned in that month</strong> (same
+        credit ledger as the detail view). Hover a cell for Earned / Used / Expired / Available. Marking CO reduces
+        that month&apos;s available value; credits are not copied into later months. Unused amounts expire 2 months
+        after the earning date unless the employee is set to never expire. System earning still starts from{" "}
+        <strong>{compOffMonthYearLabel(cutoffLabel)}</strong>. Click an employee row to open each earned-date box.
         {canEditBalances ? (
           <>
             {" "}

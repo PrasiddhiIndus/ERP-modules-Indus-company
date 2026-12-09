@@ -1999,6 +1999,13 @@ const Layout = () => {
                     <span className="type-meta type-truncate min-w-0 flex-1 text-left">P&amp;L</span>
                   </NavLink>
                   )}
+                  {/* Frontend-only redesign prototype (mock data); shown to the same users as P&L. */}
+                  {canSeeFinancePl && (
+                  <NavLink to="/app/accounts-finance/pl-redesign" className={subNavClass}>
+                    <NavIcon icon={LayoutGrid} />
+                    <span className="type-meta type-truncate min-w-0 flex-1 text-left">P&amp;L (Redesign)</span>
+                  </NavLink>
+                  )}
                   {canSub("finance.bank-formats") && (
                   <NavLink to="/app/accounts-finance/bank-formats" className={subNavClass}>
                     <NavIcon icon={Landmark} />
