@@ -139,6 +139,8 @@ export default function EmployeeMasterPersonalForm({
   const [formData, setFormData] = useState(() => initFormData(employee, employees));
   const [saving, setSaving] = useState(false);
   const [identityEditing, setIdentityEditing] = useState(() => !employee?.id);
+  /** Bank / UAN / ESIC stay locked until Edit — same rule as code and name. */
+  const [accountEditing, setAccountEditing] = useState(() => !employee?.id);
   const bankDirtyRef = useRef({});
   const [attendanceFlags, setAttendanceFlags] = useState(DEFAULT_ATTENDANCE_FLAGS);
   const [savedAttendanceFlags, setSavedAttendanceFlags] = useState(DEFAULT_ATTENDANCE_FLAGS);
@@ -189,6 +191,7 @@ export default function EmployeeMasterPersonalForm({
 
   useEffect(() => {
     setIdentityEditing(!employee?.id);
+    setAccountEditing(!employee?.id);
   }, [employee?.id]);
 
   useEffect(() => {
@@ -340,7 +343,8 @@ export default function EmployeeMasterPersonalForm({
       const userEmail = user.email || '';
       const excludeDbId = employee?.id ?? null;
       const identityLocked = Boolean(employee?.id) && !identityEditing;
-      const saveForm = identityLocked
+      const accountLocked = Boolean(employee?.id) && !accountEditing;
+      let saveForm = identityLocked
         ? {
             ...formData,
             employee_id: employee.employee_id || '',
@@ -348,6 +352,16 @@ export default function EmployeeMasterPersonalForm({
             full_name: employee.full_name || '',
           }
         : formData;
+      if (accountLocked) {
+        saveForm = {
+          ...saveForm,
+          uan_no: employee.uan_no || '',
+          esic_no: employee.esic_no || '',
+          bank_name: employee.bank_name || '',
+          bank_account_no: employee.bank_account_no || '',
+          ifsc_code: employee.ifsc_code || '',
+        };
+      }
 
       const hierarchyCheck = validateEmployeeHierarchy(employees, {
         employee_code: saveForm.employee_code,
@@ -423,6 +437,7 @@ export default function EmployeeMasterPersonalForm({
         }
         const saved = updatedRow || { ...employee, ...payload };
         setIdentityEditing(false);
+        setAccountEditing(false);
         await saveAttendanceFlagsFor(saved.employee_code || saveForm.employee_code);
         syncScopeDraftBankFromMaster(saved.id || employee.id, {
           account_no: saved.bank_account_no,
@@ -512,6 +527,7 @@ export default function EmployeeMasterPersonalForm({
 
   const editingEmployee = employee;
   const identityLocked = Boolean(employee?.id) && !identityEditing;
+  const accountLocked = Boolean(employee?.id) && !accountEditing;
   const lockIdentity = () => {
     if (!employee?.id) return;
     setFormData((prev) => ({
@@ -522,6 +538,20 @@ export default function EmployeeMasterPersonalForm({
     }));
     setIdentityEditing(false);
   };
+  const lockAccount = () => {
+    if (!employee?.id) return;
+    setFormData((prev) => ({
+      ...prev,
+      uan_no: employee.uan_no || '',
+      esic_no: employee.esic_no || '',
+      bank_name: employee.bank_name || '',
+      bank_account_no: employee.bank_account_no || '',
+      ifsc_code: employee.ifsc_code || '',
+    }));
+    bankDirtyRef.current = {};
+    setAccountEditing(false);
+  };
+  const accountFieldLocked = accountLocked || salaryFiguresHidden();
   const isPage = variant === 'page';
   const submitLabel = editingEmployee
     ? isPage
@@ -1084,21 +1114,42 @@ export default function EmployeeMasterPersonalForm({
 
       {/* IDs & bank */}
       <section className={section}>
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 className={sectionTitle}>IDs &amp; bank</h3>
-          {!String(formData.bank_account_no || '').trim() &&
-          !String(formData.ifsc_code || '').trim() ? (
-            <p className="text-[11px] text-amber-800">
-              No account / IFSC yet — import bank details or enter here.
-            </p>
-          ) : (
-            <p className="text-[11px] text-emerald-800">
-              Account on file
-              {salaryFiguresHidden()
-                ? ` · ${MASKED_SECRET}`
-                : `${formData.bank_account_no ? ` · ${formData.bank_account_no}` : ''}${formData.ifsc_code ? ` · ${formData.ifsc_code}` : ''}`}
-            </p>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 min-w-0">
+            <h3 className={sectionTitle}>IDs &amp; bank</h3>
+            {!String(formData.bank_account_no || '').trim() &&
+            !String(formData.ifsc_code || '').trim() ? (
+              <p className="text-[11px] text-amber-800">
+                No account / IFSC yet — import bank details or unlock Edit to enter here.
+              </p>
+            ) : (
+              <p className="text-[11px] text-emerald-800">
+                Account on file
+                {salaryFiguresHidden()
+                  ? ` · ${MASKED_SECRET}`
+                  : `${formData.bank_account_no ? ` · ${formData.bank_account_no}` : ''}${formData.ifsc_code ? ` · ${formData.ifsc_code}` : ''}`}
+              </p>
+            )}
+          </div>
+          {employee?.id && !salaryFiguresHidden() ? (
+            accountEditing ? (
+              <button
+                type="button"
+                onClick={lockAccount}
+                className="h-8 px-2.5 text-xs font-medium text-gray-700 bg-gray-100 rounded-md hover:bg-gray-200"
+              >
+                Lock bank / UAN / ESIC
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAccountEditing(true)}
+                className="h-8 px-2.5 text-xs font-medium text-blue-700 bg-blue-50 rounded-md hover:bg-blue-100"
+              >
+                Edit bank / UAN / ESIC
+              </button>
+            )
+          ) : null}
         </div>
         <div className={grid4}>
           <div>
@@ -1121,72 +1172,106 @@ export default function EmployeeMasterPersonalForm({
           </div>
           <div>
             <label className={lbl}>UAN</label>
-            <input
-              type="text"
-              value={salaryFiguresHidden() ? (formData.uan_no ? MASKED_SECRET : '') : formData.uan_no}
-              onChange={(e) => {
-                if (salaryFiguresHidden()) return;
-                setBankField('uan_no', e.target.value);
-              }}
-              className={ctrl}
-              autoComplete="off"
-              readOnly={salaryFiguresHidden()}
-              disabled={salaryFiguresHidden()}
-            />
+            <div className="relative">
+              <input
+                type="text"
+                value={salaryFiguresHidden() ? (formData.uan_no ? MASKED_SECRET : '') : formData.uan_no}
+                onChange={(e) => {
+                  if (accountFieldLocked) return;
+                  setBankField('uan_no', e.target.value);
+                }}
+                className={`${accountFieldLocked ? ctrlMuted : ctrl} ${accountLocked ? 'pr-8' : ''}`}
+                autoComplete="off"
+                readOnly={accountFieldLocked}
+                disabled={salaryFiguresHidden()}
+                aria-readonly={accountFieldLocked}
+              />
+              {accountLocked && !salaryFiguresHidden() ? (
+                <Lock className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden />
+              ) : null}
+            </div>
           </div>
           <div>
             <label className={lbl}>ESIC</label>
-            <input
-              type="text"
-              value={salaryFiguresHidden() ? (formData.esic_no ? MASKED_SECRET : '') : formData.esic_no}
-              onChange={(e) => {
-                if (salaryFiguresHidden()) return;
-                setBankField('esic_no', e.target.value);
-              }}
-              className={ctrl}
-              autoComplete="off"
-              readOnly={salaryFiguresHidden()}
-              disabled={salaryFiguresHidden()}
-            />
+            <div className="relative">
+              <input
+                type="text"
+                value={salaryFiguresHidden() ? (formData.esic_no ? MASKED_SECRET : '') : formData.esic_no}
+                onChange={(e) => {
+                  if (accountFieldLocked) return;
+                  setBankField('esic_no', e.target.value);
+                }}
+                className={`${accountFieldLocked ? ctrlMuted : ctrl} ${accountLocked ? 'pr-8' : ''}`}
+                autoComplete="off"
+                readOnly={accountFieldLocked}
+                disabled={salaryFiguresHidden()}
+                aria-readonly={accountFieldLocked}
+              />
+              {accountLocked && !salaryFiguresHidden() ? (
+                <Lock className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden />
+              ) : null}
+            </div>
           </div>
           <div>
             <label className={lbl}>Bank name</label>
-            <input
-              type="text"
-              value={formData.bank_name}
-              onChange={(e) => setBankField('bank_name', e.target.value)}
-              className={ctrl}
-            />
+            <div className="relative">
+              <input
+                type="text"
+                value={formData.bank_name}
+                onChange={(e) => {
+                  if (accountLocked) return;
+                  setBankField('bank_name', e.target.value);
+                }}
+                className={`${accountLocked ? ctrlMuted : ctrl} ${accountLocked ? 'pr-8' : ''}`}
+                readOnly={accountLocked}
+                aria-readonly={accountLocked}
+              />
+              {accountLocked ? (
+                <Lock className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden />
+              ) : null}
+            </div>
           </div>
           <div>
             <label className={lbl}>Account number</label>
-            <input
-              type="text"
-              value={salaryFiguresHidden() ? (formData.bank_account_no ? MASKED_SECRET : '') : formData.bank_account_no}
-              onChange={(e) => {
-                if (salaryFiguresHidden()) return;
-                setBankField('bank_account_no', e.target.value);
-              }}
-              className={`${ctrl} ${salaryFiguresHidden() ? 'bg-slate-100 text-slate-400' : ''}`}
-              autoComplete="off"
-              readOnly={salaryFiguresHidden()}
-              disabled={salaryFiguresHidden()}
-            />
+            <div className="relative">
+              <input
+                type="text"
+                value={salaryFiguresHidden() ? (formData.bank_account_no ? MASKED_SECRET : '') : formData.bank_account_no}
+                onChange={(e) => {
+                  if (accountFieldLocked) return;
+                  setBankField('bank_account_no', e.target.value);
+                }}
+                className={`${accountFieldLocked ? ctrlMuted : ctrl} ${accountLocked ? 'pr-8' : ''}`}
+                autoComplete="off"
+                readOnly={accountFieldLocked}
+                disabled={salaryFiguresHidden()}
+                aria-readonly={accountFieldLocked}
+              />
+              {accountLocked && !salaryFiguresHidden() ? (
+                <Lock className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden />
+              ) : null}
+            </div>
           </div>
           <div>
             <label className={lbl}>IFSC</label>
-            <input
-              type="text"
-              value={salaryFiguresHidden() ? (formData.ifsc_code ? MASKED_SECRET : '') : formData.ifsc_code}
-              onChange={(e) => {
-                if (salaryFiguresHidden()) return;
-                setBankField('ifsc_code', e.target.value.toUpperCase());
-              }}
-              className={`${ctrl} ${salaryFiguresHidden() ? 'bg-slate-100 text-slate-400' : ''}`}
-              autoComplete="off"
-              readOnly={salaryFiguresHidden()}
-              disabled={salaryFiguresHidden()}
-            />
+            <div className="relative">
+              <input
+                type="text"
+                value={salaryFiguresHidden() ? (formData.ifsc_code ? MASKED_SECRET : '') : formData.ifsc_code}
+                onChange={(e) => {
+                  if (accountFieldLocked) return;
+                  setBankField('ifsc_code', e.target.value.toUpperCase());
+                }}
+                className={`${accountFieldLocked ? ctrlMuted : ctrl} ${accountLocked ? 'pr-8' : ''}`}
+                autoComplete="off"
+                readOnly={accountFieldLocked}
+                disabled={salaryFiguresHidden()}
+                aria-readonly={accountFieldLocked}
+              />
+              {accountLocked && !salaryFiguresHidden() ? (
+                <Lock className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" aria-hidden />
+              ) : null}
+            </div>
           </div>
         </div>
       </section>
