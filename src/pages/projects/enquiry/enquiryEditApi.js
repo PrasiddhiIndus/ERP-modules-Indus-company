@@ -1,6 +1,6 @@
 import { supabase } from '../../../lib/supabase';
 import { PROJECTS_SCHEMA, projectsTable } from '../../../services/projectsApi';
-import { startOfToday, toLocalDate } from './enquiryDeadlines';
+import { isOrderLostStatus, startOfToday, toLocalDate } from './enquiryDeadlines';
 
 const rpc = (name, args) => supabase.schema(PROJECTS_SCHEMA).rpc(name, args);
 
@@ -236,6 +236,11 @@ export function isRegretStatusChange(changes = []) {
   return statusFromChanges(changes) === 'regret';
 }
 
+/** True when status is being set to Order Lost (needs L1 for non-managers). */
+export function isOrderLostStatusChange(changes = []) {
+  return statusFromChanges(changes) === 'order lost';
+}
+
 /**
  * Exact date rule for L1 (final values):
  *   Completed Date > Target Date → needs L1
@@ -251,31 +256,47 @@ export function isOnTimeOrEarlyCompletion(data = {}) {
   return !isCompletedDateAfterTargetDate(data?.completed_on, data?.target_date);
 }
 
+function changesTouchKey(changes = [], key) {
+  return (changes || []).some((c) => c.field_key === key);
+}
+
 /**
  * How a non-manager save should be treated:
  *   none | progress | completed | regret | l1
  *
- * Date L1 ONLY when final Completed Date > final Target Date.
+ * Date L1 ONLY when this edit makes/keeps Completed Date > Target Date
+ * (via status / Completed Date / Target Date). Target Date alone never L1.
  * Completed Date ≤ Target Date never returns `l1` for that reason.
+ * Regret and Order Lost always use L1.
  */
 export function enquiryEditSaveMode(changes = [], data = {}) {
   if (!changes?.length) return 'none';
-  if (isRegretStatusChange(changes) || statusFromData(data) === 'regret') return 'regret';
 
-  // 1) Late completion is the only date-based L1 trigger.
-  if (needsLateCompletionL1(data)) return 'l1';
+  const status = statusFromData(data);
+  if (isRegretStatusChange(changes) || status === 'regret') return 'regret';
+  if (isOrderLostStatusChange(changes) || isOrderLostStatus(status)) return 'l1';
+
+  // 1) Late completion L1 when this edit touches status / dates, or the live
+  //    Completed row is already late (direct apply_enquiry_completed would reject).
+  if (isDateApprovalChange(changes, data)) return 'l1';
+  if (needsLateCompletionL1(data) && status === 'completed') return 'l1';
 
   // 2) Completed status with Completed Date ≤ Target Date → submit directly.
-  if (statusFromData(data) === 'completed') return 'completed';
+  if (status === 'completed') return 'completed';
 
-  // 3) Completed Date is set and on/before Target (status may still be WIP) → submit as Completed.
-  //    Previously this fell through to `l1` because progress blocked completed_on changes.
-  if (isOnTimeOrEarlyCompletion(data)) return 'completed';
+  // 3) User entered/changed Completed Date on/before Target while status is still open
+  //    → submit as Completed. Do not promote on Target-only edits when a stale
+  //    completed_on already sits on a WIP row.
+  if (
+    isOnTimeOrEarlyCompletion(data) &&
+    changesTouchKey(changes, 'completed_on')
+  ) {
+    return 'completed';
+  }
 
   // 4) Open statuses without a late/on-time completed_on conflict.
   if (isProgressDirectChange(changes, data)) return 'progress';
 
-  const status = statusFromData(data);
   if (status === 'not started' || status === 'work in progress') {
     const keys = new Set((changes || []).map((c) => c.field_key));
     if (keys.size && [...keys].every((key) => POST_SAVE_EDITABLE.has(key))) {
@@ -283,7 +304,7 @@ export function enquiryEditSaveMode(changes = [], data = {}) {
     }
   }
 
-  // Unrelated closed statuses (e.g. Order Lost) still use L1.
+  // Other closed / uncommon statuses still use L1.
   return 'l1';
 }
 

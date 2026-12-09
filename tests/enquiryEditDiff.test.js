@@ -252,6 +252,55 @@ describe('enquiry edit save mode', () => {
     ).toBe('regret');
   });
 
+  it('sends Order Lost for L1 even when Completed Date would look on-time', () => {
+    // Regression: auto-filled completed_on used to route Order Lost into `completed`.
+    expect(
+      enquiryEditSaveMode(
+        [
+          { field_key: 'current_status', new_value: 'Order Lost' },
+          { field_key: 'completed_on', new_value: '2026-11-10' },
+        ],
+        {
+          current_status: 'Order Lost',
+          completed_on: '2026-11-10',
+          target_date: '2026-11-20',
+        }
+      )
+    ).toBe('l1');
+    expect(
+      enquiryPrimaryActionSendsForL1(
+        enquiryEditSaveMode([{ field_key: 'current_status', new_value: 'Order Lost' }], {
+          current_status: 'Order Lost',
+          target_date: '2026-11-20',
+        })
+      )
+    ).toBe(true);
+  });
+
+  it('does not promote WIP to Completed on Target-only edits when a prior completed_on exists', () => {
+    expect(
+      enquiryEditSaveMode(
+        [{ field_key: 'target_date', old_value: '2026-11-20', new_value: '2026-11-25' }],
+        {
+          current_status: 'Work in Progress',
+          completed_on: '2026-11-10',
+          target_date: '2026-11-25',
+        }
+      )
+    ).toBe('progress');
+  });
+
+  it('sends L1 for remarks on an already-late Completed row (DB blocks direct apply)', () => {
+    expect(
+      enquiryEditSaveMode([{ field_key: 'remarks', new_value: 'note' }], {
+        current_status: 'Completed',
+        completed_on: '2026-11-26',
+        target_date: '2026-11-20',
+        remarks: 'note',
+      })
+    ).toBe('l1');
+  });
+
   it('compares earlier, equal, and later Completed vs Target', () => {
     expect(isCompletedDateBeforeTargetDate('2026-11-10', '2026-11-13')).toBe(true);
     expect(isCompletedDateOnOrBeforeTargetDate('2026-11-13', '2026-11-13')).toBe(true);
@@ -303,5 +352,29 @@ describe('create-time date approval helpers', () => {
       target_date: null,
       completed_on: null,
     });
+  });
+});
+
+describe('create-time Target Date override L1', () => {
+  it('treats only a changed auto Target Date as create L1 (auto value stays direct)', async () => {
+    const { isManualTargetDateOverride, calculatedTargetDate } = await import(
+      '../src/pages/projects/enquiry/enquiryDeadlines.js'
+    );
+    const assigned = '2026-10-12';
+    const auto = calculatedTargetDate(assigned);
+    expect(auto).toBe('2026-10-20');
+    expect(isManualTargetDateOverride({ assigned_on_date: assigned, target_date: auto })).toBe(false);
+    expect(isManualTargetDateOverride({ assigned_on_date: assigned, target_date: '2026-10-25' })).toBe(true);
+    // Edit-time Target-only still uses progress (unchanged by create override rule).
+    expect(
+      enquiryEditSaveMode(
+        [{ field_key: 'target_date', old_value: auto, new_value: '2026-10-25' }],
+        {
+          current_status: 'Work in Progress',
+          assigned_on_date: assigned,
+          target_date: '2026-10-25',
+        }
+      )
+    ).toBe('progress');
   });
 });

@@ -14,15 +14,18 @@ import { useProjectsEnquiryDropdowns } from './useProjectsEnquiryDropdowns';
 import EnquiryFieldInput from './EnquiryFieldInput';
 import {
   calculatedTargetDate,
+  isManualTargetDateOverride,
   orderAssignmentFields,
   TARGET_BASIS_KEY,
   TARGET_WORKING_DAYS,
   withAutoTargetDate,
 } from './enquiryDeadlines';
 import {
+  editErrorMessage,
   enquiryPrimaryActionLabel,
   enquiryPrimaryActionSendsForL1,
   needsLateCompletionL1,
+  requestEnquiryEdit,
 } from './enquiryEditApi';
 import { canWriteEnquiryDatesOnCreate } from './enquiryRoles';
 import {
@@ -61,7 +64,8 @@ function Field({ field, children }) {
       {field.field_key === 'target_date' && (
         <p className="text-[11px] text-slate-400 mt-1">
           Set automatically to {TARGET_WORKING_DAYS} working days (Mon–Sat) after the assigned on date.
-          You can change it before saving; it is stored with the enquiry.
+          Changing it from the auto value sends the new Target Date for L1 approval — the live enquiry
+          keeps the auto date until approved.
         </p>
       )}
     </label>
@@ -93,12 +97,15 @@ export default function EnquiryEntry({ onSaved, onClose }) {
   const [draftInfo, setDraftInfo] = useState(null);
 
   /**
-   * Same Completed Date vs Target Date rule as Edit:
-   * Completed Date > Target Date → Send for L1 Approval; otherwise Submit.
-   * (Completed Date is normally Edit-only on Add; if present in form, label follows it.)
+   * Create rules:
+   * - Auto Target Date → Submit
+   * - Manual Target Date override (≠ Assigned On + 7 working days) → L1
+   * - Completed Date > Target Date (rare on Add) → L1
+   * Managers submit directly.
    */
   const addSaveMode = useMemo(() => {
     if (canApproveDates) return 'direct';
+    if (isManualTargetDateOverride(form)) return 'l1';
     if (needsLateCompletionL1(form)) return 'l1';
     return 'direct';
   }, [canApproveDates, form]);
@@ -107,6 +114,7 @@ export default function EnquiryEntry({ onSaved, onClose }) {
     saving: submitting,
     canApprove: canApproveDates,
   });
+  const addTargetOverrideL1 = !canApproveDates && isManualTargetDateOverride(form);
 
   const baselineRef = useRef({});
   const initializedRef = useRef(false);
@@ -308,29 +316,62 @@ export default function EnquiryEntry({ onSaved, onClose }) {
     try {
       let data = buildEnquiryDataPayload(form, entryFields);
       data = applyEnquiryDefaults(data, fields);
-      // Completed Date is Edit-only; Add has no Completed Date → always Submit (never late vs Target).
+      // Completed Date is Edit-only; Add has no Completed Date.
       data = { ...data, completed_on: null };
 
       const autoTarget = data[TARGET_BASIS_KEY] ? calculatedTargetDate(data[TARGET_BASIS_KEY]) || null : null;
       if (!data.target_date && autoTarget) data.target_date = autoTarget;
 
+      const proposedData = { ...data };
+      const needsTargetOverrideL1 = !canApproveDates && isManualTargetDateOverride(proposedData);
+
+      // Live row keeps the auto Target Date; manual override waits for L1.
+      const insertData = needsTargetOverrideL1
+        ? { ...data, target_date: autoTarget || null }
+        : data;
+
       const { data: saved, error } = await projectsTable('enquiries')
-        .insert({ data })
+        .insert({ data: insertData })
         .select('id, serial_number')
         .single();
       if (error) throw error;
+
+      if (needsTargetOverrideL1 && saved?.id) {
+        try {
+          await requestEnquiryEdit(saved.id, proposedData, null);
+        } catch (reqErr) {
+          await clearAllDrafts(userId);
+          resetToBlank();
+          setMessage({
+            type: 'error',
+            text: `Enquiry #${saved.serial_number} was saved, but the Target Date change could not be sent for L1 approval: ${editErrorMessage(reqErr, projectsErrorMsg(reqErr, 'Send Target Date for approval'))}`,
+          });
+          if (onSaved) onSaved(saved);
+          return;
+        }
+      }
 
       // Registered — the draft has served its purpose.
       await clearAllDrafts(userId);
       resetToBlank();
 
       if (onSaved) {
-        onSaved(saved);
+        onSaved(
+          needsTargetOverrideL1
+            ? {
+                ...saved,
+                datesPendingL1: true,
+                notice: `Enquiry #${saved.serial_number} saved. Target Date change sent for L1 approval — the live enquiry keeps the auto date until approved.`,
+              }
+            : saved
+        );
         return;
       }
       setMessage({
         type: 'success',
-        text: 'Enquiry saved successfully.',
+        text: needsTargetOverrideL1
+          ? `Enquiry #${saved.serial_number} saved. Target Date change sent for L1 approval.`
+          : 'Enquiry saved successfully.',
       });
     } catch (err) {
       setMessage({ type: 'error', text: projectsErrorMsg(err, 'Save enquiry') });
@@ -392,7 +433,9 @@ export default function EnquiryEntry({ onSaved, onClose }) {
               disabled={submitting || loading || fieldsLoading}
               title={
                 addSendsForL1
-                  ? 'Completed Date is after Target Date — sent to your L1 manager for approval'
+                  ? addTargetOverrideL1
+                    ? 'Changed Target Date will be sent to your L1 manager — live enquiry keeps the auto date until approved'
+                    : 'Completed Date is after Target Date — sent to your L1 manager for approval'
                   : undefined
               }
               className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-white text-sm font-semibold disabled:opacity-60 shadow-sm ${

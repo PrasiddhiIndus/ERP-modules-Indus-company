@@ -56,8 +56,8 @@ import {
   withAutoTargetDate,
   getDaysLeft,
   isClosedRow,
-  isClosedStatus,
   isCompletedStatus,
+  isOrderLostStatus,
   isRegretStatus,
   startOfToday,
   todayIso,
@@ -313,7 +313,9 @@ export default function EnquiryDatabase() {
       if (lockedAssignedOn) data[TARGET_BASIS_KEY] = lockedAssignedOn;
       const lockedReceipt = getEnquiryFieldValue(original, RECEIPT_DATE_KEY);
       if (lockedReceipt) data[RECEIPT_DATE_KEY] = lockedReceipt;
-      if (isClosedStatus(data.current_status) && !data.completed_on) {
+      // Only Completed auto-fills Completed Date. Regret / Order Lost must not —
+      // a filled date would mis-route Order Lost into apply_enquiry_completed.
+      if (isCompletedStatus(data.current_status) && !data.completed_on) {
         data.completed_on = todayIso();
       }
 
@@ -363,9 +365,11 @@ export default function EnquiryDatabase() {
       setSavedNotice(
         mode === 'regret' || isRegretStatus(data.current_status)
           ? `Regret for enquiry #${editDraft.serial_number} sent for L1 approval.`
-          : mode === 'l1'
-            ? `Completed Date after Target Date for enquiry #${editDraft.serial_number} sent for L1 approval. Existing values stay until approved.`
-            : `Changes to enquiry #${editDraft.serial_number} sent for L1 approval.`
+          : isOrderLostStatus(data.current_status)
+            ? `Order Lost for enquiry #${editDraft.serial_number} sent for L1 approval.`
+            : mode === 'l1'
+              ? `Completed Date after Target Date for enquiry #${editDraft.serial_number} sent for L1 approval. Existing values stay until approved.`
+              : `Changes to enquiry #${editDraft.serial_number} sent for L1 approval.`
       );
       await fetchEditRequests();
       cancelEdit();
@@ -441,7 +445,7 @@ export default function EnquiryDatabase() {
     if (lockedAssignedOn) data[TARGET_BASIS_KEY] = lockedAssignedOn;
     const lockedReceipt = getEnquiryFieldValue(editingRow, RECEIPT_DATE_KEY);
     if (lockedReceipt) data[RECEIPT_DATE_KEY] = lockedReceipt;
-    if (isClosedStatus(data.current_status) && !data.completed_on) data.completed_on = todayIso();
+    if (isCompletedStatus(data.current_status) && !data.completed_on) data.completed_on = todayIso();
     const changes = diffEnquiryFields(editingRow.data || {}, data, databaseFields);
     return enquiryEditSaveMode(changes, data);
   }, [editDraft, editingRow, databaseFields, canApproveEdits]);
@@ -695,7 +699,9 @@ export default function EnquiryDatabase() {
                       ? 'Completed Date on or before Target Date submits now (no L1). Projects team will be notified.'
                       : draftSaveMode === 'regret'
                         ? 'Regret is sent to your L1 manager for approval before it applies.'
-                        : 'Completed Date after Target Date is sent to your L1 manager for approval before it applies'}
+                        : isOrderLostStatus(editDraft.current_status)
+                          ? 'Order Lost is sent to your L1 manager for approval before it applies.'
+                          : 'Completed Date after Target Date is sent to your L1 manager for approval before it applies'}
                   {draftSaveMode !== 'progress' &&
                   draftSaveMode !== 'completed' &&
                   pendingEditByEnquiryId.has(editingId)
@@ -731,7 +737,7 @@ export default function EnquiryDatabase() {
                         if (locked) return;
                         setEditDraft((prev) => {
                           const next = { ...prev, [field.field_key]: v };
-                          if (field.field_key === 'current_status' && isClosedStatus(v)) {
+                          if (field.field_key === 'current_status' && isCompletedStatus(v)) {
                             next.completed_on = todayIso();
                           }
                           return field.field_key === TARGET_BASIS_KEY ? withAutoTargetDate(next) : next;
@@ -765,7 +771,9 @@ export default function EnquiryDatabase() {
               disabled={saving}
               title={
                 editSendsForL1 && draftSaveMode === 'l1'
-                  ? 'Completed Date is after Target Date — sent to your L1 manager for approval'
+                  ? isOrderLostStatus(editDraft.current_status)
+                    ? 'Order Lost — sent to your L1 manager for approval'
+                    : 'Completed Date is after Target Date — sent to your L1 manager for approval'
                   : undefined
               }
               className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white rounded-lg disabled:opacity-60 ${
