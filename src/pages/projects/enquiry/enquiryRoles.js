@@ -9,7 +9,7 @@ export function isEnquiryApprover(profile) {
 
 /**
  * Managers / Admins may write any Target Date on create without L1.
- * Non-managers may only write the auto-calculated Target Date; overrides need L1.
+ * Non-managers: auto Target Date submits directly; a manual override needs L1.
  */
 export function canWriteEnquiryDatesOnCreate(profile) {
   return isEnquiryApprover(profile);

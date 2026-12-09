@@ -63,6 +63,41 @@ export async function fetchCompOffAvailableBalance(supabase, employeeCode, asOfD
   return Number(data || 0);
 }
 
+/** Normalize a credit ledger / table row into the shared client shape. */
+export function normalizeCompOffCreditRow(row, fallbackEmployeeCode = "") {
+  const creditAmount = Number(row?.credit_amount ?? row?.creditAmount ?? 0);
+  const consumedAmount = Number(row?.consumed_amount ?? row?.consumedAmount ?? 0);
+  const remainingAmount = Number(
+    row?.remaining_amount ??
+      row?.remainingAmount ??
+      Math.max(0, creditAmount - consumedAmount)
+  );
+  const normalized = {
+    id: row?.id,
+    employeeCode:
+      normalizeAttendanceEmpCode(row?.employee_code ?? row?.employeeCode) ||
+      normalizeAttendanceEmpCode(fallbackEmployeeCode) ||
+      "",
+    earnedDate: row?.earned_date ?? row?.earnedDate ?? null,
+    creditAmount,
+    consumedAmount,
+    remainingAmount,
+    expiryDate: row?.expiry_date ?? row?.expiryDate ?? null,
+    status: String(row?.status || ""),
+    sourceType: row?.source_type ?? row?.sourceType ?? null,
+  };
+  normalized.displayStatus = String(
+    row?.display_status || row?.displayStatus || mapCompOffCreditDisplayStatus({
+      status: normalized.status,
+      remaining_amount: normalized.remainingAmount,
+      credit_amount: normalized.creditAmount,
+      consumed_amount: normalized.consumedAmount,
+      expiry_date: normalized.expiryDate,
+    })
+  );
+  return normalized;
+}
+
 /**
  * Per-credit C/O ledger for one employee (earned date + Available / Used / Expired).
  * Source: indus_one.comp_off_credits via fetch_comp_off_credit_ledger.
@@ -75,18 +110,84 @@ export async function fetchCompOffCreditLedger(supabase, employeeCode, year = nu
   if (year != null && Number.isFinite(Number(year))) args.p_year = Number(year);
   const { data, error } = await supabase.schema("indus_one").rpc("fetch_comp_off_credit_ledger", args);
   if (error) throw error;
-  return (data || []).map((row) => ({
-    id: row.id,
-    employeeCode: normalizeAttendanceEmpCode(row.employee_code) || code,
-    earnedDate: row.earned_date || null,
-    creditAmount: Number(row.credit_amount || 0),
-    consumedAmount: Number(row.consumed_amount || 0),
-    remainingAmount: Number(row.remaining_amount || 0),
-    expiryDate: row.expiry_date || null,
-    status: String(row.status || ""),
-    displayStatus: String(row.display_status || mapCompOffCreditDisplayStatus(row)),
-    sourceType: row.source_type || null,
-  }));
+  return (data || []).map((row) => normalizeCompOffCreditRow(row, code));
+}
+
+/**
+ * All C/O credits earned in a calendar year (same rows/rules as the detail ledger).
+ * Used to drive the Manage Leave C/O summary grid so it matches the click-through.
+ */
+export async function fetchCompOffCreditsForYear(supabase, year) {
+  const y = Number(year);
+  if (!Number.isFinite(y)) return [];
+  await ensureAttendanceRulesLoaded(supabase);
+  const cutoff = getCompOffStartDate();
+  const yearStart = `${y}-01-01`;
+  const yearEnd = `${y}-12-31`;
+  const fromDate = cutoff && cutoff > yearStart ? cutoff : yearStart;
+
+  const { data, error } = await supabase
+    .schema("indus_one")
+    .from("comp_off_credits")
+    .select(
+      "id, employee_code, earned_date, credit_amount, consumed_amount, remaining_amount, expiry_date, status, source_type"
+    )
+    .gte("earned_date", fromDate)
+    .lte("earned_date", yearEnd)
+    .order("earned_date", { ascending: false });
+
+  if (error) throw error;
+  return (data || []).map((row) => normalizeCompOffCreditRow(row));
+}
+
+/**
+ * Aggregate credit rows by earned-date month using the same Available/Used/Expired
+ * rules as the detail modal (mapCompOffCreditDisplayStatus).
+ *
+ * @returns {Map<string, { earned: number, used: number, expired: number, available: number }>}
+ *   key = `${empCode}|YYYY-MM`
+ */
+export function aggregateCompOffCreditsByEarnMonth(creditRows, asOfDate = null) {
+  const byKey = new Map();
+  for (const raw of creditRows || []) {
+    const row = normalizeCompOffCreditRow(raw);
+    const code = row.employeeCode;
+    const earnedDate = row.earnedDate ? String(row.earnedDate).slice(0, 10) : "";
+    if (!code || !earnedDate) continue;
+    const mk = earnedDate.slice(0, 7);
+    const key = `${code}|${mk}`;
+    if (!byKey.has(key)) {
+      byKey.set(key, { earned: 0, used: 0, expired: 0, available: 0 });
+    }
+    const cell = byKey.get(key);
+    const status = mapCompOffCreditDisplayStatus(
+      {
+        status: row.status,
+        remaining_amount: row.remainingAmount,
+        credit_amount: row.creditAmount,
+        consumed_amount: row.consumedAmount,
+        expiry_date: row.expiryDate,
+      },
+      asOfDate
+    );
+    if (status === "Revoked") continue;
+
+    // Earned always counts the original credit (detail "CO earned").
+    cell.earned += Number(row.creditAmount || 0);
+
+    if (status === "Available") {
+      // Available to Apply — remaining usable on that earn-date credit.
+      cell.available += Number(row.remainingAmount || 0);
+      cell.used += Number(row.consumedAmount || 0);
+    } else if (status === "Used") {
+      cell.used += Number(row.creditAmount || 0);
+    } else if (status === "Expired") {
+      // Expired balance = remaining that can no longer be applied.
+      cell.expired += Number(row.remainingAmount || 0);
+      cell.used += Number(row.consumedAmount || 0);
+    }
+  }
+  return byKey;
 }
 
 /** Map ledger row → Available | Used | Expired (Revoked kept for revoked credits). */
@@ -96,12 +197,14 @@ export function mapCompOffCreditDisplayStatus(row, asOfDate = null) {
     row?.remaining_amount ?? Number(row?.credit_amount || 0) - Number(row?.consumed_amount || 0)
   );
   const expiry = row?.expiry_date ? String(row.expiry_date).slice(0, 10) : null;
-  let asOf = asOfDate;
-  if (!asOf) {
+  let asOf;
+  if (!asOfDate) {
     // Asia/Kolkata calendar date without depending on browser TZ for display fallback.
     asOf = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  } else if (asOfDate instanceof Date) {
+    asOf = asOfDate.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   } else {
-    asOf = String(asOf).slice(0, 10);
+    asOf = String(asOfDate).slice(0, 10);
   }
   if (status === "revoked") return "Revoked";
   if (status === "expired" || (remaining > 0 && expiry && expiry < asOf && status !== "consumed")) {
@@ -215,35 +318,57 @@ export async function saveCompOffAllMonthBalances(supabase, employeeCode, monthA
 }
 
 /**
- * Merge RPC summary with employee list.
- * Each month column = C/O earned in that month only (by earned_date).
- * Does not carry/copy credits into later months. Usable period is separate
- * (availableNow = remaining non-expired credits for consumption).
+ * Merge employee list with C/O month cells.
+ *
+ * Prefer `creditRows` (same source as the detail modal). Month column =
+ * Available to Apply for credits earned that month. Also exposes per-month
+ * earned / used / expired so the grid stays aligned with the breakdown.
+ *
+ * Falls back to monthly summary RPC rows when credits are not provided.
  */
-export function buildCompOffEmployeeRows(employees, summaryRows, year, refDate = new Date()) {
+export function buildCompOffEmployeeRows(
+  employees,
+  summaryRows,
+  year,
+  refDate = new Date(),
+  { creditRows = null } = {}
+) {
   const allMonths = allCalendarMonthKeysForYear(year);
-  const currentMonthKey = compOffCurrentMonthKey(refDate);
-
   const byEmpMonth = new Map();
-  for (const row of summaryRows || []) {
-    const code = normalizeAttendanceEmpCode(row.employee_code);
-    if (!code) continue;
-    byEmpMonth.set(`${code}|${row.month_key}`, {
-      earned: Number(row.earned || 0),
-      used: Number(row.used || 0),
-      expired: Number(row.expired || 0),
-      available: Number(row.available || 0),
-      // Prefer remaining of credits earned in this month (drops when CO uses them).
-      remaining:
-        row.remaining != null
-          ? Number(row.remaining || 0)
-          : Number(row.earned || 0),
-    });
+
+  if (Array.isArray(creditRows)) {
+    const aggregated = aggregateCompOffCreditsByEarnMonth(creditRows, refDate);
+    for (const [key, cell] of aggregated.entries()) {
+      byEmpMonth.set(key, {
+        earned: Number(cell.earned || 0),
+        used: Number(cell.used || 0),
+        expired: Number(cell.expired || 0),
+        // Available to Apply for that earn-month (matches detail Available remaining).
+        available: Number(cell.available || 0),
+        remaining: Number(cell.available || 0),
+      });
+    }
+  } else {
+    for (const row of summaryRows || []) {
+      const code = normalizeAttendanceEmpCode(row.employee_code);
+      if (!code) continue;
+      // Prefer RPC `remaining` (earn-month usable). Never fall back to `earned`
+      // — that inflated the summary vs Available credits in the detail view.
+      const remaining = Number(row.remaining ?? 0);
+      byEmpMonth.set(`${code}|${row.month_key}`, {
+        earned: Number(row.earned || 0),
+        used: Number(row.used || 0),
+        expired: Number(row.expired || 0),
+        available: remaining,
+        remaining,
+      });
+    }
   }
 
   return (employees || []).map((emp) => {
     const code = normalizeAttendanceEmpCode(emp.empCode || emp.employee_code);
     const monthBalances = {};
+    const monthStats = {};
     let availableNow = 0;
 
     for (const mk of allMonths) {
@@ -255,12 +380,15 @@ export function buildCompOffEmployeeRows(employees, summaryRows, year, refDate =
         remaining: 0,
       };
 
-      // Month column = remaining of C/O earned that month (Jan–Dec of the year).
-      monthBalances[mk] = Number(cell.remaining || 0);
-
-      if (mk === currentMonthKey) {
-        availableNow = Number(cell.available || 0);
-      }
+      // Month column = Available to Apply for C/O earned that month.
+      monthBalances[mk] = Number(cell.available || cell.remaining || 0);
+      monthStats[mk] = {
+        earned: Number(cell.earned || 0),
+        used: Number(cell.used || 0),
+        expired: Number(cell.expired || 0),
+        available: Number(cell.available || cell.remaining || 0),
+      };
+      availableNow += Number(cell.available || cell.remaining || 0);
     }
 
     return {
@@ -268,6 +396,7 @@ export function buildCompOffEmployeeRows(employees, summaryRows, year, refDate =
       employeeName: emp.employeeName || emp.name || emp.full_name || "—",
       department: emp.department || emp.dept || "—",
       monthBalances,
+      monthStats,
       availableNow,
     };
   });

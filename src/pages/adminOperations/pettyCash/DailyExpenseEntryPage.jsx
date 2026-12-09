@@ -1287,6 +1287,7 @@ function ExpenseDetailDrawer({ voucher, onClose, canEdit, overheads, vendorOptio
                 ? new Date(voucher.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
                 : "—"}
             </DetailField>
+            <DetailField label="Added By">{voucher.added_by_name || "—"}</DetailField>
           </div>
           <DetailField label="Description / purpose">{voucher.description}</DetailField>
           <DetailField label="Remarks">{voucher.remarks || "—"}</DetailField>
