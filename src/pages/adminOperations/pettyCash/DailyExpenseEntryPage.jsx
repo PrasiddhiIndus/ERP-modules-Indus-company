@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { Download, Eye, FileText, Pencil, Plus, RotateCcw, Send, Trash2, Upload, X } from "lucide-react";
+import { Download, Eye, FileText, FolderOpen, Pencil, Plus, RotateCcw, Send, Trash2, X } from "lucide-react";
 import FormDateInput from "../../../components/FormDateInput";
 import {
   DenseTable,
@@ -109,9 +110,119 @@ function StepLabel({ n, children }) {
   );
 }
 
+function isBrowserPreviewableFile(file) {
+  const type = String(file?.type || "").toLowerCase();
+  if (type.startsWith("image/") || type === "application/pdf") return true;
+  const name = String(file?.name || "").toLowerCase();
+  return /\.(pdf|png|jpe?g|webp|gif)$/i.test(name);
+}
+
+function filePickerKey(file) {
+  return `${file.name}-${file.size}-${file.lastModified}`;
+}
+
+/** Same-page preview for a local upload (above the New Expense modal). Close at top. */
+function LocalAttachmentPreview({ file, url, onClose }) {
+  if (!file || !url) return null;
+  const isImage = String(file.type || "").startsWith("image/");
+  const isPdf =
+    String(file.type || "").toLowerCase() === "application/pdf" ||
+    /\.pdf$/i.test(String(file.name || ""));
+  const body = (
+    <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 erp-overlay-enter">
+      <button type="button" className="absolute inset-0 bg-scrim" aria-label="Close preview" onClick={onClose} />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={file.name}
+        className="relative z-[131] flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-card border border-border bg-surface shadow-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4 py-3">
+          <div className="min-w-0">
+            <p className="truncate text-[14px] font-semibold text-ink-strong" title={file.name}>
+              {file.name}
+            </p>
+            <p className="text-[11px] text-ink-muted">
+              {(file.size / 1024).toFixed(file.size > 1024 * 100 ? 0 : 1)} KB
+              {file.type ? ` · ${file.type}` : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-border text-ink-muted hover:bg-surface-sunken hover:text-ink"
+            aria-label="Close"
+            title="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto bg-surface-sunken/50 p-3">
+          {isImage ? (
+            <img src={url} alt={file.name} className="mx-auto max-h-[72vh] max-w-full rounded-control object-contain" />
+          ) : isPdf ? (
+            <iframe title={file.name} src={url} className="h-[72vh] w-full rounded-control border border-border bg-white" />
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+              <FileText className="h-10 w-10 text-ink-muted" />
+              <p className="text-[13px] text-ink">Preview is not available for this file type.</p>
+              <a
+                href={url}
+                download={file.name}
+                className="erp-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-control px-3 text-[13px] font-medium"
+              >
+                <Download className="h-4 w-4" />
+                Download file
+              </a>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+  return typeof document !== "undefined" ? createPortal(body, document.body) : body;
+}
+
+/** Local files on New / Edit expense — View opens on this page; × removes before save. */
 function AttachmentPicker({ files, onChange, disabled }) {
   const inputRef = useRef(null);
+  const previewUrlsRef = useRef(new Map());
+  const [previewFile, setPreviewFile] = useState(null);
   const total = files.length;
+
+  useEffect(() => {
+    const map = previewUrlsRef.current;
+    const keep = new Set();
+    for (const file of files || []) {
+      const key = filePickerKey(file);
+      keep.add(key);
+      if (!map.has(key)) map.set(key, URL.createObjectURL(file));
+    }
+    for (const [key, url] of map.entries()) {
+      if (!keep.has(key)) {
+        URL.revokeObjectURL(url);
+        map.delete(key);
+      }
+    }
+  }, [files]);
+
+  useEffect(
+    () => () => {
+      for (const url of previewUrlsRef.current.values()) URL.revokeObjectURL(url);
+      previewUrlsRef.current.clear();
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!previewFile) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") setPreviewFile(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewFile]);
 
   const addFiles = (list) => {
     if (!list?.length) return;
@@ -123,11 +234,41 @@ function AttachmentPicker({ files, onChange, disabled }) {
         toast.warning(`“${file.name}” is too large (max 25 MB).`);
         continue;
       }
-      const dup = next.some((f) => f.name === file.name && f.size === file.size && f.lastModified === file.lastModified);
+      const dup = next.some(
+        (f) => f.name === file.name && f.size === file.size && f.lastModified === file.lastModified
+      );
       if (!dup) next.push(file);
     }
     onChange(next);
   };
+
+  const urlFor = (file) => {
+    const key = filePickerKey(file);
+    let url = previewUrlsRef.current.get(key);
+    if (!url) {
+      url = URL.createObjectURL(file);
+      previewUrlsRef.current.set(key, url);
+    }
+    return url;
+  };
+
+  const viewFile = (file) => {
+    urlFor(file);
+    setPreviewFile(file);
+    if (!isBrowserPreviewableFile(file)) {
+      toast.info("This file type cannot be previewed here — use Download in the preview.");
+    }
+  };
+
+  const removeFile = (idx) => {
+    const removed = files[idx];
+    if (removed && previewFile && filePickerKey(removed) === filePickerKey(previewFile)) {
+      setPreviewFile(null);
+    }
+    onChange(files.filter((_, i) => i !== idx));
+  };
+
+  const previewUrl = previewFile ? urlFor(previewFile) : null;
 
   return (
     <div className="space-y-2">
@@ -150,8 +291,8 @@ function AttachmentPicker({ files, onChange, disabled }) {
           onClick={() => inputRef.current?.click()}
           className="erp-btn-secondary inline-flex h-9 items-center gap-1.5 rounded-control px-3 text-[13px] font-medium disabled:opacity-50"
         >
-          <Upload className="h-4 w-4" />
-          Add files
+          <FolderOpen className="h-4 w-4" />
+          Upload files
         </button>
         <span className="text-[12px] text-ink-muted">
           {total} / {PETTY_CASH_ATTACHMENT_MAX_FILES} · PDF, JPG, PNG, DOC (max 25 MB each)
@@ -159,30 +300,70 @@ function AttachmentPicker({ files, onChange, disabled }) {
       </div>
       {files.length ? (
         <ul className="divide-y divide-divider rounded-card border border-border bg-surface-sunken/40">
-          {files.map((file, idx) => (
-            <li key={`${file.name}-${file.size}-${file.lastModified}`} className="flex items-center justify-between gap-2 px-3 py-2">
-              <span className="flex min-w-0 items-center gap-2 text-[13px] text-ink">
-                <FileText className="h-4 w-4 shrink-0 text-ink-muted" />
-                <span className="truncate" title={file.name}>
-                  {file.name}
+          {files.map((file, idx) => {
+            const key = filePickerKey(file);
+            const previewUrlThumb = previewUrlsRef.current.get(key);
+            const imagePreview = String(file.type || "").startsWith("image/") && previewUrlThumb;
+            return (
+              <li key={key} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                <span className="flex min-w-0 flex-1 items-center gap-2 text-[13px] text-ink">
+                  {imagePreview ? (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => viewFile(file)}
+                      className="h-10 w-10 shrink-0 overflow-hidden rounded-control border border-border bg-surface disabled:opacity-50"
+                      title={`View ${file.name}`}
+                    >
+                      <img src={previewUrlThumb} alt="" className="h-full w-full object-cover" />
+                    </button>
+                  ) : (
+                    <FileText className="h-4 w-4 shrink-0 text-ink-muted" />
+                  )}
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => viewFile(file)}
+                    className="min-w-0 truncate text-left font-medium text-accent hover:underline disabled:opacity-50"
+                    title={`View ${file.name}`}
+                  >
+                    {file.name}
+                  </button>
+                  <span className="shrink-0 text-[11px] text-ink-muted">
+                    {(file.size / 1024).toFixed(file.size > 1024 * 100 ? 0 : 1)} KB
+                  </span>
                 </span>
-                <span className="shrink-0 text-[11px] text-ink-muted">
-                  {(file.size / 1024).toFixed(file.size > 1024 * 100 ? 0 : 1)} KB
+                <span className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => viewFile(file)}
+                    className="inline-flex h-8 items-center gap-1 rounded-control border border-border bg-surface px-2.5 text-[12px] font-medium text-ink hover:bg-surface-sunken disabled:opacity-50"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    View
+                  </button>
+                  <button
+                    type="button"
+                    title={`Remove ${file.name}`}
+                    aria-label={`Remove ${file.name}`}
+                    disabled={disabled}
+                    onClick={() => removeFile(idx)}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-control border border-critical-border bg-critical-soft text-critical hover:bg-critical hover:text-white disabled:opacity-50"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </span>
-              </span>
-              <button
-                type="button"
-                title={`Remove ${file.name}`}
-                disabled={disabled}
-                onClick={() => onChange(files.filter((_, i) => i !== idx))}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-control text-ink-muted hover:bg-critical-soft hover:text-critical disabled:opacity-50"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
+      <LocalAttachmentPreview
+        file={previewFile}
+        url={previewUrl}
+        onClose={() => setPreviewFile(null)}
+      />
     </div>
   );
 }
