@@ -5,10 +5,14 @@ import {
   presentDaysFromRegisterMap,
   presentDaysFromRegisterTotal,
   calendarDaysInMonth,
+  recomputeLineFromEdits,
   resolveLineWorkingDays,
   resolveSalaryMonthWorkingDays,
+  salaryPayableWorkingDays,
   salaryPresentDaysFromDayMarks,
+  usesFullCalendarSalaryBasis,
   usesSalaryDay31Basis,
+  isDahejSalaryDepartment,
   workingDaysMonToSat,
 } from "../src/pages/adminOperations/salaryAdmin/salaryMonthProcessing.js";
 import { defaultPtForGross } from "../src/pages/adminOperations/salaryAdmin/salaryData.js";
@@ -30,20 +34,119 @@ describe("salary working-day slab", () => {
     expect(workingDaysMonToSat(2024, 2)).toBe(25);
   });
 
-  it("defaults to Mon–Sat and may raise up to calendar days (Dahej day-31)", () => {
+  it("uses payable working days of the month (Sundays off; 3rd Saturday paid)", () => {
     expect(calendarDaysInMonth(2026, 1)).toBe(31);
     expect(calendarDaysInMonth(2026, 2)).toBe(28);
+    expect(calendarDaysInMonth(2024, 2)).toBe(29);
     expect(calendarDaysInMonth(2026, 8)).toBe(31);
-    // Default when unset / invalid
-    expect(resolveSalaryMonthWorkingDays(2026, 1, null)).toBe(27);
+    // November always has 30 calendar days — never treat it as 31.
+    expect(calendarDaysInMonth(2024, 11)).toBe(30);
+    expect(calendarDaysInMonth(2025, 11)).toBe(30);
+    expect(calendarDaysInMonth(2026, 11)).toBe(30);
+    expect(calendarDaysInMonth(2026, 12)).toBe(31);
+
+    // Nov 2024: 30 cal − 4 Sundays = 26 (3rd Sat paid — not a hard-coded 25)
+    expect(salaryPayableWorkingDays(2024, 11)).toBe(26);
+    // Nov 2025 / 2026: 30 cal − 5 Sundays = 25
+    expect(salaryPayableWorkingDays(2025, 11)).toBe(25);
+    expect(salaryPayableWorkingDays(2026, 11)).toBe(25);
+    // Stale override of 31 must not force November onto a 31-day basis
+    expect(resolveSalaryMonthWorkingDays(2026, 11, 31)).toBe(25);
+    // Dec 2026: 31 cal − 4 Sundays = 27
+    expect(salaryPayableWorkingDays(2026, 12)).toBe(27);
+    expect(salaryPayableWorkingDays(2026, 1)).toBe(27);
+    expect(salaryPayableWorkingDays(2026, 2)).toBe(24);
+    expect(salaryPayableWorkingDays(2024, 2)).toBe(25);
+    expect(salaryPayableWorkingDays(2026, 8)).toBe(26);
+    expect(salaryPayableWorkingDays(2026, 9)).toBe(26);
+    expect(salaryPayableWorkingDays(2026, 10)).toBe(27);
+
+    // Always month payable days — ignore stale overrides like 25/26/30
+    expect(resolveSalaryMonthWorkingDays(2026, 11, null)).toBe(25);
+    expect(resolveSalaryMonthWorkingDays(2026, 11, 25)).toBe(25);
+    expect(resolveSalaryMonthWorkingDays(2026, 11, 30)).toBe(25);
+    expect(resolveSalaryMonthWorkingDays(2026, 12, 25)).toBe(27);
+    expect(resolveSalaryMonthWorkingDays(2026, 12, 31)).toBe(27);
+    expect(resolveSalaryMonthWorkingDays(2026, 1, 26)).toBe(27);
+    expect(resolveSalaryMonthWorkingDays(2026, 1, 31)).toBe(27);
     expect(resolveSalaryMonthWorkingDays(2026, 2, 0)).toBe(24);
-    // May lower below Mon–Sat or raise up to calendar days
-    expect(resolveSalaryMonthWorkingDays(2026, 1, 26)).toBe(26);
-    expect(resolveSalaryMonthWorkingDays(2026, 1, 31)).toBe(31);
-    expect(resolveSalaryMonthWorkingDays(2026, 8, 30)).toBe(30);
-    expect(resolveSalaryMonthWorkingDays(2026, 8, 31)).toBe(31);
-    // Never above calendar days
-    expect(resolveSalaryMonthWorkingDays(2026, 2, 31)).toBe(28);
+    expect(resolveSalaryMonthWorkingDays(2024, 2, null)).toBe(25);
+    expect(resolveSalaryMonthWorkingDays(2026, 8, 30)).toBe(26);
+
+    // Dahej / consultants: full calendar days of that month (Nov → 30, not 31)
+    expect(isDahejSalaryDepartment("Dahej")).toBe(true);
+    expect(isDahejSalaryDepartment("Dahej-HR")).toBe(true);
+    expect(isDahejSalaryDepartment("Project")).toBe(false);
+    expect(
+      usesFullCalendarSalaryBasis({ department: "Dahej", employee_code: "9001" })
+    ).toBe(true);
+    expect(
+      usesFullCalendarSalaryBasis({
+        employee_category: "consultant",
+        consultant_p_days: 26,
+      })
+    ).toBe(true);
+    expect(resolveLineWorkingDays({ department: "Dahej" }, 25, 2024, 11)).toBe(30);
+    expect(resolveLineWorkingDays({ department: "Dahej" }, 25, 2025, 11)).toBe(30);
+    expect(resolveLineWorkingDays({ department: "Dahej" }, 25, 2026, 11)).toBe(30);
+    expect(resolveLineWorkingDays({ department: "Dahej" }, 25, 2024, 12)).toBe(31);
+    // Stale sheet “31 working days” must not make November Dahej use 31
+    expect(resolveLineWorkingDays({ department: "Dahej" }, 31, 2026, 11)).toBe(30);
+    expect(
+      resolveLineWorkingDays(
+        { department: "Dahej", pay_month_key: "2026-11" },
+        31
+      )
+    ).toBe(30);
+    expect(
+      resolveLineWorkingDays(
+        { employee_category: "consultant", consultant_p_days: 30 },
+        31,
+        2026,
+        11
+      )
+    ).toBe(30);
+    // Without year/month, never invent 31 for full-calendar staff
+    expect(resolveLineWorkingDays({ department: "Dahej" }, 31)).toBe(30);
+  });
+
+  it("blank P.Days for non-consultants pays the full working-day month; consultants stay blank", () => {
+    const base = {
+      salary_rate: 30000,
+      basic_full: 15000,
+      hra_full: 7500,
+      special_full: 7500,
+      pf_basic: 15000,
+      loan: 0,
+      sal_adv: 0,
+      unpaid_paid: 0,
+      tds: 0,
+    };
+    const full = recomputeLineFromEdits({ ...base, present_days: null }, 24);
+    expect(full.present_days).toBe(24);
+    expect(full.total_days).toBe(24);
+    expect(full.gross_wages).toBe(30000);
+
+    const half = recomputeLineFromEdits({ ...base, present_days: 12 }, 24);
+    expect(half.gross_wages).toBe(15000);
+
+    const consultant = recomputeLineFromEdits(
+      {
+        ...base,
+        take_home_only: true,
+        employee_category: "consultant",
+        consultant_p_days: 26,
+        present_days: null,
+        computed_json: {
+          take_home_only: true,
+          employee_category: "consultant",
+          consultant_p_days: 26,
+        },
+      },
+      24
+    );
+    expect(consultant.present_days).toBeNull();
+    expect(consultant.gross_wages).toBe(0);
   });
 
   it("caps P.Days at the month slab", () => {
@@ -56,6 +159,7 @@ describe("salary working-day slab", () => {
   it("counts present and paid leave on working days and ignores Sundays", () => {
     const marks = {};
     for (let d = 1; d <= 31; d += 1) marks[d] = "P";
+    // Capped at payable working days (Sundays off; 3rd Saturday paid in slab).
     expect(salaryPresentDaysFromDayMarks(marks, 2026, 1)).toBe(27);
     expect(salaryPresentDaysFromDayMarks(marks, 2026, 8)).toBe(26);
 
@@ -67,15 +171,15 @@ describe("salary working-day slab", () => {
     expect(salaryPresentDaysFromDayMarks(withLeave, 2026, 2)).toBe(24);
   });
 
-  it("counts 3rd-Saturday WO as paid only when that day is a week off", () => {
-    // Sep 2026: Sundays 6/13/20/27, 3rd Saturday 19.
+  it("counts 3rd-Saturday WO as paid when that day is a week off, capped at Mon–Sat days", () => {
+    // Sep 2026: Sundays 6/13/20/27, 3rd Saturday 19. Payable working days = 26.
     const sep = {};
     for (let d = 1; d <= 30; d += 1) sep[d] = [6, 13, 19, 20, 27].includes(d) ? "WO" : "P";
-    // HR: 3rd Saturday is WO → paid credit (26). Working depts: worked day → WO does not credit (25).
+    // HR: 3rd Saturday WO credits 1 → full Mon–Sat 26.
     expect(salaryPresentDaysFromDayMarks(sep, 2026, 9, "HR")).toBe(26);
     expect(salaryPresentDaysFromDayMarks(sep, 2026, 9, "Production")).toBe(25);
     expect(salaryPresentDaysFromDayMarks(sep, 2026, 9, "Maintenance-FTC")).toBe(25);
-    // Working dept marked Present on 3rd Saturday still gets the day.
+    // Working dept marked Present on 3rd Saturday reaches full Mon–Sat slab.
     const sepPresent = { ...sep, 19: "P" };
     expect(salaryPresentDaysFromDayMarks(sepPresent, 2026, 9, "Production")).toBe(26);
     expect(salaryPresentDaysFromDayMarks(sepPresent, 2026, 9, "Maintenance-FTC")).toBe(26);
@@ -127,19 +231,46 @@ describe("salary P.Days from register Total present", () => {
     expect(presentDaysExceedWorkingDays({ present_days: "" }, 27)).toBe(false);
   });
 
-  it("uses a fixed 31-day basis for Dahej codes 8962, FTC-66, V-00002", () => {
+  it("uses calendar days (not fixed 31) for Dahej / consultants / legacy Dahej codes", () => {
     expect(usesSalaryDay31Basis("8962")).toBe(true);
     expect(usesSalaryDay31Basis("ftc-66")).toBe(true);
     expect(usesSalaryDay31Basis({ employee_code: "V-00002" })).toBe(true);
     expect(usesSalaryDay31Basis("2086")).toBe(false);
-    expect(resolveLineWorkingDays("8962", 27)).toBe(31);
-    expect(resolveLineWorkingDays({ employee_code: "FTC-66" }, 26)).toBe(31);
-    expect(resolveLineWorkingDays({ employee_code: "V-00002" }, 27)).toBe(31);
-    expect(resolveLineWorkingDays("2086", 27)).toBe(27);
-    // 31 present is OK for day-31 staff even when month Working days is 27
+    // Nov has 30 calendar days — never invent 31 for November
+    expect(resolveLineWorkingDays("8962", 27, 2024, 11)).toBe(30);
+    expect(resolveLineWorkingDays({ employee_code: "FTC-66" }, 26, 2024, 11)).toBe(30);
+    expect(resolveLineWorkingDays({ employee_code: "V-00002" }, 27, 2024, 12)).toBe(31);
     expect(
-      presentDaysExceedWorkingDays({ employee_code: "8962", present_days: 31 }, 27)
+      resolveLineWorkingDays(
+        { employee_code: "D-1", department: "Dahej", pay_month_key: "2024-11" },
+        25
+      )
+    ).toBe(30);
+    expect(
+      resolveLineWorkingDays(
+        {
+          employee_code: "C-1",
+          employee_category: "consultant",
+          consultant_p_days: 26,
+          pay_month_key: "2024-11",
+        },
+        25
+      )
+    ).toBe(30);
+    expect(resolveLineWorkingDays("2086", 27)).toBe(27);
+    // Full-calendar Nov staff: 30 present is OK; 31 is over
+    expect(
+      presentDaysExceedWorkingDays(
+        { employee_code: "8962", present_days: 30, pay_month_key: "2024-11" },
+        27
+      )
     ).toBe(false);
+    expect(
+      presentDaysExceedWorkingDays(
+        { employee_code: "8962", present_days: 31, pay_month_key: "2024-11" },
+        27
+      )
+    ).toBe(true);
     expect(
       presentDaysExceedWorkingDays({ employee_code: "2086", present_days: 31 }, 27)
     ).toBe(true);
