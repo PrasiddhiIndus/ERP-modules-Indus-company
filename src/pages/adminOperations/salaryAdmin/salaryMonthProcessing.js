@@ -232,29 +232,38 @@ export function workingDaysMonToSat(year, month) {
   return count;
 }
 
-/** Calendar days in the pay month (28–31). Used when Working days is raised for day-31 payroll. */
+/** Calendar days in the pay month (28–31). Never invent 31 when month is unknown. */
 export function calendarDaysInMonth(year, month) {
   const y = Number(year);
   const m = Number(month);
-  if (!Number.isFinite(y) || m < 1 || m > 12) return 31;
+  if (!Number.isFinite(y) || m < 1 || m > 12) return 30;
   return new Date(y, m, 0).getDate();
 }
 
 /**
- * Working-days slab for salary: default Mon–Sat; may be lowered or raised up to calendar days
- * (e.g. enter 31 for Dahej calendar-day payroll).
+ * Salary payable working days for a pay month:
+ * calendar days of that month excluding Sundays only.
+ * 3rd Saturday is paid (included in the slab) — amount is given for that day.
+ * Example: Nov 2026 → 25 (30 − 5 Sundays), Dec 2026 → 27 (31 − 4 Sundays).
+ * Not a fixed 25.
  */
-export function resolveSalaryMonthWorkingDays(year, month, requestedDays) {
-  const monSat = workingDaysMonToSat(year, month);
-  const calendar = calendarDaysInMonth(year, month);
-  const n = Number(requestedDays);
-  if (!Number.isFinite(n) || n <= 0) return monSat;
-  return Math.min(Math.max(1, n), calendar);
+export function salaryPayableWorkingDays(year, month) {
+  return workingDaysMonToSat(year, month);
 }
 
 /**
- * Dahej staff paid on a fixed 31-day salary basis (present ÷ 31).
- * Only these codes — other employees keep the month Working days field.
+ * Day basis for salary: payable working days of the selected pay month
+ * (Sundays off; 3rd Saturday paid). Ignores stale sheet overrides like 25/26/30/31
+ * so amounts stay tied to that month’s actual working-day count.
+ */
+export function resolveSalaryMonthWorkingDays(year, month, _requestedDays) {
+  return salaryPayableWorkingDays(year, month);
+}
+
+/**
+ * Legacy Dahej codes that historically used a fixed 31-day basis.
+ * They now use the pay month’s calendar days (Nov → 30, Dec → 31), same as
+ * the rest of Dahej / consultants — kept for detection only.
  */
 export const SALARY_DAY31_BASIS_CODES = Object.freeze(["8962", "FTC-66", "V-00002"]);
 
@@ -266,6 +275,7 @@ export function normalizeSalaryEmpCode(code) {
   return String(code || "").trim().toUpperCase();
 }
 
+/** True for the legacy Dahej codes that always use a full-calendar day basis. */
 export function usesSalaryDay31Basis(empOrLineOrCode) {
   const code =
     typeof empOrLineOrCode === "string"
@@ -274,14 +284,96 @@ export function usesSalaryDay31Basis(empOrLineOrCode) {
   return SALARY_DAY31_BASIS_CODE_SET.has(normalizeSalaryEmpCode(code));
 }
 
+/** Dahej department (any spelling) — works calendar days; no Sunday / 3rd Sat lock. */
+export function isDahejSalaryDepartment(department) {
+  const d = String(department || "")
+    .toLowerCase()
+    .replace(/[\s_/.-]+/g, " ")
+    .trim();
+  if (!d) return false;
+  return d === "dahej" || d.startsWith("dahej ") || d.includes(" dahej");
+}
+
+/** Consultant category on the line / CTC / snapshot. */
+export function isConsultantSalaryLine(empOrLineOrCode) {
+  if (!empOrLineOrCode || typeof empOrLineOrCode === "string") return false;
+  const cats = [
+    empOrLineOrCode.employee_category,
+    empOrLineOrCode.computed_json?.employee_category,
+    empOrLineOrCode.source_snapshot_json?.employee_category,
+  ];
+  if (cats.some((c) => String(c || "").toLowerCase() === "consultant")) return true;
+  return consultantPayableDaysFromSources(empOrLineOrCode, empOrLineOrCode.computed_json, empOrLineOrCode.source_snapshot_json) > 0;
+}
+
 /**
- * Effective working days for one salary line.
- * Day-31 Dahej codes always use 31; everyone else uses the month Working days value.
+ * Full calendar day basis (30/31 for Nov/Dec): Dahej department, consultants,
+ * and the legacy Dahej codes. No Sunday / Saturday lock — they work almost every day.
  */
-export function resolveLineWorkingDays(empOrLineOrCode, monthDays) {
-  if (usesSalaryDay31Basis(empOrLineOrCode)) return 31;
+export function usesFullCalendarSalaryBasis(empOrLineOrCode) {
+  if (usesSalaryDay31Basis(empOrLineOrCode)) return true;
+  if (!empOrLineOrCode || typeof empOrLineOrCode === "string") return false;
+  const dept =
+    empOrLineOrCode.department ??
+    empOrLineOrCode.source_snapshot_json?.department ??
+    empOrLineOrCode.computed_json?.department;
+  if (isDahejSalaryDepartment(dept)) return true;
+  if (isConsultantSalaryLine(empOrLineOrCode)) return true;
+  return false;
+}
+
+/** Resolve pay year/month from explicit args or line.pay_month_key / month_key. */
+export function resolvePayYearMonth(empOrLineOrCode, payYear, payMonth) {
+  const yIn = Number(payYear);
+  const mIn = Number(payMonth);
+  if (Number.isFinite(yIn) && yIn > 0 && Number.isFinite(mIn) && mIn >= 1 && mIn <= 12) {
+    return { year: yIn, month: mIn };
+  }
+  if (empOrLineOrCode && typeof empOrLineOrCode === "object") {
+    const key = String(
+      empOrLineOrCode.pay_month_key ||
+        empOrLineOrCode.month_key ||
+        empOrLineOrCode.computed_json?.pay_month_key ||
+        empOrLineOrCode.source_snapshot_json?.pay_month_key ||
+        ""
+    ).slice(0, 7);
+    const m = /^(\d{4})-(\d{2})$/.exec(key);
+    if (m) return { year: Number(m[1]), month: Number(m[2]) };
+    const py = Number(empOrLineOrCode.pay_year ?? empOrLineOrCode.computed_json?.pay_year);
+    const pm = Number(empOrLineOrCode.pay_month ?? empOrLineOrCode.computed_json?.pay_month);
+    if (Number.isFinite(py) && py > 0 && Number.isFinite(pm) && pm >= 1 && pm <= 12) {
+      return { year: py, month: pm };
+    }
+  }
+  return { year: null, month: null };
+}
+
+/**
+ * Effective day basis for one salary line.
+ * Consultant + Dahej (and legacy Dahej codes): calendar days of that month
+ * (Nov → 30, Dec → 31). Never trust monthDays as calendar length — that arg is
+ * the sheet’s payable working-day count (Mon–Sat), not 30/31.
+ * Everyone else: month payable working days (Sundays off; 3rd Saturday paid).
+ */
+export function resolveLineWorkingDays(empOrLineOrCode, monthDays, payYear, payMonth) {
+  if (usesFullCalendarSalaryBasis(empOrLineOrCode)) {
+    const { year, month } = resolvePayYearMonth(empOrLineOrCode, payYear, payMonth);
+    if (year && month) return calendarDaysInMonth(year, month);
+    // No year/month → never invent 31 (that wrongly turns November into 31).
+    return 30;
+  }
   const n = Number(monthDays);
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_MONTH_DAYS;
+}
+
+/**
+ * Consultant payable-day divisor for the pay month.
+ * Consultants use the month’s calendar days (30/31) — no Sunday / Sat lock.
+ * Non-consultants return 0 (normal present ÷ working-days path).
+ */
+export function resolveConsultantPayableDaysForLine(line, monthDays, payYear, payMonth) {
+  if (!isConsultantSalaryLine(line)) return 0;
+  return resolveLineWorkingDays(line, monthDays, payYear, payMonth);
 }
 
 /** Never pay more P.Days than the month’s working-day slab. */
@@ -328,22 +420,22 @@ export function presentDaysExceedWorkingDays(presentDaysOrLine, workingDays) {
 }
 
 /**
- * Salary P.Days from the daily register: present + paid leave on Mon–Sat only.
- * Sundays (week off) are never counted; 3rd-Saturday WO counts only when that day is a
- * weekly off for the employee. Worked 3rd Saturday counts only with an actual Present mark.
+ * Salary P.Days from the daily register: present + paid leave on payable working days.
+ * Normal departments: Sundays never counted; 3rd Saturday is paid (in the Mon–Sat slab).
+ * Dahej: every calendar day counts (no Sunday / Saturday lock); cap = days in month.
  * Days strictly before DOJ never count.
- * Result is capped at the month slab.
  */
 export function salaryPresentDaysFromDayMarks(dayMarks, year, month, department, dateOfJoining = null) {
   const y = Number(year);
   const m = Number(month);
-  const cap = workingDaysMonToSat(y, m);
+  const fullCalendar = isDahejSalaryDepartment(department);
+  const cap = fullCalendar ? calendarDaysInMonth(y, m) : salaryPayableWorkingDays(y, m);
   if (!Number.isFinite(y) || m < 1 || m > 12) return 0;
   const last = new Date(y, m, 0).getDate();
   const marks = dayMarks && typeof dayMarks === "object" ? dayMarks : {};
   let total = 0;
   for (let day = 1; day <= last; day += 1) {
-    if (new Date(y, m - 1, day).getDay() === 0) continue;
+    if (!fullCalendar && new Date(y, m - 1, day).getDay() === 0) continue;
     const mark = marks[day] || marks[String(day)] || "";
     total += registerPresentDaySummaryCreditForCell(mark, {
       year: y,
@@ -582,12 +674,27 @@ export function buildSheetLineFromSources({
   presentDays,
   monthDays = DEFAULT_MONTH_DAYS,
   deductions,
+  payYear = null,
+  payMonth = null,
+  payMonthKey = "",
 }) {
   const ded = deductions || emptyDedSeed();
   const payableDays = presentDaysFromRegisterTotal(presentDays);
-  const lineWorkingDays = resolveLineWorkingDays(employee, monthDays);
+  const empForBasis = {
+    ...employee,
+    employee_category: structure?.employee_category || employee?.employee_category,
+    consultant_p_days: structure?.consultant_p_days ?? employee?.consultant_p_days,
+    pay_month_key: payMonthKey || undefined,
+    pay_year: payYear,
+    pay_month: payMonth,
+  };
+  const lineWorkingDays = resolveLineWorkingDays(empForBasis, monthDays, payYear, payMonth);
+  const structureForEarn =
+    consultantPayableDays(structure) > 0
+      ? { ...structure, consultant_p_days: lineWorkingDays }
+      : structure;
   const computed = computeProcessingRow({
-    structure,
+    structure: structureForEarn,
     presentDays: payableDays,
     totalDays: lineWorkingDays,
     loan: ded.loan,
@@ -632,7 +739,11 @@ export function buildSheetLineFromSources({
     ctc_monthly: structure?.ctc_monthly,
   };
 
-  const consultantDays = consultantPayableDays(structure);
+  const ctcConsultantDays = consultantPayableDays(structure);
+  const consultantDays =
+    ctcConsultantDays > 0
+      ? resolveLineWorkingDays(empForBasis, monthDays, payYear, payMonth)
+      : 0;
   const takeHomeOnly = Boolean(computed.take_home_only) || isTakeHomeStructure(structure);
   const personComps = takeHomeOnly
     ? { custom_earn_full: 0, custom_ded_full: 0, custom_employer_full: 0, items: [] }
@@ -651,6 +762,11 @@ export function buildSheetLineFromSources({
     uan_no: employee.uan_no || "",
     esic_no: employee.esic_no || "",
   });
+  const monthKey =
+    payMonthKey ||
+    (Number(payYear) > 0 && Number(payMonth) >= 1
+      ? `${Number(payYear)}-${String(Number(payMonth)).padStart(2, "0")}`
+      : "");
   const snapshot = {
     employee_code: employee.employee_code || employee.employee_id || "",
     employee_name: employee.full_name || "",
@@ -680,6 +796,7 @@ export function buildSheetLineFromSources({
     custom_earn_full: personComps.custom_earn_full,
     custom_ded_full: personComps.custom_ded_full,
     custom_components: personComps.items,
+    ...(monthKey ? { pay_month_key: monthKey } : {}),
     ...(takeHomeOnly ? { take_home_only: true } : {}),
     ...(annexure ? { annexure } : {}),
     ...(consultantDays > 0
@@ -702,6 +819,7 @@ export function buildSheetLineFromSources({
     confirmation_date: snapshot.confirmation_date,
     employee_id: employee.employee_id || "",
     department: snapshot.department || "",
+    ...(monthKey ? { pay_month_key: monthKey } : {}),
     declared: Boolean(computed.declared),
     salary_rate: computed.salary_rate,
     ctc_monthly: structure?.ctc_monthly ?? null,
@@ -789,6 +907,10 @@ function employeeFromPayrollLine(line, emp) {
  */
 export function applyCurrentCtcToSavedLine(saved, structure, monthDays, emp) {
   if (!saved || !structure?.declared) return saved;
+  const { year: payYear, month: payMonth } = resolvePayYearMonth(saved);
+  const payMonthKey =
+    saved.pay_month_key ||
+    (payYear && payMonth ? `${payYear}-${String(payMonth).padStart(2, "0")}` : "");
   const built = buildSheetLineFromSources({
     employee: employeeFromPayrollLine(saved, emp),
     structure,
@@ -800,6 +922,9 @@ export function applyCurrentCtcToSavedLine(saved, structure, monthDays, emp) {
       unpaidPaid: saved.unpaid_paid,
       tds: saved.tds,
     },
+    payYear,
+    payMonth,
+    payMonthKey,
   });
   const prevProcessed = Boolean(
     saved.voucher_processed ??
@@ -809,7 +934,7 @@ export function applyCurrentCtcToSavedLine(saved, structure, monthDays, emp) {
   const voucherSnap = voucherLineSnapFromStructure(structure, {
     processed: prevProcessed,
     presentDays: built.present_days,
-    workingDays: resolveLineWorkingDays(saved, monthDays),
+    workingDays: resolveLineWorkingDays(saved, monthDays, payYear, payMonth),
   });
   const cj =
     built.computed_json && typeof built.computed_json === "object" ? built.computed_json : {};
@@ -834,17 +959,31 @@ export function applyCurrentCtcToSavedLine(saved, structure, monthDays, emp) {
 /** Recompute earned / deduction totals from editable inputs (sample sheet formulas). */
 export function recomputeLineFromEdits(lineIn, monthDays, opts) {
   const options = opts || {};
+  const payYear = options.payYear ?? options.year;
+  const payMonth = options.payMonth ?? options.month;
   const { extra_earnings: _staleEarn, extra_deductions: _staleDed, ...line } = lineIn;
-  const td = resolveLineWorkingDays(line, monthDays);
+  const td = resolveLineWorkingDays(line, monthDays, payYear, payMonth);
   const rawPresent = line.present_days;
   const presentUnknown = rawPresent === "" || rawPresent == null;
-  const K = presentUnknown ? 0 : presentDaysFromRegisterTotal(rawPresent);
   const {
     extra_earnings: _staleCjEarn,
     extra_deductions: _staleCjDed,
     ...cj
   } = line.computed_json && typeof line.computed_json === "object" ? line.computed_json : {};
   const snap = line.source_snapshot_json && typeof line.source_snapshot_json === "object" ? line.source_snapshot_json : {};
+  // Consultants / Dahej: payable divisor = calendar days of the pay month (30/31).
+  const pDaysEarly = resolveConsultantPayableDaysForLine(
+    { ...line, ...cj, ...snap, employee_category: line.employee_category || cj.employee_category || snap.employee_category },
+    monthDays,
+    payYear,
+    payMonth
+  );
+  // Blank P.Days: consultants stay 0 until entered; others default to full month basis.
+  const K = presentUnknown
+    ? pDaysEarly > 0
+      ? 0
+      : td
+    : presentDaysFromRegisterTotal(rawPresent);
   const takeHomeOnly = Boolean(
     line.take_home_only || cj.take_home_only || snap.take_home_only || isTakeHomeStructure(cj) || isTakeHomeStructure(snap)
   );
@@ -855,9 +994,9 @@ export function recomputeLineFromEdits(lineIn, monthDays, opts) {
         ? line.salary_rate
         : cj.salary_rate ?? snap.salary_rate ?? 0
     );
-    const pDays = consultantPayableDaysFromSources(line, cj, snap);
+    const pDays = pDaysEarly;
     const earned =
-      presentUnknown || K <= 0 || monthlyNet === 0
+      K <= 0 || monthlyNet === 0
         ? 0
         : pDays > 0
           ? round0(consultantEarnedAmount(monthlyNet, K, pDays) ?? 0)
@@ -870,7 +1009,7 @@ export function recomputeLineFromEdits(lineIn, monthDays, opts) {
     const voucherSnap = resolveVoucherSnapOnRecompute(line, cj, snap, K, td);
     return {
       ...line,
-      present_days: presentUnknown ? rawPresent : K,
+      present_days: presentUnknown ? (pDays > 0 ? rawPresent : td) : K,
       total_days: td,
       salary_rate: monthlyNet,
       pf_basic: 0,
@@ -937,7 +1076,7 @@ export function recomputeLineFromEdits(lineIn, monthDays, opts) {
   const customDedFull = num(
     line.custom_ded_full != null ? line.custom_ded_full : cj.custom_ded_full ?? snap.custom_ded_full
   );
-  const pDays = consultantPayableDaysFromSources(line, cj, snap);
+  const pDays = pDaysEarly;
   const consultantSnap = pDays > 0 ? { employee_category: "consultant", consultant_p_days: pDays } : {};
   const prorate = (full) => {
     const base = num(full);
@@ -1053,7 +1192,7 @@ export function recomputeLineFromEdits(lineIn, monthDays, opts) {
   const voucherSnap = resolveVoucherSnapOnRecompute(line, cj, snap, K, td);
   return {
     ...line,
-    present_days: presentUnknown ? rawPresent : K,
+    present_days: presentUnknown ? (pDaysEarly > 0 ? rawPresent : td) : K,
     total_days: td,
     pf_earned_basic: pfEarned,
     basic_earned: basicEarned,
@@ -1198,7 +1337,7 @@ async function alignUnlockedLinesToCurrentCtc(lines, run) {
     console.warn("Salary processing: current CTC could not be loaded", err);
     return lines;
   }
-  const days = num(run.month_days, DEFAULT_MONTH_DAYS);
+  const days = resolveSalaryMonthWorkingDays(run.pay_year, run.pay_month, run.month_days);
   return lines.map((line) => {
     if (salaryLineLocked(line)) return line;
     const structure = map.get(String(line.employee_master_id));
@@ -1565,7 +1704,7 @@ function processStatusFromFlags({ onHold, salaryLocked, alreadyProcessed, hasCtc
 }
 
 /** Instant roster row — name / bank / CTC status without waiting on formula preview. */
-export function emptyPreviewLineFromEmployee(emp, monthDays = DEFAULT_MONTH_DAYS) {
+export function emptyPreviewLineFromEmployee(emp, monthDays = DEFAULT_MONTH_DAYS, payYear = null, payMonth = null) {
   const hasCtc = Boolean(emp?.hasCtc ?? emp?.declared);
   const onHold = Boolean(emp?.onHold);
   const alreadyProcessed = Boolean(emp?.alreadyProcessed);
@@ -1594,7 +1733,7 @@ export function emptyPreviewLineFromEmployee(emp, monthDays = DEFAULT_MONTH_DAYS
     department: emp.department || "—",
     date_of_joining: emp.date_of_joining || null,
     present_days: null,
-    total_days: resolveLineWorkingDays(emp, monthDays),
+    total_days: resolveLineWorkingDays(emp, monthDays, payYear, payMonth),
     salary_rate: 0,
     pf_basic: 0,
     basic_full: 0,
@@ -1735,12 +1874,28 @@ export function excludeHeldEmployees(employees, holdIds) {
 
 async function buildLinesForEmployees(employees, { salaryMap, presentMap, monthDays, monthKey: payMonthKey = "" }) {
   const days = Number(monthDays) > 0 ? Number(monthDays) : DEFAULT_MONTH_DAYS;
+  const ym = /^(\d{4})-(\d{2})/.exec(String(payMonthKey || ""));
+  const payYear = ym ? Number(ym[1]) : null;
+  const payMonth = ym ? Number(ym[2]) : null;
   const ids = (employees || []).map((e) => e.id);
   const dedMap = await seedSalaryDeductionsMapFromDb(ids, payMonthKey);
   const lines = [];
   for (const emp of employees || []) {
     const structure = salaryMap.get(String(emp.id)) || salaryMap.get(emp.id) || null;
-    const present = lookupPresentDays(presentMap, emp) ?? 0;
+    const fromRegister = lookupPresentDays(presentMap, emp);
+    const consultantDays = consultantPayableDays(structure);
+    const empBasis = {
+      ...emp,
+      employee_category: structure?.employee_category || emp?.employee_category,
+      consultant_p_days: structure?.consultant_p_days ?? emp?.consultant_p_days,
+      pay_month_key: payMonthKey || undefined,
+    };
+    const lineDays = resolveLineWorkingDays(empBasis, days, payYear, payMonth);
+    // Consultants: P.Days are entered (register miss → 0 until set).
+    // Other departments: register Total present (3rd Sat / offs already applied);
+    // if no register row, pay the full month basis for that employee.
+    const present =
+      fromRegister != null ? fromRegister : consultantDays > 0 ? 0 : lineDays;
     lines.push(
       buildSheetLineFromSources({
         employee: emp,
@@ -1748,6 +1903,9 @@ async function buildLinesForEmployees(employees, { salaryMap, presentMap, monthD
         presentDays: present,
         monthDays: days,
         deductions: dedMap.get(String(emp.id)) || emptyDedSeed(),
+        payYear,
+        payMonth,
+        payMonthKey,
       })
     );
   }
@@ -1942,7 +2100,7 @@ export async function buildSalaryScopePreviewLines({
         kind: "empty",
         emp,
         line: decorateScopeLine(
-          { ...emptyPreviewLineFromEmployee(emp, days), pay_month_key: key },
+          { ...emptyPreviewLineFromEmployee(emp, days, year, month), pay_month_key: key },
           emp,
           { pay_month_key: key, identityStats }
         ),
@@ -2000,13 +2158,17 @@ export async function buildSalaryScopePreviewLines({
             ? presentDaysFromRegisterTotal(emp._savedLine.present_days)
             : 0;
       const savedForMonth = emp._savedLine
-        ? { ...emp._savedLine, present_days: present }
+        ? { ...emp._savedLine, present_days: present, pay_month_key: key }
         : null;
       let line;
       if (savedForMonth && structure?.declared) {
         line = applyCurrentCtcToSavedLine(savedForMonth, structure, days, bankEmp);
       } else if (savedForMonth) {
-        line = recomputeLineFromEdits({ ...savedForMonth, pay_month_key: key }, days);
+        line = recomputeLineFromEdits(
+          { ...savedForMonth, pay_month_key: key },
+          days,
+          { year, month }
+        );
       } else {
         line = buildSheetLineFromSources({
           employee: {
@@ -2015,6 +2177,7 @@ export async function buildSalaryScopePreviewLines({
             employee_code: bankEmp.employee_code,
             full_name: bankEmp.full_name,
             designation: emp.designation,
+            department: emp.department,
             date_of_joining: bankEmp.date_of_joining,
             confirmation_date: emp.confirmation_date,
             bank_account_no: bankEmp.bank_account_no,
@@ -2027,6 +2190,9 @@ export async function buildSalaryScopePreviewLines({
           presentDays: present,
           monthDays: days,
           deductions: dedMap.get(String(emp.id)) || emptyDedSeed(),
+          payYear: year,
+          payMonth: month,
+          payMonthKey: key,
         });
       }
       const draft = getScopeLineDraft(key, emp.id);
@@ -2051,7 +2217,7 @@ export async function buildSalaryScopePreviewLines({
         computedById.get(String(item.emp.id)) ||
         decorateScopeLine(
           {
-            ...emptyPreviewLineFromEmployee(item.emp, days),
+            ...emptyPreviewLineFromEmployee(item.emp, days, year, month),
             present_days:
               lookupPresentDays(presentMap, item.emp) ?? item.line?.present_days ?? null,
             pay_month_key: key,
@@ -2660,7 +2826,14 @@ export async function processVoucherForMonth({
 
     if (line) {
       const present = presentDaysFromRegisterTotal(line.present_days);
-      const working = resolveLineWorkingDays(line, num(line.total_days, days) || days);
+      // Always use this pay month’s day basis — never a stale stored total_days.
+      // Dahej / consultants → calendar days; others → Sundays off (3rd Sat paid).
+      const working = resolveLineWorkingDays(
+        { ...line, pay_month_key: line.pay_month_key || key },
+        days,
+        y,
+        m
+      );
       const earned = prorateVoucherByPresentDays(full, present, working);
       const voucherSnap = {
         generate_voucher: true,
@@ -2715,10 +2888,13 @@ export async function processVoucherForMonth({
         pan_card_no: master.pan_card_no || "",
         hasCtc: Boolean(structure?.declared),
       };
-      const baseLine = emptyPreviewLineFromEmployee(empObj, days);
+      const baseLine = {
+        ...emptyPreviewLineFromEmployee(empObj, days, y, m),
+        pay_month_key: key,
+      };
       const fromRegister = lookupPresentDays(presentMap, empObj);
       const present = fromRegister != null ? presentDaysFromRegisterTotal(fromRegister) : 0;
-      const working = resolveLineWorkingDays(baseLine, days);
+      const working = resolveLineWorkingDays(baseLine, days, y, m);
       const earned = prorateVoucherByPresentDays(full, present, working);
       const voucherSnap = {
         generate_voucher: true,
@@ -3139,7 +3315,12 @@ export async function reviseProcessedLineForPayslip({
   for (const k of EDITABLE) {
     if (patch[k] !== undefined) merged[k] = patch[k];
   }
-  const next = recomputeLineFromEdits(merged, bundle.run.month_days);
+  const workingDays = resolveSalaryMonthWorkingDays(
+    bundle.run.pay_year,
+    bundle.run.pay_month,
+    bundle.run.month_days
+  );
+  const next = recomputeLineFromEdits(merged, workingDays);
   const user = await currentUserMeta();
   const generatedAt = new Date().toISOString();
   const processDay = generatedAt.slice(0, 10);
@@ -3286,6 +3467,7 @@ export async function saveMonthRunEdits(runId, editedLines) {
     masters = data || [];
   }
   const masterById = Object.fromEntries(masters.map((m) => [m.id, m]));
+  const workingDays = resolveSalaryMonthWorkingDays(run.pay_year, run.pay_month, run.month_days);
 
   const recomputed = editedLines.map((raw) => {
     const prev = byId[raw.id] || raw;
@@ -3297,7 +3479,7 @@ export async function saveMonthRunEdits(runId, editedLines) {
         ...prev,
         ...raw,
       },
-      run.month_days
+      workingDays
     );
     const overrides = {
       ...(prev.overrides_json || {}),
@@ -3334,6 +3516,7 @@ export async function saveMonthRunEdits(runId, editedLines) {
     .from(MONTH_RUNS_TABLE)
     .update({
       revision_no: revisionNo,
+      month_days: workingDays,
       ...totals,
       updated_by: user.id,
       status: "processed",
