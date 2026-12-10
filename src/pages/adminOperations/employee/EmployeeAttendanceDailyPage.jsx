@@ -1082,10 +1082,10 @@ export function EmployeeAttendanceDailyPage() {
       const applyCellToSources = (prev) => {
         const nextSrc = { ...prev };
         const empSrc = { ...(nextSrc[empCodeKey] || {}) };
-        if (!value) delete empSrc[day];
-        else empSrc[day] = "manual";
-        if (Object.keys(empSrc).length) nextSrc[empCodeKey] = empSrc;
-        else delete nextSrc[empCodeKey];
+        // Keep mark_source=manual on clear so auto WO/NH·PH injection cannot snap back
+        // (display-injected ghost offs such as emp 9724 on 2026-11-21).
+        empSrc[day] = "manual";
+        nextSrc[empCodeKey] = empSrc;
         return nextSrc;
       };
       setManualMarks(next);
@@ -1115,7 +1115,7 @@ export function EmployeeAttendanceDailyPage() {
         monthRegisterRowsRef.current = patchRegisterRowInCache(monthRegisterRowsRef.current, {
           employee_code: toRegisterDbEmployeeCode(empCodeKey, masterRegisterCodeMap) || empCodeKey,
           register_date: registerDate,
-          mark: value,
+          mark: value || null,
           mark_remark: isCommentMark ? String(nextRemarks[empCodeKey]?.[day] || "").trim() || null : null,
           mark_source: "manual",
           leave_request_id: null,
@@ -1135,14 +1135,12 @@ export function EmployeeAttendanceDailyPage() {
               normalizeAttendanceEmpCode(r.employee_code) !== code ||
               String(r.register_date || "").slice(0, 10) !== registerDate
           );
-          if (value) {
-            filtered.push({
-              employee_code: code,
-              register_date: registerDate,
-              mark: value,
-              mark_source: "manual",
-            });
-          }
+          filtered.push({
+            employee_code: code,
+            register_date: registerDate,
+            mark: value || null,
+            mark_source: "manual",
+          });
           return filtered;
         });
         setLeaveBalancesByCode((prev) => {

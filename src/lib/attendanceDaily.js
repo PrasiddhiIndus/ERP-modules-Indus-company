@@ -1949,7 +1949,12 @@ export function buildMonthlyRegisterGrid(
       } else if (hasPunch) {
         mark = "P";
       } else if (isAutoWeekoffDate(iso, emp.department, code)) {
-        mark = "WO";
+        // Skip injection when Admin cleared this auto-off (manual blank override in markSources).
+        // Emp 9724 / 2026-11-21: ghost WO with no DB row must not snap back after clear.
+        const src = String(sources[day] ?? "").trim().toLowerCase();
+        if (!isManualMarkSource(src)) {
+          mark = "WO";
+        }
       }
       // A day that is no longer an auto weekly off for this employee (e.g. a department
       // that works the 3rd Saturday) — blank (or P if punched), not WO.
@@ -2082,7 +2087,10 @@ export function dbRowsToManualMarkSources(rows, masterCodeMap = null) {
     const code = resolveRegisterGridEmpCode(row.employee_code, masterCodeMap);
     const day = dayOfMonthFromIsoDate(row.register_date);
     const mark = normalizeRegisterMarkForDb(row.mark);
-    if (!code || !day || !mark) continue;
+    if (!code || !day) continue;
+    // Include manual blank overrides (null/empty mark + mark_source=manual) so grid
+    // injection and auto WO/NH·PH sync keep Admin clears after refresh.
+    if (!mark && !isManualMarkSource(row?.mark_source)) continue;
     const rowPri = registerMarkRowPriority(row);
     const prevPri = priority[code]?.[day] ?? -1;
     if (rowPri < prevPri) continue;
@@ -2131,7 +2139,8 @@ export function patchRegisterRowInCache(rows, patch) {
     ...(idx >= 0 ? list[idx] : {}),
     employee_code,
     register_date,
-    mark: patch.mark ?? (idx >= 0 ? list[idx].mark : null),
+    // Use !== undefined so Admin clear can set mark: null (manual blank override).
+    mark: patch.mark !== undefined ? patch.mark : idx >= 0 ? list[idx].mark : null,
     mark_remark:
       patch.mark_remark !== undefined
         ? patch.mark_remark
@@ -2157,7 +2166,8 @@ export function patchRegisterRowInCache(rows, patch) {
           ? list[idx].tour_request_id
           : null,
   };
-  if (!nextRow.mark) {
+  // Keep manual blank overrides in cache (Admin cleared auto WO/NH·PH); drop other empties.
+  if (!nextRow.mark && !isManualMarkSource(nextRow.mark_source)) {
     if (idx >= 0) list.splice(idx, 1);
     return list;
   }
@@ -2485,6 +2495,22 @@ function leaveTypeCodeFromLeaveRow(row) {
   return String(row?.leave_type_code ?? row?.leave_type ?? "").trim();
 }
 
+/**
+ * Columns on `indus_one.leave_requests` (LMS) safe for PostgREST select.
+ * Do not include admin-only columns (`employee_master_id`, `paid_leave_days`,
+ * `lwp_days`, `applied_day_marks`) — they cause HTTP 400 on LMS fetches.
+ */
+export const LMS_LEAVE_REQUESTS_REGISTER_SELECT =
+  "id, employee_code, user_id, leave_type_code, leave_type, from_date, to_date, days, status, overall_status, reason";
+
+/** Richer admin leave row for register overlay / sandwich (admin_leave_requests). */
+export const ADMIN_LEAVE_REQUESTS_REGISTER_SELECT =
+  "id, employee_code, employee_master_id, user_id, leave_type_code, from_date, to_date, days, status, overall_status, reason, paid_leave_days, lwp_days, applied_day_marks";
+
+export const ADMIN_LEAVE_REQUESTS_SANDWICH_SELECT =
+  "id, employee_code, from_date, to_date, leave_type_code, status, overall_status, days, paid_leave_days, lwp_days, applied_day_marks";
+
+
 function isLeaveRequestFullyApproved(row) {
   const overall = String(row?.overall_status ?? "")
     .trim()
@@ -2594,17 +2620,13 @@ export async function fetchApprovedLeaveMarksForMonth(
       supabase
         .schema("indus_one")
         .from("admin_leave_requests")
-        .select(
-          "id, employee_code, employee_master_id, user_id, leave_type_code, from_date, to_date, days, status, overall_status, reason, paid_leave_days, lwp_days, applied_day_marks"
-        )
+        .select(ADMIN_LEAVE_REQUESTS_REGISTER_SELECT)
         .lte("from_date", toDate)
         .gte("to_date", fromDate),
       supabase
         .schema("indus_one")
         .from("leave_requests")
-        .select(
-          "id, employee_code, employee_master_id, user_id, leave_type_code, leave_type, from_date, to_date, days, status, overall_status, reason, paid_leave_days, lwp_days, applied_day_marks"
-        )
+        .select(LMS_LEAVE_REQUESTS_REGISTER_SELECT)
         .lte("from_date", toDate)
         .gte("to_date", fromDate),
     ]);
@@ -2966,9 +2988,11 @@ function buildManualSourcedDaySet(registerRows, masterCodeMap = null) {
   return byCode;
 }
 
-/** Stamp saved manual register rows on top of tour/blank overlay only.
- * Never re-assert saved Admin attendance (HD/P/…) over Indus One leave (or any other
- * non-tour mark already chosen by the leave merge).
+/**
+ * Stamp saved Admin manual register rows (`mark_source = manual`) as the final cell value.
+ * Manual override scope: after leave / WFH / tour overlays, re-assert the stored manual mark
+ * so refresh and background sync cannot show a different overlay on that cell.
+ * Punch-sourced rows are never rewritten here (they are not manual).
  */
 export function applyManualRegisterRowsToMarks(marks, registerRows, masterCodeMap = null) {
   const next = {};
@@ -2988,10 +3012,6 @@ export function applyManualRegisterRowsToMarks(marks, registerRows, masterCodeMa
     const day = dayOfMonthFromIsoDate(row.register_date);
     const canonical = normalizeRegisterMarkForDb(row.mark);
     if (!code || !day) continue;
-    const current = next[code]?.[day];
-    // Manual wins over tour T and empty cells only — not over Indus One leave overlay.
-    if (current && current !== "T" && canonical && current !== canonical) continue;
-    if (current && isIndusOneApprovedLeaveDisplayMark(current)) continue;
     if (!next[code]) next[code] = {};
     if (canonical) next[code][day] = canonical;
     else delete next[code][day];
@@ -3018,13 +3038,15 @@ function compositeHalfDayLeaveMark(mark) {
 
 /**
  * Merge approved Indus One leave into register marks for Daily Attendance Register display.
- * Indus One approved leave takes priority over existing register/manual marks (including HD).
+ * Indus One approved leave overlays blank / auto WO / leave-sourced cells.
+ * Manual override scope: cells with `mark_source = manual` (Admin edit) are never painted
+ * by this overlay — including WO, P(OD), leave types, HD, and other Admin marks.
  * Exception: stored LWP is kept when the overlay would paint PL/CL/SL — otherwise a SQL/DB
  * LWP fix (e.g. NH/PH sandwiched between LWP) is immediately overwritten on refresh because
  * leave gap-fill uses leave_type_code (PL) and admin_leave_attendance_marks may still say PL.
  * Machine punch Present (P) still wins over full-day leave (except approved CO, kept for
  * CO+P display, and LWP → P/LWP at 0.5); approved half-day leave (P/CL, P/PL, P/SL)
- * wins over punch Present / HD. Overlay remains editable in Admin.
+ * wins over punch Present / HD when the cell is not manual. Punch sync is unchanged.
  */
 export function mergeApprovedLeaveMarksIntoManualMarks(
   manualMarks,
@@ -3034,6 +3056,7 @@ export function mergeApprovedLeaveMarksIntoManualMarks(
   const presentKeys = buildPresentKeysFromPunches(punches);
   const approvedByCode = buildApprovedLeaveDaySet(approvedLeaveMarks);
   const leaveSourcedByCode = buildLeaveSourcedDaySet(registerRows, masterCodeMap);
+  const manualSourcedByCode = buildManualSourcedDaySet(registerRows, masterCodeMap);
 
   // Always re-key onto the same grid codes the register UI uses, so leave overlay
   // lands on the same cell as a saved Admin HD (not a parallel alias key).
@@ -3081,6 +3104,8 @@ export function mergeApprovedLeaveMarksIntoManualMarks(
       const day = Number(dayKey);
       let canonical = normalizeRegisterMarkForDb(mark);
       if (!Number.isFinite(day) || !canonical) continue;
+      // Admin manual override: never replace the stored mark with leave overlay.
+      if (manualSourcedByCode.get(code)?.has(day)) continue;
       const iso = monthKey ? registerDateFromDay(monthKey, day) : null;
       const existing = next[code][day];
       const punchKey = iso ? `${normalizeAttendanceEmpCode(code)}|${iso}` : null;
@@ -3134,9 +3159,8 @@ export function mergeApprovedLeaveMarksIntoManualMarks(
         continue;
       }
 
-      // Saved Admin mark (HD, manual P, WO, …) is overridable by approved leave here
-      // (including legitimate sandwich leave on week-off). Stale WO-sandwich applied
-      // marks are filtered earlier when flanks block (P/PL / punch / P(OD)).
+      // Auto WO / blank / leave-sourced cells remain overridable by approved leave
+      // (including legitimate sandwich leave on week-off). Manual cells were skipped above.
       next[code][day] = canonical;
     }
   }
@@ -4302,17 +4326,13 @@ export async function syncApprovedLeaveSandwichToRegister(supabase, fromDate, to
       supabase
         .schema("indus_one")
         .from("admin_leave_requests")
-        .select(
-          "id, employee_code, from_date, to_date, leave_type_code, status, overall_status, days, paid_leave_days, lwp_days, applied_day_marks"
-        )
+        .select(ADMIN_LEAVE_REQUESTS_SANDWICH_SELECT)
         .lte("from_date", toDate)
         .gte("to_date", fromDate),
       supabase
         .schema("indus_one")
         .from("leave_requests")
-        .select(
-          "id, employee_code, from_date, to_date, leave_type_code, leave_type, status, overall_status, days, paid_leave_days, lwp_days, applied_day_marks"
-        )
+        .select(LMS_LEAVE_REQUESTS_REGISTER_SELECT)
         .lte("from_date", toDate)
         .gte("to_date", fromDate),
     ]);
@@ -4647,29 +4667,33 @@ export function listAutoWeekoffDatesForMonthAndNext(monthMeta) {
 
 /**
  * Whether auto WO may be written on a scheduled weekoff date.
- * Never overwrites machine punch Present, leave, or manual marks.
+ * Replaces blank cells only (plus a one-time stamp for legacy WO with empty source).
+ * Never overwrites manual Admin edits (including blank manual overrides that clear a
+ * ghost/auto WO), leave, tour, WFH, punch Present, NH/PH, or any other saved mark —
+ * a prior fallthrough `return true` re-applied WO over valid manual overrides after
+ * save/refresh (Daily Attendance Register).
  */
 export function canAutoWeekoffApplyToExisting(existing) {
+  const srcEarly = String(existing?.mark_source ?? "").trim().toLowerCase();
+  // Manual blank tombstone (mark null/empty + mark_source=manual) must block auto WO refill.
+  if (isManualMarkSource(srcEarly)) return false;
   if (!existing?.mark) return true;
   if (String(existing.mark_remark ?? "").trim()) return false;
   if (isLeaveMarkSource(existing.mark_source, existing.leave_request_id)) return false;
   if (isWfhMarkSource(existing.mark_source, existing.wfh_request_id)) return false;
   if (isTourMarkSource(existing.mark_source, existing.tour_request_id)) return false;
-  const src = String(existing.mark_source ?? "").trim().toLowerCase();
+  const src = srcEarly;
   if (isManualMarkSource(src)) return false;
   const mark = String(existing.mark ?? "").trim();
-  const markUpper = mark.toUpperCase().replace(/\s+/g, "");
   // Already auto-WO — skip re-upsert (noop writes burned Realtime quota).
   if (mark === "WO" && src === REGISTER_MARK_SOURCE_AUTO_WO) return false;
   // Legacy WO with empty source: one write to stamp mark_source=auto_wo.
   if (mark === "WO" && !src) return true;
-  // Machine punch always wins over auto weekoff.
+  // Machine punch / present-like cells always win over auto weekoff.
   if (isPunchMarkSource(mark, existing.mark_source)) return false;
-  if (mark === "P" || mark === "P(OD)" || mark === "T" || mark === "HD") return false;
-  if (markUpper === "WFH" || markUpper === "P/WFH" || isRegisterWfhLeaveCompositeMark(markUpper)) {
-    return false;
-  }
-  return true;
+  // Anything else (NH/PH, PL/CL/L/CO/T/P(OD)/Admin edits without a recognised source, …)
+  // must not be overwritten — otherwise WO “snaps back” after a manual change.
+  return false;
 }
 
 /**
@@ -4754,11 +4778,14 @@ export async function syncRegisterAutoWeekoffMarks(
 
   const fromDate = dates[0];
   const toDate = dates[dates.length - 1];
-  const existingRows = await resolveExistingRegisterRowsForDateSpan(
-    supabase,
-    { fromDate, toDate },
-    options.existingRegisterRows
-  );
+  // Always read fresh rows (ignore in-memory cache). A stale cache that still
+  // shows auto WO — or misses a concurrent manual save — would treat the cell as
+  // blank/auto and write WO back over the Admin override.
+  const existingRows = await fetchRegisterMarkRowsInRange(supabase, {
+    fromDate,
+    toDate,
+    monthKey: resolveRegisterFetchMonthKey({ fromDate, toDate }),
+  });
 
   const existingByKey = new Map();
   for (const row of existingRows || []) indexRegisterRowByEmpDate(existingByKey, row);
@@ -4777,8 +4804,10 @@ export async function syncRegisterAutoWeekoffMarks(
     const dateOfJoining = resolveJoining(normCode, dbCode);
     for (const register_date of dates) {
       const existing = lookupRegisterRow(existingByKey, normCode, dbCode, register_date);
-      // Before DOJ: never write auto WO; clear any leftover WO (incl. 3rd Saturday).
+      // Before DOJ: never write auto WO; clear leftover auto offs only.
+      // Never delete Admin manual overrides (same priority as apply path).
       if (dateOfJoining && isRegisterDayBeforeJoining(register_date, dateOfJoining)) {
+        if (isManualMarkSource(existing?.mark_source)) continue;
         const preMark = String(existing?.mark ?? "").trim();
         if (
           canClearStaleAutoWeekoff(existing) ||
@@ -4855,12 +4884,15 @@ export async function syncRegisterAutoWeekoffMarks(
  * valid manual overrides after save/refresh (Daily Attendance Register).
  */
 export function canAutoHolidayApplyToExisting(existing) {
+  const srcEarly = String(existing?.mark_source ?? "").trim().toLowerCase();
+  // Manual blank tombstone must block auto NH/PH refill after Admin clears a holiday cell.
+  if (isManualMarkSource(srcEarly)) return false;
   if (!existing?.mark) return true;
   if (String(existing.mark_remark ?? "").trim()) return false;
   if (isLeaveMarkSource(existing.mark_source, existing.leave_request_id)) return false;
   if (isWfhMarkSource(existing.mark_source, existing.wfh_request_id)) return false;
   if (isTourMarkSource(existing.mark_source, existing.tour_request_id)) return false;
-  const src = String(existing.mark_source ?? "").trim().toLowerCase();
+  const src = srcEarly;
   if (isManualMarkSource(src)) return false;
   const mark = String(existing.mark ?? "").trim();
   // Already auto-holiday — skip re-upsert.
@@ -5117,9 +5149,11 @@ export async function upsertRegisterMarksBatch(supabase, rows, options = {}) {
     .map((row) => {
       const employee_code = toRegisterDbEmployeeCode(row.employee_code, masterCodeMap);
       const mark = normalizeRegisterMarkForDb(row.mark);
-      if (!employee_code || !mark) return null;
-      const payload = { ...row, employee_code, mark };
-      if (isRegisterCommentMark(mark)) {
+      const manualBlank =
+        !mark && isManualMarkSource(row.mark_source) && Object.prototype.hasOwnProperty.call(row, "mark");
+      if (!employee_code || (!mark && !manualBlank)) return null;
+      const payload = { ...row, employee_code, mark: mark || null };
+      if (mark && isRegisterCommentMark(mark)) {
         payload.mark_remark = String(row.mark_remark ?? "").trim() || null;
       } else if (Object.prototype.hasOwnProperty.call(row, "mark_remark")) {
         payload.mark_remark = String(row.mark_remark ?? "").trim() || null;
@@ -5228,6 +5262,7 @@ export async function upsertRegisterMark(
   const syncOpts = { dbEmployeeCode: dbCode, masterCodeMap };
 
   // Approved WFH ownership must not be cleared/overwritten by manual HR edits.
+  let existingOwned = null;
   {
     const { data: ownershipRows, error: ownershipError } = await supabase
       .from(ATTENDANCE_REGISTER_TABLE)
@@ -5235,12 +5270,12 @@ export async function upsertRegisterMark(
       .eq("register_date", date)
       .in("employee_code", [...new Set([dbCode, normCode].filter(Boolean))]);
     if (ownershipError) throw ownershipError;
-    const owned = (ownershipRows || []).find(
+    existingOwned = (ownershipRows || []).find(
       (row) =>
         normalizeAttendanceEmpCode(row.employee_code) === normCode ||
         String(row.employee_code || "").trim() === dbCode
     );
-    if (owned && isWfhMarkSource(owned.mark_source, owned.wfh_request_id)) {
+    if (existingOwned && isWfhMarkSource(existingOwned.mark_source, existingOwned.wfh_request_id)) {
       throw new Error(
         "This date has an approved WFH request. Cancel or reject that request in Indus One before changing the register mark."
       );
@@ -5249,11 +5284,60 @@ export async function upsertRegisterMark(
 
   const canonical = normalizeRegisterMarkForDb(mark);
   if (!canonical) {
-    await deleteRegisterMarksBatch(
-      supabase,
-      [{ employee_code: normCode, register_date: date }],
-      masterCodeMap
-    );
+    // Clearing an auto WO / NH·PH cell (including display-injected ghost WO with no DB row)
+    // must persist a manual blank override. Plain delete lets grid injection + auto sync
+    // snap the off mark back (emp 9724 on 2026-11-21).
+    await ensureAttendanceRulesLoaded(supabase);
+    const existingMark = String(existingOwned?.mark ?? "").trim();
+    const existingSrc = String(existingOwned?.mark_source ?? "").trim().toLowerCase();
+    const clearAutoOff =
+      existingMark === "WO" ||
+      isRegisterNhphMark(existingMark) ||
+      existingSrc === REGISTER_MARK_SOURCE_AUTO_WO ||
+      existingSrc === REGISTER_MARK_SOURCE_AUTO_HOLIDAY ||
+      isAutoWeekoffDate(date, null, normCode);
+    if (clearAutoOff) {
+      await upsertRegisterMarksBatch(
+        supabase,
+        [
+          {
+            employee_code: normCode,
+            register_date: date,
+            month_key: date.slice(0, 7),
+            mark: null,
+            mark_source: "manual",
+            leave_request_id: null,
+            tour_request_id: null,
+            wfh_request_id: null,
+            mark_remark: null,
+            updated_at: new Date().toISOString(),
+          },
+        ],
+        { masterCodeMap }
+      );
+      const { data: savedBlankRows, error: blankVerifyError } = await supabase
+        .from(ATTENDANCE_REGISTER_TABLE)
+        .select("employee_code,register_date,mark,mark_source")
+        .eq("register_date", date)
+        .in("employee_code", [...new Set([dbCode, normCode].filter(Boolean))]);
+      if (blankVerifyError) throw blankVerifyError;
+      const savedBlank = (savedBlankRows || []).find(
+        (row) =>
+          normalizeAttendanceEmpCode(row.employee_code) === normCode ||
+          String(row.employee_code || "").trim() === dbCode
+      );
+      if (!savedBlank || !isManualMarkSource(savedBlank.mark_source) || normalizeRegisterMarkForDb(savedBlank.mark)) {
+        throw new Error(
+          "Attendance mark was not cleared. Refresh the register and try again, or check that you can edit attendance."
+        );
+      }
+    } else {
+      await deleteRegisterMarksBatch(
+        supabase,
+        [{ employee_code: normCode, register_date: date }],
+        masterCodeMap
+      );
+    }
     try {
       const { reconcileLeaveBalanceForRegisterMark } = await import("./leaveManagement");
       await reconcileLeaveBalanceForRegisterMark(supabase, normCode, date, syncOpts);
