@@ -90,6 +90,7 @@ import {
   ProjectsBilling,
   ProjectsManagement,
   ProjectsDashboard,
+  ProjectsTaskAllotment,
   ProjectsReports,
   ProjectsPoHub,
   ProjectsEnquiryHub,
@@ -733,6 +734,8 @@ function App() {
             
             {/* Projects */}
             <Route path="projects/dashboard" element={<ProjectsDashboard />} />
+            {/* Task Allotment — shares projects.dashboard access */}
+            <Route path="projects/dashboard/task-allotment" element={<ProjectsTaskAllotment />} />
             <Route path="projects/reports" element={<ProjectsReports />} />
             <Route path="projects-management" element={<ProjectsManagement />} />
             <Route path="projects-billing" element={<ProjectsBilling />} />
