@@ -641,16 +641,25 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
               });
             }
             const reloadOk = await loadFromDb();
-            // If fetch/filter lagged, keep freshly saved rows visible in the scoped module.
-            if (reloadOk && scoped && persistedRows.length) {
+            // If fetch/filter lagged (or returned a partial page), keep optimistic scoped rows +
+            // freshly saved rows so the list does not collapse to one PO until a full refresh.
+            if (reloadOk && scoped) {
               setCommercialPOsFull((prevAllInner) => {
                 const scopedRows = prevAllInner.filter(
                   (p) => getCommercialPoModuleType(p) === scoped
                 );
                 const scopedIds = new Set(scopedRows.map((p) => String(p.id)));
-                const missing = persistedRows
-                  .filter((p) => !scopedIds.has(String(p.id)))
+                const restoreFromOptimistic = (stampedSlice || [])
+                  .filter((p) => p?.id != null && !scopedIds.has(String(p.id)))
                   .map(stripFileBlobs);
+                const missingPersisted = (persistedRows || [])
+                  .filter((p) => p?.id != null && !scopedIds.has(String(p.id)))
+                  .map(stripFileBlobs);
+                const byId = new Map();
+                [...restoreFromOptimistic, ...missingPersisted].forEach((row) => {
+                  byId.set(String(row.id), row);
+                });
+                const missing = [...byId.values()];
                 if (!missing.length) return dedupeCommercialPoRows(prevAllInner);
                 const others = prevAllInner.filter((p) => getCommercialPoModuleType(p) !== scoped);
                 return dedupeCommercialPoRows([...others, ...scopedRows, ...missing]);

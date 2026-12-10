@@ -239,9 +239,12 @@ function getLatestCycle(cycles, fallback) {
   return fallback;
 }
 
+/** Optional field: empty / blank is valid. Format is checked only when a full 15-char value is entered. */
 function validateGSTIN(value) {
-  if (!value || value.length !== 15) return false;
-  return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(value.toUpperCase());
+  const v = String(value || '').trim().toUpperCase();
+  if (!v) return true;
+  if (v.length !== 15) return false;
+  return /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(v);
 }
 
 function extractStateGuess(placeOfSupply, billingAddress) {
@@ -422,8 +425,9 @@ const POEntry = ({
     setFormData((prev) => ({ ...prev, ...snapshot }));
     setGstinError('');
     setContactError('');
-    if (snapshot.gstin && !validateGSTIN(snapshot.gstin)) {
-      setGstinError('GSTIN must be 15-digit alphanumeric (e.g. 27AABCU9603R1ZM)');
+    const snapGstin = String(snapshot.gstin || '').trim();
+    if (snapGstin && !validateGSTIN(snapGstin)) {
+      setGstinError('GSTIN must be 15-digit alphanumeric (e.g. 27AABCU9603R1ZM), or leave blank');
     }
     if (snapshot.contactNumber && normalizeContactNumber(snapshot.contactNumber).length !== 10) {
       setContactError('Contact Number must be exactly 10 digits.');
@@ -822,8 +826,12 @@ const POEntry = ({
   };
 
   const handleGstinBlur = () => {
-    if (formData.gstin && !validateGSTIN(formData.gstin)) setGstinError('GSTIN must be 15-digit alphanumeric (e.g. 27AABCU9603R1ZM)');
-    else setGstinError('');
+    const v = String(formData.gstin || '').trim();
+    if (v && !validateGSTIN(v)) {
+      setGstinError('GSTIN must be 15-digit alphanumeric (e.g. 27AABCU9603R1ZM), or leave blank');
+    } else {
+      setGstinError('');
+    }
   };
 
   const addRateRow = () =>
@@ -870,79 +878,69 @@ const POEntry = ({
   const approvePO = (id) => {
     if (!canApproveCommercialPOs) return;
     const nowIso = new Date().toISOString();
-    const prev = commercialPOs;
-    const target = prev.find((p) => p.id === id);
-    if (!target) return;
+    // Functional updater keeps the full scoped list (avoids stale array replace that can drop rows until refresh).
+    setCommercialPOs((prev) => {
+      const target = prev.find((p) => p.id === id);
+      if (!target) return prev;
 
-    const next = prev.map((p) => {
-      if (p.id !== id) return p;
-      const cycles = Array.isArray(p.renewalCycles) ? [...p.renewalCycles] : [];
-      const latestIdx = cycles.length ? cycles.length - 1 : -1;
-      const latest = latestIdx >= 0 ? { ...cycles[latestIdx] } : null;
-      if (latest && !latest.approved_at) {
-        latest.approved_at = nowIso;
-        cycles[latestIdx] = latest;
-      }
-      const hasActiveRenewal = latest && latest.po_wo_number && latest.total_contract_value != null;
-      return {
-        ...p,
-        approvalStatus: APPROVAL_STATUS.APPROVED,
-        approvedByUserId: user?.id || null,
-        approvedByName: currentActorName,
-        approvedAt: nowIso,
-        ...(cycles.length ? { renewalCycles: cycles } : {}),
-        ...(hasActiveRenewal
-          ? {
-              poWoNumber: latest.po_wo_number,
-              totalContractValue: Number(latest.total_contract_value) || 0,
-              startDate: latest.start_date || p.startDate,
-              endDate: latest.end_date || p.endDate,
-              supplementaryRequestStatus: null,
-              supplementaryReason: null,
-              supplementaryRequestedAt: null,
-              supplementaryApprovedAt: null,
-            }
-          : {}),
-        updateHistory: Array.isArray(p.updateHistory)
-          ? [
-              ...p.updateHistory,
-              {
-                at: nowIso,
-                event: 'po_approved',
-                summary: hasActiveRenewal ? `PO renewed and approved (${latest.po_wo_number})` : `PO approved by ${currentActorName}`,
-                actorUserId: user?.id || null,
-                actorName: currentActorName,
-              },
-            ]
-          : [
-              {
-                at: nowIso,
-                event: 'po_approved',
-                summary: hasActiveRenewal ? `PO renewed and approved (${latest?.po_wo_number || ''})` : `PO approved by ${currentActorName}`,
-                actorUserId: user?.id || null,
-                actorName: currentActorName,
-              },
-            ],
-      };
-    });
-
-    const latest = getLatestCycle(target?.renewalCycles, null);
-    let nextWithSupp = next;
-    if (latest?.po_wo_number && latest?.total_contract_value != null) {
-      nextWithSupp = next.map((p) => {
-        if (!p.isSupplementary) return p;
-        if (String(p.supplementaryParentPoId || '') !== String(id)) return p;
+      const next = prev.map((p) => {
+        if (p.id !== id) return p;
+        const cycles = Array.isArray(p.renewalCycles) ? [...p.renewalCycles] : [];
+        const latestIdx = cycles.length ? cycles.length - 1 : -1;
+        const latest = latestIdx >= 0 ? { ...cycles[latestIdx] } : null;
+        if (latest && !latest.approved_at) {
+          latest.approved_at = nowIso;
+          cycles[latestIdx] = latest;
+        }
+        const hasActiveRenewal = latest && latest.po_wo_number && latest.total_contract_value != null;
         return {
           ...p,
-          poWoNumber: latest.po_wo_number,
-          totalContractValue: Number(latest.total_contract_value) || 0,
-          startDate: latest.start_date || p.startDate,
-          endDate: latest.end_date || p.endDate,
+          approvalStatus: APPROVAL_STATUS.APPROVED,
+          approvedByUserId: user?.id || null,
+          approvedByName: currentActorName,
+          approvedAt: nowIso,
+          ...(cycles.length ? { renewalCycles: cycles } : {}),
+          ...(hasActiveRenewal
+            ? {
+                poWoNumber: latest.po_wo_number,
+                totalContractValue: Number(latest.total_contract_value) || 0,
+                startDate: latest.start_date || p.startDate,
+                endDate: latest.end_date || p.endDate,
+                supplementaryRequestStatus: null,
+                supplementaryReason: null,
+                supplementaryRequestedAt: null,
+                supplementaryApprovedAt: null,
+              }
+            : {}),
           updateHistory: Array.isArray(p.updateHistory)
-            ? [...p.updateHistory, { at: nowIso, summary: `Legacy supplementary row aligned to renewed PO/WO ${latest.po_wo_number}` }]
-            : [{ at: nowIso, summary: `Legacy supplementary row aligned to renewed PO/WO ${latest.po_wo_number}` }],
+            ? [
+                ...p.updateHistory,
+                {
+                  at: nowIso,
+                  event: 'po_approved',
+                  summary: hasActiveRenewal
+                    ? `PO renewed and approved (${latest.po_wo_number})`
+                    : `PO approved by ${currentActorName}`,
+                  actorUserId: user?.id || null,
+                  actorName: currentActorName,
+                },
+              ]
+            : [
+                {
+                  at: nowIso,
+                  event: 'po_approved',
+                  summary: hasActiveRenewal
+                    ? `PO renewed and approved (${latest?.po_wo_number || ''})`
+                    : `PO approved by ${currentActorName}`,
+                  actorUserId: user?.id || null,
+                  actorName: currentActorName,
+                },
+              ],
         };
       });
+
+      const latest = getLatestCycle(target?.renewalCycles, null);
+      if (!(latest?.po_wo_number && latest?.total_contract_value != null)) return next;
 
       const legacySupp = prev.find(
         (p) => p.isSupplementary && String(p.supplementaryParentPoId || '') === String(id)
@@ -966,9 +964,22 @@ const POEntry = ({
           };
         })
       );
-    }
 
-    setCommercialPOs(nextWithSupp);
+      return next.map((p) => {
+        if (!p.isSupplementary) return p;
+        if (String(p.supplementaryParentPoId || '') !== String(id)) return p;
+        return {
+          ...p,
+          poWoNumber: latest.po_wo_number,
+          totalContractValue: Number(latest.total_contract_value) || 0,
+          startDate: latest.start_date || p.startDate,
+          endDate: latest.end_date || p.endDate,
+          updateHistory: Array.isArray(p.updateHistory)
+            ? [...p.updateHistory, { at: nowIso, summary: `Legacy supplementary row aligned to renewed PO/WO ${latest.po_wo_number}` }]
+            : [{ at: nowIso, summary: `Legacy supplementary row aligned to renewed PO/WO ${latest.po_wo_number}` }],
+        };
+      });
+    });
   };
 
   const rejectPO = (id) => {
@@ -1003,7 +1014,8 @@ const POEntry = ({
     if (saveLockRef.current || savingPo) return;
     saveLockRef.current = true;
     try {
-    if (formData.gstin && !validateGSTIN(formData.gstin)) { setGstinError('Fix GSTIN before saving'); return; }
+    // GSTIN is optional — never block save for missing/invalid GSTIN.
+    setGstinError('');
     if (formData.contactNumber && normalizeContactNumber(formData.contactNumber).length !== 10) {
       setContactError('Contact Number must be exactly 10 digits.');
       return;
@@ -1256,6 +1268,7 @@ const POEntry = ({
           </div>
         </div>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          {fixedVertical !== 'M&M' ? (
           <div className="relative" ref={exportMenuRef}>
             <button
               type="button"
@@ -1298,6 +1311,7 @@ const POEntry = ({
               </div>
             ) : null}
           </div>
+          ) : null}
           <button type="button" onClick={handleOpenAdd} className="bg-blue-600 text-white px-4 py-2.5 rounded-lg hover:bg-blue-700 flex items-center justify-center gap-2">
             <Plus className="h-5 w-5" /> Add PO/WO
           </button>
@@ -1831,7 +1845,9 @@ const POEntry = ({
                     </p>
                   </div>
                   <div className="min-w-0">
-                    <label className={PO_FIELD_LABEL} htmlFor="rm-po-gstin">GSTIN (15-digit)</label>
+                    <label className={PO_FIELD_LABEL} htmlFor="rm-po-gstin">
+                      GSTIN <span className="font-normal text-gray-500">(optional, 15-digit)</span>
+                    </label>
                     <input
                       id="rm-po-gstin"
                       type="text"
@@ -1842,10 +1858,10 @@ const POEntry = ({
                       }}
                       onBlur={handleGstinBlur}
                       maxLength={15}
-                      className={`${PO_FIELD_INPUT} ${gstinError ? 'border-red-500' : 'border-gray-300'}`}
-                      placeholder="e.g. 27AABCU9603R1ZM"
+                      className={`${PO_FIELD_INPUT} ${gstinError ? 'border-amber-400' : 'border-gray-300'}`}
+                      placeholder="Optional — e.g. 27AABCU9603R1ZM"
                     />
-                    {gstinError ? <p className="text-red-600 text-xs mt-1">{gstinError}</p> : null}
+                    {gstinError ? <p className="text-amber-700 text-xs mt-1">{gstinError}</p> : null}
                   </div>
                   <div className="min-w-0">
                     <label className={PO_FIELD_LABEL} htmlFor="rm-po-pan">PAN Number</label>

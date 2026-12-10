@@ -39,6 +39,7 @@ export const COMMAND_DESTINATIONS = [
   { label: "Site Operations", path: "/app/operations", group: "Site Operations", keywords: "manpower site" },
   { label: "Fleet Management", path: "/app/fire-tender-vehicle-management", group: "Fleet Management", keywords: "vehicles fleet" },
   { label: "Projects Management", path: "/app/projects-management", group: "Projects", keywords: "" },
+  { label: "Task Allotment", path: "/app/projects/dashboard/task-allotment", group: "Projects", keywords: "task allotment allocation letter workload assign approval" },
   { label: "Projects Enquiry", path: "/app/projects/enquiry", group: "Projects", keywords: "" },
   { label: "Quotation Maker", path: "/app/projects/quotation", group: "Projects", keywords: "" },
   { label: "AMC Dashboard", path: "/app/amc", group: "AMC", keywords: "service" },

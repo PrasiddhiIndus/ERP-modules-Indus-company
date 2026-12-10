@@ -138,7 +138,6 @@ export default function OffersPage() {
     { key: "candidateName", label: "Candidate", render: (r) => <span className="font-medium">{r.candidateName}</span> },
     { key: "position", label: "Position" },
     { key: kind.numberKey, label: kind.numberLabel, render: (r) => <span className="font-mono text-[11px]">{r[kind.numberKey] || (r.pendingAppointment ? "—" : "Draft")}</span> },
-    ...(kindKey === "offer" ? [{ key: "monthlyGross", label: "Salary / month", align: "right", render: (r) => (r.monthlyGross != null ? fmtMoney(r.monthlyGross) : "—") }] : []),
     { key: "joiningDate", label: "Joining date", render: (r) => fmtDate(r.joiningDate) },
     ...(kindKey === "offer" ? [{ key: "validUntil", label: "Valid until", render: (r) => fmtDate(r.validUntil) }] : []),
     { key: "sentOn", label: "Sent", render: (r) => (r.pendingAppointment ? <span className="text-ink-muted">—</span> : fmtDate(r.sentOn)) },
