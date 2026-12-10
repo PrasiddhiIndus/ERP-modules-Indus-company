@@ -13,6 +13,7 @@ import {
   expandDisplayRows,
   headingColumnTotal,
   isGroup,
+  itemDepth,
   lineAmount,
   normalizeType,
   numberOf,
@@ -57,18 +58,6 @@ function paintRow(row, colCount, border) {
     cell.alignment = { ...(cell.alignment || {}), vertical: 'middle', wrapText: true };
     if (border) cell.border = BORDER;
   }
-}
-
-function itemDepth(rows, r) {
-  let depth = 0;
-  let cur = r;
-  while (cur?.parent_row_id) {
-    const p = rows.find((x) => x.id === cur.parent_row_id);
-    if (!p || p.row_type !== 'item') break;
-    depth += 1;
-    cur = p;
-  }
-  return depth;
 }
 
 function headingTotalCell(rows, headingId, key, type) {
@@ -220,7 +209,11 @@ export async function exportQuotationToExcelBlob({
   expandDisplayRows(list).forEach((r) => {
     let row;
     if (r.row_type === 'heading') {
-      row = ws.addRow(keys.map((key) => (key === 'description' ? r.description || '' : null)));
+      row = ws.addRow(
+        keys.map((key) =>
+          key === 'description' ? r.description || '' : key === 'sr' ? numberOf(list, r) || null : null
+        )
+      );
       row.font = { bold: true, size: 11 };
     } else if (r.row_type === 'heading_total') {
       row = ws.addRow(

@@ -83,7 +83,9 @@ export default function OverheadExpenseMasterPage() {
   const filteredVendors = useMemo(() => {
     const q = norm(vendorSearch);
     if (!q) return vendors;
-    return vendors.filter((v) => norm(v.name).includes(q));
+    return vendors.filter(
+      (v) => norm(v.name).includes(q) || norm(v.contact_num).includes(q)
+    );
   }, [vendors, vendorSearch]);
 
   const activeVendorCount = useMemo(
@@ -123,8 +125,14 @@ export default function OverheadExpenseMasterPage() {
     }
   };
 
-  const openAddVendor = () => setVendorModal({ name: "", is_active: true });
-  const openEditVendor = (v) => setVendorModal({ id: v.id, name: v.name, is_active: v.is_active !== false });
+  const openAddVendor = () => setVendorModal({ name: "", contact_num: "", is_active: true });
+  const openEditVendor = (v) =>
+    setVendorModal({
+      id: v.id,
+      name: v.name,
+      contact_num: v.contact_num || "",
+      is_active: v.is_active !== false,
+    });
 
   const handleDeleteVendor = async (v) => {
     const ok = await confirmDialog({
@@ -310,7 +318,7 @@ export default function OverheadExpenseMasterPage() {
             bodyClassName="!p-0"
           >
             <div className="border-b border-divider px-3 py-2.5">
-              <SearchInput value={vendorSearch} onChange={setVendorSearch} placeholder="Search vendor" />
+              <SearchInput value={vendorSearch} onChange={setVendorSearch} placeholder="Search vendor or contact" />
             </div>
             {!vendors.length ? (
               <div className="p-4">
@@ -333,11 +341,18 @@ export default function OverheadExpenseMasterPage() {
               <ul className="divide-y divide-divider">
                 {filteredVendors.map((v) => {
                   const active = v.is_active !== false;
+                  const contact = String(v.contact_num || "").trim();
                   return (
                     <li key={v.id} className="flex items-center gap-3 px-4 py-2.5">
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[13px] font-semibold text-ink-strong">{v.name}</p>
-                        <p className="text-[11.5px] text-ink-muted">{active ? "Active · available in Daily Expense Entry" : "Inactive · hidden from entry"}</p>
+                        <p className="text-[11.5px] text-ink-muted">
+                          {contact ? (
+                            <span className="tabular-nums">{contact}</span>
+                          ) : null}
+                          {contact ? " · " : null}
+                          {active ? "Active · available in Daily Expense Entry" : "Inactive · hidden from entry"}
+                        </p>
                       </div>
                       <span
                         className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
@@ -459,6 +474,7 @@ function OverheadModal({ initial, overheads, onClose, onSaved }) {
 function VendorModal({ initial, vendors, onClose, onSaved }) {
   const isEdit = Boolean(initial.id);
   const [name, setName] = useState(initial.name || "");
+  const [contactNum, setContactNum] = useState(initial.contact_num || "");
   const [isActive, setIsActive] = useState(initial.is_active !== false);
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
@@ -473,10 +489,10 @@ function VendorModal({ initial, vendors, onClose, onSaved }) {
     setSaving(true);
     try {
       if (isEdit) {
-        await updateVendor(initial.id, { name: clean, isActive });
+        await updateVendor(initial.id, { name: clean, contactNum, isActive });
         toast.success("Vendor updated", clean);
       } else {
-        await createVendor(clean);
+        await createVendor({ name: clean, contactNum });
         toast.success("Vendor added", clean);
       }
       onSaved();
@@ -516,6 +532,18 @@ function VendorModal({ initial, vendors, onClose, onSaved }) {
             }}
             placeholder="e.g. ABC Stationery"
             className={`${PC_INPUT} ${err ? PC_INPUT_ERROR : ""}`}
+          />
+        </FormField>
+        <FormField label="Contact Number" htmlFor="pc-vendor-contact">
+          <input
+            id="pc-vendor-contact"
+            type="tel"
+            inputMode="tel"
+            value={contactNum}
+            maxLength={20}
+            onChange={(e) => setContactNum(e.target.value)}
+            placeholder="e.g. 98765 43210"
+            className={PC_INPUT}
           />
         </FormField>
         {isEdit ? (

@@ -38,6 +38,8 @@ export function parseBoqNumber(raw) {
   if (!s || s === '-' || s === '—' || /^[-.]+$/.test(s)) return null;
   // Parentheses negative
   if (/^\(.*\)$/.test(s)) s = `-${s.slice(1, -1)}`;
+  // Trailing footnote marker on formatted numeric cells (e.g. "13*", "930*")
+  if (/^-?\d+(\.\d+)?\*+$/.test(s)) s = s.replace(/\*+$/, '');
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
 }
@@ -50,7 +52,20 @@ function truncateGrid(grid) {
   // Drop trailing all-empty rows
   let end = rows.length;
   while (end > 0 && rows[end - 1].every((c) => !c)) end -= 1;
-  return rows.slice(0, end);
+  const trimmedRows = rows.slice(0, end);
+  // Drop trailing all-empty columns (Excel styling often inflates empty Col 9..Col 22)
+  let maxCol = -1;
+  for (let r = 0; r < trimmedRows.length; r += 1) {
+    const row = trimmedRows[r];
+    for (let c = row.length - 1; c > maxCol; c -= 1) {
+      if (row[c]) {
+        maxCol = c;
+        break;
+      }
+    }
+  }
+  if (maxCol < 0) return [];
+  return trimmedRows.map((row) => row.slice(0, maxCol + 1));
 }
 
 function sheetToGrid(ws) {

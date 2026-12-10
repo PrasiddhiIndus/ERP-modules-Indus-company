@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { ListOrdered, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../../../contexts/AuthContext';
 import { normalizeAppRole, ROLES } from '../../../../config/roles';
 import { downloadBlob, exportNodeToPdfBlob } from '../../../../lib/exportNodeToPdf';
@@ -21,11 +21,13 @@ import {
   formatMoneyIn,
   headingColumnTotal,
   isGroup,
+  itemDepth,
   lineAmount,
   moveRowKeyboard,
   normalizeType,
   nudgeMakeBefore,
   numberOf,
+  organizeMakerRows,
   rowTotal,
   validateForSent,
 } from './quotationMakerModel';
@@ -686,6 +688,19 @@ export default function QuotationMaker() {
           </button>
           <button
             type="button"
+            className="qm-btn"
+            disabled={readOnly || rows.length === 0}
+            onClick={() => {
+              setRows((prev) => organizeMakerRows(prev));
+              setDirty(true);
+            }}
+            title="Group items under their headings/parents and recount serial numbers cleanly without gaps"
+          >
+            <ListOrdered className="h-3.5 w-3.5 inline mr-1" />
+            Organize &amp; Renumber
+          </button>
+          <button
+            type="button"
             className="qm-btn good"
             disabled={readOnly}
             onClick={() => setBoqImportOpen(true)}
@@ -1142,6 +1157,7 @@ function EditorRow({
 
   const no = numberOf(rows, r);
   const group = isGroup(rows, r);
+  const depth = itemDepth(rows, r);
   const blankBox = (key, extraClass = '') => (
     <td key={key} className={`${colClass(key)} ${extraClass}`.trim()}>
       <input className="qm-cell c qm-blank" value="" disabled readOnly tabIndex={-1} aria-hidden />
@@ -1156,6 +1172,7 @@ function EditorRow({
             return (
               <td key={key} className={`${colClass(key)} qm-no`}>
                 {grip}
+                {no ? <span className="qm-sr-label">{no}</span> : null}
               </td>
             );
           }
@@ -1211,6 +1228,7 @@ function EditorRow({
           <td key={key} className={colClass(key)}>
             <AutoGrowCell
               className={r.parent_row_id ? 'ind' : ''}
+              style={depth > 1 ? { paddingLeft: `${Math.min(48, 12 + depth * 12)}px` } : undefined}
               value={r.description}
               disabled={readOnly}
               placeholder={r.parent_row_id ? 'Part description' : 'Item description'}
