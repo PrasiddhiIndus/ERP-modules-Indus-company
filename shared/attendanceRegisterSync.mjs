@@ -301,6 +301,8 @@ export function canPunchSyncOverwriteExisting(existing) {
   if (isRegisterWfhLeaveCompositeMark(markUpper)) return false;
   if (String(existing.mark_remark ?? '').trim()) return false;
   if (!mark && !markSource) return true;
+  // Manual blank override (Admin cleared an auto WO/NH·PH): allow punch to fill Present.
+  if (isManualMarkSource(markSource) && !markNorm) return true;
   if (isManualMarkSource(markSource)) return false;
   if (REGISTER_HALF_DAY_COMPOSITE_MARKS.has(markUpper)) return false;
   if (isLeaveMarkSource(markSource, leaveRequestId)) return false;

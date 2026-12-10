@@ -406,16 +406,20 @@ export function itemSiblings(rows, parentRowId) {
 }
 
 /**
- * Sr No. — pure, recalculated from rows order after any reorder.
+ * Sr No. — returns approved/retained BOQ serial when present, otherwise recalculates
+ * from rows order:
  *
- * - Heading / heading total → ''
+ * - Heading / heading total → '' (unless heading retains an approved section code like 'A')
  * - Item under a heading, or top-level item → 1, 2, 3… (restarts per parent;
  *   top-level items are separate from each heading’s children)
  * - Part under an item → parentLabel + '.' + letter (1.a, 1.b…; letters restart per item)
  * - Part under a part → parentLabel + '.' + n (1.a.1, 1.a.2…; numbers restart per part)
  */
 export function numberOf(rows, r) {
-  if (!r || r.row_type === 'heading' || r.row_type === 'heading_total') return '';
+  if (!r || r.row_type === 'heading_total') return '';
+  const retained = String(r.approved_sr ?? r.source_sr ?? '').trim();
+  if (retained) return retained;
+  if (r.row_type === 'heading') return '';
   if (r.row_type !== 'item') return '';
 
   const parent = r.parent_row_id ? byId(rows, r.parent_row_id) : null;
@@ -443,6 +447,19 @@ export function numberOf(rows, r) {
   }
 
   return '';
+}
+
+/** Nesting depth among item ancestors (0 = top-level or direct child of heading). */
+export function itemDepth(rows, r) {
+  let depth = 0;
+  let cur = r;
+  for (let g = 0; g < 6 && cur?.parent_row_id; g += 1) {
+    const p = byId(rows, cur.parent_row_id);
+    if (!p || p.row_type !== 'item') break;
+    depth += 1;
+    cur = p;
+  }
+  return depth;
 }
 
 export function validateForSent(rows) {
@@ -530,7 +547,9 @@ export function dropRow(rows, fromId, targetId, after) {
     }
   }
 
-  const moved = block.map((b, i) => (i === 0 ? { ...b, parent_row_id: parent } : b));
+  const moved = block.map((b, i) =>
+    i === 0 ? { ...b, parent_row_id: parent, approved_sr: undefined, source_sr: undefined } : b
+  );
   next.splice(ti, 0, ...moved);
   return next;
 }
@@ -588,13 +607,13 @@ export function applyRowAction(rows, id, act) {
     if (groupId === r.id) return rows;
     if (r.row_type === 'heading') return rows;
     next.splice(i, 1);
-    const moved = { ...r, parent_row_id: groupId };
+    const moved = { ...r, parent_row_id: groupId, approved_sr: undefined, source_sr: undefined };
     const gi = next.findIndex((x) => x.id === groupId);
     return insertAfterGroup(next, gi, groupId, moved);
   }
 
   if (act === 'out') {
-    next[i] = { ...r, parent_row_id: null };
+    next[i] = { ...r, parent_row_id: null, approved_sr: undefined, source_sr: undefined };
     return next;
   }
 
@@ -628,6 +647,99 @@ export function addTopLevelRow(rows, rowType) {
 
 export function rewriteSortOrders(rows) {
   return (rows || []).map((r, i) => ({ ...r, sort_order: i }));
+}
+
+function toMakerAlphaCode(index) {
+  let n = Math.max(1, Number(index) || 1);
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+/**
+ * Automatically organize Quotation Maker rows into clean parent-child tree order
+ * and recount every heading/item/part sequentially so any deleted/gapped serials close.
+ * Preserves commercial values (qty, rates, make, remarks, descriptions).
+ */
+export function organizeMakerRows(rows) {
+  const list = rows || [];
+  if (!list.length) return list;
+
+  const idSet = new Set(list.map((r) => r.id));
+  const sanitized = list.map((r) => ({
+    ...r,
+    parent_row_id:
+      r.parent_row_id && r.parent_row_id !== r.id && idSet.has(r.parent_row_id)
+        ? r.parent_row_id
+        : null,
+  }));
+
+  const childrenByParent = new Map();
+  const topLevel = [];
+  sanitized.forEach((r) => {
+    if (r.parent_row_id) {
+      const arr = childrenByParent.get(r.parent_row_id) || [];
+      arr.push(r);
+      childrenByParent.set(r.parent_row_id, arr);
+    } else {
+      topLevel.push(r);
+    }
+  });
+
+  const ordered = [];
+  const visited = new Set();
+  const visit = (row) => {
+    if (!row || visited.has(row.id)) return;
+    visited.add(row.id);
+    ordered.push(row);
+    (childrenByParent.get(row.id) || []).forEach(visit);
+  };
+  topLevel.forEach(visit);
+  sanitized.forEach((r) => {
+    if (!visited.has(r.id)) ordered.push(r);
+  });
+
+  // Preserve section letter codes (A, B, C...) on headings only if headings already use section letters
+  const headings = ordered.filter((r) => r.row_type === 'heading');
+  const hasLetterHeadings = headings.some((h) =>
+    /^[A-Z]+$/i.test(String(h.approved_sr ?? h.source_sr ?? '').trim())
+  );
+  let headingCounter = 0;
+
+  const renumbered = ordered.map((r) => {
+    if (r.row_type === 'heading') {
+      headingCounter += 1;
+      const nextCode = hasLetterHeadings ? toMakerAlphaCode(headingCounter) : undefined;
+      return {
+        ...r,
+        approved_sr: nextCode,
+        source_sr: nextCode,
+        boq_source_meta: r.boq_source_meta
+          ? { ...r.boq_source_meta, approvedSr: nextCode || '' }
+          : r.boq_source_meta,
+      };
+    }
+    return {
+      ...r,
+      approved_sr: undefined,
+      source_sr: undefined,
+    };
+  });
+
+  const withMeta = renumbered.map((r) => {
+    if (r.row_type !== 'item' || !r.boq_source_meta) return r;
+    const computedSr = numberOf(renumbered, r);
+    return {
+      ...r,
+      boq_source_meta: { ...r.boq_source_meta, approvedSr: computedSr },
+    };
+  });
+
+  return rewriteSortOrders(withMeta);
 }
 
 /** Bajaj-style acceptance fixture (subset) — totals for full PDF are tested separately. */

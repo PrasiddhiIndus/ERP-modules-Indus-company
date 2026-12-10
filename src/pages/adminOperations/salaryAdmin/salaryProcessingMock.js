@@ -799,7 +799,8 @@ export async function mockSaveMonthRunEdits(runId, editedLines) {
   const lines = editedLines.map((raw) => {
     const prev = existingById[raw.id] || raw;
     if (salaryLineLocked(prev) || salaryLineLocked(raw)) return prev;
-    const next = recomputeLineFromEdits(raw, run.month_days);
+    const working = resolveSalaryMonthWorkingDays(run.pay_year, run.pay_month, run.month_days);
+    const next = recomputeLineFromEdits(raw, working);
     return {
       ...next,
       line_revision_no: revisionNo,
@@ -807,6 +808,7 @@ export async function mockSaveMonthRunEdits(runId, editedLines) {
     };
   });
   const totals = sumLines(lines);
+  const workingDays = resolveSalaryMonthWorkingDays(run.pay_year, run.pay_month, run.month_days);
   const summary_json = applyRevisionToRunSheet(run.summary_json || {}, {
     year: run.pay_year,
     month: run.pay_month,
@@ -814,6 +816,7 @@ export async function mockSaveMonthRunEdits(runId, editedLines) {
   });
   Object.assign(run, {
     revision_no: revisionNo,
+    month_days: workingDays,
     ...totals,
     updated_at: new Date().toISOString(),
     summary_json,

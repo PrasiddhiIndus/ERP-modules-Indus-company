@@ -16,6 +16,7 @@ import {
   buildMonthlyRegisterGrid,
   buildRegisterEmployeeList,
   canGapFillApprovedLeaveOverlayDay,
+  canLeaveSandwichApplyToExisting,
   canPunchFillCompOffDay,
   computeEmployeeRegisterSummary,
   finalizeRegisterMarksAndRemarks,
@@ -510,7 +511,7 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
     expect(merged['9694'][8]).toBe('PL');
   });
 
-  it('approved leave replaces a manual weekoff', () => {
+  it('manual weekoff is not replaced by approved leave (override scope)', () => {
     const registerRows = [
       {
         employee_code: '101',
@@ -525,7 +526,7 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
       { '101': { 12: 'SL' } },
       { monthKey, registerRows }
     );
-    expect(merged['101'][12]).toBe('SL');
+    expect(merged['101'][12]).toBe('WO');
   });
 
   it('keeps punch-derived HD from register even with stale leave_request_id', () => {
@@ -546,7 +547,7 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
     expect(merged['101'][10]).toBe('HD');
   });
 
-  it('approved leave overlays manual HD (Indus One half-day leave wins)', () => {
+  it('manual HD is not overwritten by approved leave (override scope)', () => {
     const registerRows = [
       {
         employee_code: '101',
@@ -561,7 +562,7 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
       { '101': { 10: 'P/CL' } },
       { monthKey, registerRows }
     );
-    expect(merged['101'][10]).toBe('P/CL');
+    expect(merged['101'][10]).toBe('HD');
   });
 
   it('approved leave overlays punch HD when Indus One half-day leave is approved', () => {
@@ -598,7 +599,7 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
     }
   });
 
-  it('promotes Indus One CL over Admin HD to P/CL when punch exists', () => {
+  it('keeps manual HD when Indus One CL is approved even if a punch exists', () => {
     const registerRows = [
       {
         employee_code: '101',
@@ -613,23 +614,23 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
       { '101': { 10: 'CL' } },
       { monthKey, registerRows, punches: [{ empCode: '101', punchDate: '2026-07-10' }] }
     );
-    expect(merged['101'][10]).toBe('P/CL');
+    expect(merged['101'][10]).toBe('HD');
   });
 
-  it('promotes Indus One CL over Admin HD to P/CL even without punch keys', () => {
+  it('promotes Indus One CL over punch-sourced HD to P/CL (non-manual unchanged)', () => {
     const registerRows = [
       {
         employee_code: '101',
         register_date: '2026-07-10',
         mark: 'HD',
-        mark_source: 'manual',
+        mark_source: 'punch',
         leave_request_id: null,
       },
     ];
     const merged = mergeApprovedLeaveMarksIntoManualMarks(
       { '101': { 10: 'HD' } },
       { '101': { 10: 'CL' } },
-      { monthKey, registerRows }
+      { monthKey, registerRows, punches: [{ empCode: '101', punchDate: '2026-07-10' }] }
     );
     expect(merged['101'][10]).toBe('P/CL');
   });
@@ -657,7 +658,7 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
     expect(merged['101'][10]).toBe('P/CL');
   });
 
-  it('manual stamp does not overwrite Indus One leave overlay', () => {
+  it('manual stamp wins over Indus One leave overlay (override scope)', () => {
     const marks = applyManualRegisterRowsToMarks(
       { '101': { 10: 'P/CL' } },
       [
@@ -669,10 +670,10 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
         },
       ]
     );
-    expect(marks['101'][10]).toBe('P/CL');
+    expect(marks['101'][10]).toBe('HD');
   });
 
-  it('finalize path keeps leave over saved manual HD', () => {
+  it('finalize path keeps saved manual HD over leave overlay', () => {
     const registerRows = [
       {
         employee_code: '101',
@@ -694,7 +695,8 @@ describe('mergeApprovedLeaveMarksIntoManualMarks', () => {
       registerRows,
       monthKey,
     });
-    expect(finalized.marks['101'][10]).toBe('P/CL');
+    expect(afterLeave['101'][10]).toBe('HD');
+    expect(finalized.marks['101'][10]).toBe('HD');
   });
 
   it('splits composite marks into present and leave display parts', () => {
@@ -1023,6 +1025,73 @@ describe('manual register mark priority', () => {
       [{ employee_code: '101', register_date: '2026-08-03', mark: 'P', mark_source: 'manual' }]
     );
     expect(marks['101'][3]).toBe('P');
+  });
+
+  it('leave overlay does not overwrite manual WO / P(OD) / leave / HD across employees', () => {
+    const registerRows = [
+      { employee_code: '101', register_date: '2026-07-05', mark: 'WO', mark_source: 'manual' },
+      { employee_code: '202', register_date: '2026-07-06', mark: 'P(OD)', mark_source: 'manual' },
+      { employee_code: '303', register_date: '2026-07-07', mark: 'PL', mark_source: 'manual' },
+      { employee_code: '404', register_date: '2026-07-08', mark: 'HD', mark_source: 'manual' },
+      // auto WO still accepts sandwich/leave overlay
+      { employee_code: '505', register_date: '2026-07-12', mark: 'WO', mark_source: 'auto_wo' },
+    ];
+    const merged = mergeApprovedLeaveMarksIntoManualMarks(
+      {
+        '101': { 5: 'WO' },
+        '202': { 6: 'P(OD)' },
+        '303': { 7: 'PL' },
+        '404': { 8: 'HD' },
+        '505': { 12: 'WO' },
+      },
+      {
+        '101': { 5: 'SL' },
+        '202': { 6: 'CL' },
+        '303': { 7: 'CL' },
+        '404': { 8: 'P/CL' },
+        '505': { 12: 'SL' },
+      },
+      { monthKey: '2026-07', registerRows }
+    );
+    expect(merged['101'][5]).toBe('WO');
+    expect(merged['202'][6]).toBe('P(OD)');
+    expect(merged['303'][7]).toBe('PL');
+    expect(merged['404'][8]).toBe('HD');
+    expect(merged['505'][12]).toBe('SL');
+  });
+
+  it('does not change punch-sourced P when leave overlays a non-manual day', () => {
+    const punches = [{ empCode: '101', punchDate: '2026-07-10' }];
+    const registerRows = [
+      {
+        employee_code: '101',
+        register_date: '2026-07-10',
+        mark: 'P',
+        mark_source: 'punch',
+      },
+    ];
+    const merged = mergeApprovedLeaveMarksIntoManualMarks(
+      { '101': { 10: 'P' } },
+      { '101': { 10: 'PL' } },
+      { monthKey: '2026-07', punches, registerRows }
+    );
+    // Existing punch+leave compose rule unchanged (not a manual cell).
+    expect(merged['101'][10]).toBe('P/PL');
+  });
+
+  it('sandwich sync still refuses manual WO cells', () => {
+    expect(
+      canLeaveSandwichApplyToExisting({
+        mark: 'WO',
+        mark_source: 'manual',
+      })
+    ).toBe(false);
+    expect(
+      canLeaveSandwichApplyToExisting({
+        mark: 'WO',
+        mark_source: 'auto_wo',
+      })
+    ).toBe(true);
   });
 });
 

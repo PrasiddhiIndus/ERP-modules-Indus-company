@@ -35,9 +35,10 @@ import {
   emptyPreviewLineFromEmployee,
   findSavedMonthLine,
   decorateScopeLine,
-  workingDaysMonToSat,
+  resolveSalaryMonthWorkingDays,
   calendarDaysInMonth,
   resolveLineWorkingDays,
+  usesFullCalendarSalaryBasis,
   presentDaysExceedWorkingDays,
   getRunSheetNo,
   getMonthHoldIds,
@@ -439,10 +440,22 @@ function OverviewProcessTable({
   );
 }
 
+function presentDaysBasisTitle(line, lineWorking, { consultantDays = 0, blankIsFull = false } = {}) {
+  if (consultantDays > 0) {
+    return `Consultant paid days (enter manually). Full monthly amount when paid days are ${lineWorking} or more. Below that, amount = full × paid days ÷ ${lineWorking}.`;
+  }
+  if (usesFullCalendarSalaryBasis(line)) {
+    return `Present days for salary. Basis ${lineWorking} calendar days this month (Dahej / full-month staff — no Sunday or Saturday lock; amount = full × P.Days ÷ ${lineWorking}).${blankIsFull ? " Blank = full month." : ""}`;
+  }
+  return `Present days for salary. Basis ${lineWorking} working days (Sundays off; 3rd Saturday paid; amount = full × P.Days ÷ ${lineWorking}).${blankIsFull ? " Blank = full month." : ""}`;
+}
+
 function EmployeeSalaryDetailPage({
   line,
   monthLabelText,
   monthDays,
+  payYear = null,
+  payMonth = null,
   onBack,
   onUpdate,
   onSave,
@@ -452,6 +465,7 @@ function EmployeeSalaryDetailPage({
 }) {
   if (!line) return null;
   const locked = Boolean(readOnly || lineIsSalaryLocked(line));
+  const lineWorking = resolveLineWorkingDays(line, monthDays, payYear, payMonth);
   const patch = (p) => {
     if (locked || salaryFiguresHidden()) return;
     onUpdate(line.id, p);
@@ -542,7 +556,7 @@ function EmployeeSalaryDetailPage({
               ) : null}
             </p>
             <p className="text-[11px] text-slate-500 mt-1">
-              Salary for {monthLabelText} · {monthDays} days
+              Salary for {monthLabelText} · {lineWorking} day basis
             </p>
             {locked ? (
               <p className="text-[11px] text-emerald-800 mt-1">
@@ -665,11 +679,11 @@ function EmployeeSalaryDetailPage({
                 type="number"
                 step="0.5"
                 min={0}
-                max={resolveLineWorkingDays(line, monthDays)}
+                max={lineWorking}
                 className={`${detailInput} max-w-none`}
                 value={line.present_days ?? ""}
                 placeholder="—"
-                title={`Present days. Basis ${resolveLineWorkingDays(line, monthDays)} working days for this employee.`}
+                title={presentDaysBasisTitle(line, lineWorking)}
                 onChange={(e) => patch({ present_days: e.target.value })}
                 disabled={locked}
                 readOnly={locked}
@@ -686,7 +700,7 @@ function EmployeeSalaryDetailPage({
               />
             </ProfileFact>
             <ProfileFact label="Month days">
-              <span className="tabular-nums">{resolveLineWorkingDays(line, monthDays)}</span>
+              <span className="tabular-nums">{lineWorking}</span>
             </ProfileFact>
           </div>
           <p className="text-[11px] text-slate-500 mt-4">
@@ -945,6 +959,8 @@ function ScopeSalarySheetTable({
   lines,
   loading,
   workingDays,
+  payYear = null,
+  payMonth = null,
   emptyHint,
   onUpdateLine,
   onOpenEmployee,
@@ -1027,7 +1043,7 @@ function ScopeSalarySheetTable({
               const checked = selectedIds.some((id) => String(id) === empKey);
               const rowLocked = lineIsSalaryLocked(line);
               const rowReadOnly = readOnly || rowLocked;
-              const lineWorking = resolveLineWorkingDays(line, workingDays);
+              const lineWorking = resolveLineWorkingDays(line, workingDays, payYear, payMonth);
               const consultantDays = Number(
                 line.consultant_p_days ??
                   line.computed_json?.consultant_p_days ??
@@ -1144,11 +1160,10 @@ function ScopeSalarySheetTable({
                       className={numIn}
                       value={line.present_days ?? ""}
                       placeholder="—"
-                      title={
-                        consultantDays > 0
-                          ? `Paid days. Full monthly amount when paid days are ${consultantDays} or more. Below that, amount = full × paid days ÷ ${consultantDays}.`
-                          : `Present days for salary. Basis ${lineWorking} working days (amount = full × P.Days ÷ ${lineWorking}).`
-                      }
+                      title={presentDaysBasisTitle(line, lineWorking, {
+                        consultantDays,
+                        blankIsFull: true,
+                      })}
                       onChange={(e) => onUpdateLine(line.id, { present_days: e.target.value })}
                     />
                   )}
@@ -1309,6 +1324,8 @@ function VoucherSheetTable({
   lines,
   loading,
   workingDays,
+  payYear = null,
+  payMonth = null,
   emptyHint,
   selectedIds = [],
   onToggleSelect,
@@ -1375,7 +1392,7 @@ function VoucherSheetTable({
               const payablePreview = prorateVoucherByPresentDays(
                 fixed,
                 line.present_days,
-                resolveLineWorkingDays(line, workingDays)
+                resolveLineWorkingDays(line, workingDays, payYear, payMonth)
               );
               const processed = Boolean(
                 line.voucher_processed ??
@@ -1506,7 +1523,12 @@ function mergeScopePlaceholders(employeesForSheet, { prev, savedMonthLines, mont
       return decorateScopeLine(
         {
           ...prevRow,
-          total_days: resolveLineWorkingDays(prevRow, monthDays),
+          total_days: resolveLineWorkingDays(
+            { ...prevRow, pay_month_key: payKey },
+            monthDays,
+            Number(payKey.slice(0, 4)) || null,
+            Number(payKey.slice(5, 7)) || null
+          ),
           pay_month_key: payKey,
           present_days: prevRow.present_days,
         },
@@ -1533,7 +1555,12 @@ function mergeScopePlaceholders(employeesForSheet, { prev, savedMonthLines, mont
     }
     return decorateScopeLine(
       {
-        ...emptyPreviewLineFromEmployee(e, monthDays),
+        ...emptyPreviewLineFromEmployee(
+          e,
+          monthDays,
+          Number(payKey.slice(0, 4)) || null,
+          Number(payKey.slice(5, 7)) || null
+        ),
         pay_month_key: payKey,
         present_days: sameMonth ? prevRow.present_days : null,
       },
@@ -1571,7 +1598,7 @@ export default function SalaryProcessing() {
   const now = previousPayYearMonth();
   const [year, setYear] = useState(now.year);
   const [month, setMonth] = useState(now.month);
-  const [monthDays, setMonthDays] = useState(() => workingDaysMonToSat(now.year, now.month));
+  const [monthDays, setMonthDays] = useState(() => resolveSalaryMonthWorkingDays(now.year, now.month));
   const [tableSearch, setTableSearch] = useState("");
   const [exporting, setExporting] = useState(false);
   const [viewTab, setViewTab] = useState("all");
@@ -2069,7 +2096,7 @@ export default function SalaryProcessing() {
   }, [year, month, viewTab]);
 
   useEffect(() => {
-    const next = workingDaysMonToSat(year, month);
+    const next = resolveSalaryMonthWorkingDays(year, month);
     setMonthDays((prev) => (Number(prev) === next ? prev : next));
   }, [year, month]);
 
@@ -2148,6 +2175,8 @@ export default function SalaryProcessing() {
           if (lineIsSalaryLocked(row)) return row;
           return recomputeLineFromEdits({ ...row, ...patch }, monthDays, {
             keepPt: Object.prototype.hasOwnProperty.call(patch, "pt_amount"),
+            year,
+            month,
           });
         })
       );
@@ -2155,7 +2184,7 @@ export default function SalaryProcessing() {
         setDetailDirty(true);
       }
     },
-    [monthDays, detailLineId]
+    [monthDays, detailLineId, year, month]
   );
 
   const detailLine = useMemo(
@@ -2277,15 +2306,16 @@ export default function SalaryProcessing() {
         return;
       }
       setDetailSaving(true);
+      const lineWorking = resolveLineWorkingDays(line, monthDays, year, month);
       if (presentDaysExceedWorkingDays(line, monthDays)) {
         toast.error(
-          `Cannot save. P.Days (${line.present_days}) are greater than working days (${monthDays}). Correct them first.`
+          `Cannot save. P.Days (${line.present_days}) are greater than working days (${lineWorking}). Correct them first.`
         );
         return;
       }
       try {
         const key = monthKey(year, month);
-        const recomputed = recomputeLineFromEdits(line, monthDays);
+        const recomputed = recomputeLineFromEdits(line, monthDays, { year, month });
         saveScopeLineDraft(key, recomputed.employee_master_id, recomputed);
         setScopeLines((prev) =>
           prev.map((row) => (row.id === line.id ? { ...recomputed, id: row.id } : row))
@@ -2341,12 +2371,22 @@ export default function SalaryProcessing() {
     try {
       const { run: r, lines: ls } = await api.getWithLines(runId);
       if (!r) throw new Error("Salary sheet not found.");
+      const working = resolveSalaryMonthWorkingDays(r.pay_year, r.pay_month);
       setRun(r);
-      setLines(ls || []);
-      setDirty(false);
+      // Always use this pay month’s payable working days (Sundays off; 3rd Sat
+      // paid), never a stale stored 25/26/30 — then recompute so amounts match.
+      const nextLines = (ls || []).map((line) =>
+        recomputeLineFromEdits(
+          { ...line, pay_month_key: line.pay_month_key || monthKey(r.pay_year, r.pay_month) },
+          working,
+          { year: r.pay_year, month: r.pay_month }
+        )
+      );
+      setLines(nextLines);
+      setMonthDays(working);
+      setDirty(Number(r.month_days) !== working);
       setQ("");
       setEditorOpen(true);
-      setMonthDays(workingDaysMonToSat(r.pay_year, r.pay_month));
     } catch (err) {
       console.error(err);
       toast.error(err?.message || "Could not open salary sheet.");
@@ -2477,24 +2517,33 @@ export default function SalaryProcessing() {
   const updateLine = useCallback(
     (id, patch) => {
       if (salaryFiguresHidden()) return;
+      const working = resolveSalaryMonthWorkingDays(
+        run?.pay_year ?? year,
+        run?.pay_month ?? month
+      );
       setLines((prev) =>
         prev.map((row) => {
           if (row.id !== id) return row;
-          return recomputeLineFromEdits({ ...row, ...patch }, run?.month_days || monthDays, {
+          return recomputeLineFromEdits({ ...row, ...patch }, working, {
             keepPt: Object.prototype.hasOwnProperty.call(patch, "pt_amount"),
+            year: run?.pay_year ?? year,
+            month: run?.pay_month ?? month,
           });
         })
       );
       setDirty(true);
     },
-    [run?.month_days, monthDays]
+    [run?.pay_year, run?.pay_month, year, month]
   );
 
   const handleSave = useCallback(async () => {
     if (salaryFiguresHidden()) return;
     if (!run?.id) return;
     setSaving(true);
-    const working = run.month_days || monthDays;
+    const working = resolveSalaryMonthWorkingDays(
+      run?.pay_year ?? year,
+      run?.pay_month ?? month
+    );
     const overPresent = (lines || []).filter((line) => presentDaysExceedWorkingDays(line, working));
     if (overPresent.length) {
       toast.error(
@@ -2518,7 +2567,7 @@ export default function SalaryProcessing() {
     } finally {
       setSaving(false);
     }
-  }, [run?.id, run?.month_days, monthDays, lines]);
+  }, [run?.id, run?.pay_year, run?.pay_month, year, month, lines]);
   const monthLocked = monthRunLocked(candidates.existingRun);
   const canLockMonth = !USE_MOCK_SALARY_PROCESSING && Boolean(candidates.existingRun?.id);
   const monthLockedAt = candidates.existingRun?.locked_at
@@ -2669,6 +2718,8 @@ export default function SalaryProcessing() {
         line={detailLine}
         monthLabelText={monthLabel(year, month)}
         monthDays={monthDays}
+        payYear={year}
+        payMonth={month}
         onBack={() => {
           setDetailLineId(null);
           setDetailDirty(false);
@@ -2692,7 +2743,9 @@ export default function SalaryProcessing() {
             <>
               <span className="font-mono text-[11px] text-slate-600">{getRunSheetNo(run)}</span>
               <span className="mx-1.5 text-slate-300">·</span>
-              {run.employee_count} emps · {run.month_days} days · Net {formatINRPlain(run.total_net)}
+              {run.employee_count} emps ·{" "}
+              {resolveSalaryMonthWorkingDays(run.pay_year, run.pay_month)} working days · Net{" "}
+              {formatINRPlain(run.total_net)}
             </>
           }
         >
@@ -2759,8 +2812,14 @@ export default function SalaryProcessing() {
             </thead>
             <tbody>
               {filteredLines.map((line, idx) => {
-                const lineWorking = resolveLineWorkingDays(line, run?.month_days || monthDays);
-                const daysOver = presentDaysExceedWorkingDays(line, run?.month_days || monthDays);
+                const sheetWorking = resolveSalaryMonthWorkingDays(
+                  run?.pay_year ?? year,
+                  run?.pay_month ?? month
+                );
+                const payY = run?.pay_year ?? year;
+                const payM = run?.pay_month ?? month;
+                const lineWorking = resolveLineWorkingDays(line, sheetWorking, payY, payM);
+                const daysOver = presentDaysExceedWorkingDays(line, sheetWorking);
                 return (
                 <tr
                   key={line.id}
@@ -2829,11 +2888,11 @@ export default function SalaryProcessing() {
                       type="number"
                       step="0.5"
                       min={0}
-                      max={monthDays}
+                      max={lineWorking}
                       className={numIn}
                       value={line.present_days ?? ""}
                       placeholder="—"
-                      title={`Monday–Saturday present and paid leave. Sundays excluded; max ${monthDays}.`}
+                      title={presentDaysBasisTitle(line, lineWorking)}
                       onChange={(e) => updateLine(line.id, { present_days: e.target.value })}
                     />
                   </td>
@@ -3019,7 +3078,7 @@ export default function SalaryProcessing() {
       <PageTaskHeader
         className="mb-0"
         title="Salary Processing"
-        subtitle="Build monthly salary sheets from Employee Master. Enter Working days (e.g. 27 or 31) — salary = full × P.Days ÷ Working days. Dahej day-31 staff (8962, FTC-66, V-00002) always use a 31-day basis."
+        subtitle="Build monthly salary sheets from Employee Master. Working days = calendar days in the pay month excluding Sundays (3rd Saturday is paid). Salary = full × P.Days ÷ Working days. Consultants and Dahej use the month’s full calendar days (Nov → 30, Dec → 31) with no Sunday/Saturday lock."
       >
         <button
           type="button"
@@ -3062,10 +3121,13 @@ export default function SalaryProcessing() {
         On Generate Payslip, create payslips for processed staff, filter by department or
         individual, revise amounts (new revision + history), and preview slips.
         Open a row to view the salary form — locked records are view only.
-        Working days defaults to Monday–Saturday (26/27; February 24). You can raise it up to
-        calendar days (e.g. 31) so Present ÷ Working days matches the month. Three Dahej
-        staff (8962, FTC-66, V-00002) always calculate on a 31-day basis — if they work 30,
-        pay is 30/31 of monthly CTC. P.Days above that basis block processing until corrected.
+        Working days are calculated from the selected pay month: calendar days minus Sundays
+        only (3rd Saturday is paid), so Nov and Dec differ by month length — not a fixed 25.
+        Consultants and Dahej department use the month’s full calendar days (Nov → 30, Dec → 31) —
+        they work almost every day, so Sundays and Saturdays are not locked off. Salary uses
+        Present ÷ that day basis. Non-consultant P.Days come from the attendance register;
+        leave blank to pay the full month. Consultants enter P.Days. P.Days above the basis
+        block processing until corrected.
       </CollapsibleHelp>
 
       <SectionCard
@@ -3214,20 +3276,14 @@ export default function SalaryProcessing() {
               <span className="block">Working days</span>
               <input
                 type="number"
-                min={1}
-                max={calendarDaysInMonth(year, month)}
-                className={`${selectIn} w-14`}
+                className={`${selectIn} w-14 bg-slate-50 text-slate-700`}
                 value={monthDays}
-                title="Working days for salary (default Mon–Sat). Enter 27 or 31 — amounts use Present ÷ Working days. Max is calendar days in the month."
-                onChange={(e) => {
-                  const calendar = calendarDaysInMonth(year, month);
-                  const fallback = workingDaysMonToSat(year, month);
-                  const n = Number(e.target.value);
-                  setMonthDays(
-                    Number.isFinite(n) && n > 0 ? Math.min(Math.max(1, n), calendar) : fallback
-                  );
-                }}
+                readOnly
+                title={`${monthLabel(year, month)} has ${calendarDaysInMonth(year, month)} calendar days (not a fixed 25/31). Working days = ${monthDays} after removing Sundays (3rd Saturday paid). Salary = full × P.Days ÷ ${monthDays}. Consultants / Dahej use full calendar days.`}
               />
+              <span className="block normal-case tracking-normal text-[10px] text-slate-400 mt-0.5 tabular-nums">
+                {calendarDaysInMonth(year, month)} calendar · −Sun · 3rd Sat paid
+              </span>
             </label>
             <div className="relative pb-0.5">
               <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
@@ -3280,6 +3336,8 @@ export default function SalaryProcessing() {
               lines={visibleScopeLines}
               loading={candidatesLoading || scopeLinesLoading}
               workingDays={monthDays}
+              payYear={year}
+              payMonth={month}
               emptyHint={
                 tableSearch.trim()
                   ? "No voucher employees match this search."
@@ -3297,6 +3355,8 @@ export default function SalaryProcessing() {
               lines={visibleScopeLines}
               loading={candidatesLoading || scopeLinesLoading}
               workingDays={monthDays}
+              payYear={year}
+              payMonth={month}
               emptyHint={
                 viewTab === "held"
                   ? "No employees on hold. Select staff and click Hold selected."

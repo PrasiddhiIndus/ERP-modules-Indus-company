@@ -53,6 +53,7 @@ function parseMakerOptions(raw) {
     show_make: Boolean(opts.show_make),
     show_remarks: Boolean(opts.show_remarks),
     make_column_before: opts.make_column_before || 'unit',
+    boq_rows_meta: opts.boq_rows_meta && typeof opts.boq_rows_meta === 'object' ? opts.boq_rows_meta : null,
   };
 }
 
@@ -112,9 +113,24 @@ export async function reserveQuotationNo({ branchCode = 'SRE', clientCompany, of
   return { offerNo, jobNo: seq.jobNo, clientCode, fiscalYear: seq.fiscalYear, sequenceTag: seq.sequenceTag };
 }
 
-function headerPayload(form, totals, { userId } = {}) {
+function buildBoqRowsMeta(rows) {
+  const meta = {};
+  (rows || []).forEach((r, idx) => {
+    if (r.source_sr || r.approved_sr || r.boq_source_meta) {
+      meta[String(idx)] = {
+        source_sr: r.source_sr || '',
+        approved_sr: r.approved_sr || '',
+        boq_source_meta: r.boq_source_meta || null,
+      };
+    }
+  });
+  return Object.keys(meta).length ? meta : undefined;
+}
+
+function headerPayload(form, totals, { userId, rows = [] } = {}) {
   const type = normalizeType(form.quotation_type);
   const status = form.maker_status || 'draft';
+  const boqRowsMeta = buildBoqRowsMeta(rows);
   return {
     offer_no: String(form.quotation_no || '').trim() || null,
     offer_date: normalizeToIsoDate(form.quote_date) || null,
@@ -152,6 +168,7 @@ function headerPayload(form, totals, { userId } = {}) {
       show_make: Boolean(form.show_make),
       show_remarks: Boolean(form.show_remarks),
       make_column_before: form.make_column_before || 'unit',
+      ...(boqRowsMeta ? { boq_rows_meta: boqRowsMeta } : {}),
     },
     updated_at: new Date().toISOString(),
     ...(userId && !form.id ? { created_by: userId } : {}),
@@ -197,7 +214,19 @@ export async function fetchMakerQuotation(id) {
     .eq('quotation_id', id)
     .order('sort_order', { ascending: true });
   if (rErr) throw rErr;
-  return { form: formFromDb(data), rows: (rowData || []).map(mapRowFromDb) };
+  const form = formFromDb(data);
+  const boqMeta = form.boq_rows_meta || {};
+  const mappedRows = (rowData || []).map((r) => {
+    const mapped = mapRowFromDb(r);
+    const extra = boqMeta[String(mapped.sort_order)];
+    if (extra) {
+      mapped.source_sr = extra.source_sr || '';
+      mapped.approved_sr = extra.approved_sr || '';
+      mapped.boq_source_meta = extra.boq_source_meta || null;
+    }
+    return mapped;
+  });
+  return { form, rows: mappedRows };
 }
 
 export async function fetchMakerList() {
@@ -285,7 +314,7 @@ export async function saveMakerQuotation(form, rows, { userId, actorName, action
   }
 
   const totals = computeTotals(rows, type);
-  const payload = headerPayload(working, totals, { userId });
+  const payload = headerPayload(working, totals, { userId, rows });
 
   let saved;
   if (working.id) {
@@ -304,6 +333,19 @@ export async function saveMakerQuotation(form, rows, { userId, actorName, action
   }
 
   const savedRows = await replaceRows(saved.id, rows);
+  const savedForm = formFromDb(saved);
+  const savedMeta = savedForm.boq_rows_meta || {};
+  const hydratedRows = savedRows.map((r) => {
+    const extra = savedMeta[String(r.sort_order)];
+    return extra
+      ? {
+          ...r,
+          source_sr: extra.source_sr || '',
+          approved_sr: extra.approved_sr || '',
+          boq_source_meta: extra.boq_source_meta || null,
+        }
+      : r;
+  });
   await logMakerAudit({
     quotationId: saved.id,
     action,
@@ -312,7 +354,7 @@ export async function saveMakerQuotation(form, rows, { userId, actorName, action
     actorName,
   });
 
-  return { form: formFromDb(saved), rows: savedRows };
+  return { form: savedForm, rows: hydratedRows };
 }
 
 export async function duplicateMakerQuotation(sourceId, { userId, actorName } = {}) {
