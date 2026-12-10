@@ -9,6 +9,7 @@ import {
   formatMoneyIn,
   headingColumnTotal,
   isGroup,
+  itemDepth,
   lineAmount,
   normalizeType,
   numberOf,
@@ -104,10 +105,11 @@ function PreviewRow({ rows, r, type, colKeys }) {
   }
 
   if (r.row_type === 'heading') {
+    const headingNo = numberOf(rows, r);
     return (
       <tr className="qm-heading" data-pdf-nosplit>
         {colKeys.map((key) => {
-          if (key === 'sr') return <td key={key} className="qm-num-cell" />;
+          if (key === 'sr') return <td key={key} className="qm-num-cell">{headingNo}</td>;
           if (key === 'description') {
             return (
               <td key={key} className="qm-desc-cell">
@@ -130,6 +132,7 @@ function PreviewRow({ rows, r, type, colKeys }) {
 
   const no = numberOf(rows, r);
   const group = isGroup(rows, r);
+  const depth = itemDepth(rows, r);
   const q = Number(r.qty) || 0;
   const cells = colKeys.map((key) => {
     switch (key) {
@@ -143,7 +146,12 @@ function PreviewRow({ rows, r, type, colKeys }) {
         return (
           <td key={key} className={`qm-desc-cell${r.parent_row_id ? ' qm-part' : ''}`}>
             {r.parent_row_id ? (
-              <span className="qm-indent">{r.description}</span>
+              <span
+                className="qm-indent"
+                style={depth > 1 ? { paddingLeft: `${14 * depth}px` } : undefined}
+              >
+                {r.description}
+              </span>
             ) : group ? (
               <b>{r.description}</b>
             ) : (

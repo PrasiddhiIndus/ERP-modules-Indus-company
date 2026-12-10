@@ -56,7 +56,7 @@ export function pettyCashErrorMessage(error, fallback = "Something went wrong. P
 async function fetchAll() {
   const [oh, vd, us] = await Promise.all([
     supabase.from("overhead_category").select("id, name, code, created_at").order("name"),
-    supabase.from("petty_cash_vendor").select("id, name, is_active, created_at").order("name"),
+    supabase.from("petty_cash_vendor").select("id, name, contact_num, is_active, created_at").order("name"),
     supabase.from("overhead_category_usage").select("overhead_category_id, voucher_count, spent_this_month"),
   ]);
   const err = oh.error || vd.error || us.error;
@@ -107,6 +107,12 @@ async function run(promise) {
 
 const cleanName = (name) => String(name || "").replace(/\s+/g, " ").trim();
 
+/** Trim contact number; empty becomes null so the column stays optional. */
+export function cleanContactNum(value) {
+  const s = String(value ?? "").replace(/\s+/g, " ").trim();
+  return s || null;
+}
+
 export function createOverheadCategory(name) {
   return run(supabase.from("overhead_category").insert({ name: cleanName(name) }).select().single());
 }
@@ -132,17 +138,34 @@ export function previewNextOverheadCode(overheads) {
 // Vendors (Overhead & Vendor Master → Paid To dropdown)
 // ---------------------------------------------------------------------------
 
-export function createVendor(name) {
+/** Payload for insert / update of petty_cash_vendor (keeps contact_num optional). */
+export function vendorWritePayload({ name, contactNum, isActive } = {}) {
+  const row = {};
+  if (name !== undefined) row.name = cleanName(name);
+  if (contactNum !== undefined) row.contact_num = cleanContactNum(contactNum);
+  if (isActive !== undefined) row.is_active = Boolean(isActive);
+  return row;
+}
+
+export function createVendor({ name, contactNum } = {}) {
   return run(
-    supabase.from("petty_cash_vendor").insert({ name: cleanName(name), is_active: true }).select().single()
+    supabase
+      .from("petty_cash_vendor")
+      .insert(vendorWritePayload({ name, contactNum, isActive: true }))
+      .select()
+      .single()
   );
 }
 
-export function updateVendor(id, { name, isActive }) {
-  const patch = {};
-  if (name != null) patch.name = cleanName(name);
-  if (isActive != null) patch.is_active = Boolean(isActive);
-  return run(supabase.from("petty_cash_vendor").update(patch).eq("id", id).select().single());
+export function updateVendor(id, { name, contactNum, isActive } = {}) {
+  return run(
+    supabase
+      .from("petty_cash_vendor")
+      .update(vendorWritePayload({ name, contactNum, isActive }))
+      .eq("id", id)
+      .select()
+      .single()
+  );
 }
 
 export function deleteVendor(id) {
