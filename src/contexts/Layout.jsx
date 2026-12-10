@@ -1652,9 +1652,15 @@ const Layout = () => {
               {(projectsOpen || isRail) && (
                 <div data-title="Projects" className="rail-flyout ml-5 mt-1 space-y-0.5 border-l border-sidebar-border pl-2">
                   {canSub("projects.dashboard") && (
-                  <NavLink to="projects/dashboard" className={subNavClass}>
+                  <NavLink to="projects/dashboard" end className={subNavClass}>
                     <LayoutDashboard className="w-4 h-4 shrink-0 text-sidebar-accent" />
                     <span className="type-meta type-truncate min-w-0 flex-1 text-left">Project Dashboard</span>
+                  </NavLink>
+                  )}
+                  {canSub("projects.dashboard") && (
+                  <NavLink to="projects/dashboard/task-allotment" className={subNavClass}>
+                    <FileSignature className="w-4 h-4 shrink-0 text-sidebar-accent" />
+                    <span className="type-meta type-truncate min-w-0 flex-1 text-left">Task Allotment</span>
                   </NavLink>
                   )}
                   {enquiryTabs.length > 0 && (
