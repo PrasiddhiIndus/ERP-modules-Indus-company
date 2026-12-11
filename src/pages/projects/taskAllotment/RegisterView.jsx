@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from "react";
-import { ChevronRight, Download, FileText, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, Download, Eye, FileText, History, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import {
   DenseTable,
   EmptyState,
   FilterBar,
+  InlineAlert,
   PaginationBar,
   SecondaryButton,
   SectionCard,
@@ -15,15 +16,22 @@ import {
   EMPTY_FILTERS,
   FLAG_LABEL,
   applyFilters,
-  canDecide,
+  canEdit,
+  canRequestDeletion,
   canWork,
   fmtDate,
+  isAssignee,
+  isDueSoon,
+  isL1,
   isOverdue,
   overdueDays,
   performance,
+  statusNeedsRequest,
   summarize,
 } from "./taskLogic";
-import { AckSummary, FilterField, PerfBadge, PriorityBadge, StatusCell } from "./ui";
+import { AckSummary, FilterField, PerfBadge, PriorityBadge, RequestBadge, Segmented, StatusCell } from "./ui";
+import TaskAuditHistoryModal from "./TaskAuditHistoryModal";
+import RequestDeletionModal from "./RequestDeletionModal";
 
 function CommentCell({ task, onSave, disabled }) {
   if (disabled) {
@@ -73,6 +81,7 @@ export default function RegisterView({
   ctx,
   employees,
   clients,
+  requestsByTask = new Map(),
   filters,
   setFilters,
   page,
@@ -82,9 +91,31 @@ export default function RegisterView({
   onStatusChange,
   onCommentSave,
   onOpenTask,
+  onRequestDeletion,
+  busy = false,
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
-  const list = useMemo(() => applyFilters(tasks, filters, ctx), [tasks, filters, ctx]);
+  const [auditTask, setAuditTask] = useState(null);
+  const [deleteTask, setDeleteTask] = useState(null);
+  const list = useMemo(() => applyFilters(tasks, filters, ctx, requestsByTask), [tasks, filters, ctx, requestsByTask]);
+  const l1 = isL1(ctx);
+  const quickCounts = useMemo(() => {
+    const mine = tasks.filter((t) => isAssignee(t, ctx) || (ctx?.user_id && t.createdBy === ctx.user_id)).length;
+    return {
+      mine,
+      overdue: tasks.filter(isOverdue).length,
+      "due-soon": tasks.filter((t) => isDueSoon(t)).length,
+      approval: tasks.filter((t) => t.approval === "pending").length,
+      request: requestsByTask.size,
+      unack: tasks.filter((t) => !t.acknowledged && t.status !== "Completed").length,
+    };
+  }, [tasks, ctx, requestsByTask]);
+  const quickOptions = [
+    { value: "", label: "All", count: tasks.length },
+    ...Object.entries(FLAG_LABEL)
+      .filter(([v]) => v !== "mine" || ctx?.employee_code || l1)
+      .map(([v, label]) => ({ value: v, label, count: quickCounts[v] })),
+  ];
   const s = useMemo(() => summarize(list), [list]);
   const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
   const current = Math.min(page, totalPages);
@@ -178,10 +209,11 @@ export default function RegisterView({
       key: "status",
       label: "Status",
       render: (t) => {
-        const locked = !canWork(t, ctx) || (t.approval === "approved" && !canDecide(t, ctx, employees));
+        const req = requestsByTask.get(t.id);
+        const direct = canWork(t, ctx) && !statusNeedsRequest(t) && !req;
         return (
           <div className="flex flex-col items-start gap-1" onClick={stop}>
-            {locked ? null : (
+            {direct ? (
               <TinySelect
                 value={t.status}
                 onChange={(e) => onStatusChange(t, e.target.value)}
@@ -190,8 +222,16 @@ export default function RegisterView({
               >
                 {STATUSES.map((st) => <option key={st}>{st}</option>)}
               </TinySelect>
-            )}
-            <StatusCell task={t} />
+            ) : null}
+            <span className="inline-flex flex-wrap gap-1">
+              <StatusCell task={t} />
+              <RequestBadge request={req} />
+            </span>
+            {!direct && !req && canWork(t, ctx) && statusNeedsRequest(t) ? (
+              <button type="button" className="type-meta text-accent hover:underline" onClick={() => onOpenTask(t)}>
+                Request change…
+              </button>
+            ) : null}
           </div>
         );
       },
@@ -215,25 +255,94 @@ export default function RegisterView({
       render: (t) => <CommentCell task={t} onSave={onCommentSave} disabled={!canWork(t, ctx)} />,
     },
     {
-      key: "open",
+      key: "actions",
       label: "",
-      render: () => <ChevronRight className="w-4 h-4 text-ink-muted" aria-hidden />,
+      headerClassName: "w-[6.5rem]",
+      cellClassName: "whitespace-nowrap",
+      render: (t) => {
+        const req = requestsByTask.get(t.id);
+        // Delete = request deletion for L1 approval (never a direct delete). Shown to L1 only.
+        const showDelete = Boolean(onRequestDeletion) && canEdit(t, ctx);
+        const deleteOk = showDelete && canRequestDeletion(t, ctx, req);
+        const deleteTitle = deleteOk
+          ? `Request deletion of ${t.letterNo} (needs L1 approval)`
+          : req?.kind === "deletion"
+            ? "Deletion already awaiting L1 approval"
+            : "A change request is pending on this task";
+        return (
+        <span className="inline-flex items-center gap-0.5" onClick={stop}>
+          <button
+            type="button"
+            onClick={() => setAuditTask(t)}
+            className="p-1 rounded-control text-ink-muted hover:text-accent hover:bg-accent-soft"
+            title={`Audit history for ${t.letterNo}`}
+            aria-label={`Audit history for ${t.letterNo}`}
+          >
+            <History className="w-4 h-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenTask(t)}
+            className="p-1 rounded-control text-ink-muted hover:text-accent hover:bg-accent-soft"
+            title={`Open ${t.letterNo}`}
+            aria-label={`Open ${t.letterNo}`}
+          >
+            <ChevronRight className="w-4 h-4" aria-hidden />
+          </button>
+          {showDelete ? (
+            <button
+              type="button"
+              onClick={() => deleteOk && setDeleteTask(t)}
+              disabled={!deleteOk || busy}
+              className="p-1 rounded-control text-ink-muted hover:text-critical hover:bg-critical-soft disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-muted disabled:cursor-not-allowed"
+              title={deleteTitle}
+              aria-label={deleteTitle}
+            >
+              <Trash2 className="w-4 h-4" aria-hidden />
+            </button>
+          ) : null}
+        </span>
+        );
+      },
     },
   ];
 
   return (
     <div className="space-y-3">
+      {!l1 ? (
+        <InlineAlert tone="info">
+          <span className="inline-flex items-center gap-1.5">
+            <Eye className="w-3.5 h-3.5" aria-hidden />
+            View only. Only L1-authorised users allot, reassign or delete tasks. Assignees can still update status and comments on
+            their own tasks; Completed tasks change only with L1 approval.
+          </span>
+        </InlineAlert>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Segmented
+          options={quickOptions}
+          value={filters.flag}
+          onChange={(v) => {
+            setFilters((f) => ({ ...f, flag: v }));
+            setPage(1);
+          }}
+          ariaLabel="Quick views"
+        />
+      </div>
+
       <FilterBar>
-        <FilterField label="Search" className="flex-1 min-w-[200px]">
-          <TinyInput type="search" value={filters.q} onChange={set("q")} placeholder="Letter no., client, task, employee, comment…" />
-        </FilterField>
-        <FilterField label="Quick View" className="w-[160px]">
-          <TinySelect value={filters.flag} onChange={set("flag")}>
-            <option value="">All tasks</option>
-            {Object.entries(FLAG_LABEL)
-              .filter(([v]) => v !== "mine" || ctx?.employee_code || ctx?.is_manager)
-              .map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </TinySelect>
+        <FilterField label="Search" className="flex-1 min-w-[220px]">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-ink-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden />
+            <TinyInput
+              type="search"
+              value={filters.q}
+              onChange={set("q")}
+              placeholder="Letter no., client, site, task, employee, comment…"
+              className="w-full pl-8"
+            />
+          </div>
         </FilterField>
         <FilterField label="Status" className="w-[150px]">
           <TinySelect value={filters.status} onChange={set("status")}>
@@ -291,12 +400,13 @@ export default function RegisterView({
             Task Register
             <span className="type-meta font-normal text-ink-muted">
               {s.total} shown · {s.open} open · <span className={s.over ? "text-critical" : ""}>{s.over} overdue</span> · {s.pending} awaiting approval
+              {requestsByTask.size ? <> · {requestsByTask.size} change request{requestsByTask.size === 1 ? "" : "s"}</> : null}
             </span>
           </span>
         }
         right={
-          <SecondaryButton onClick={exportCsv} disabled={!list.length}>
-            <Download className="w-3.5 h-3.5" /> Export
+          <SecondaryButton onClick={exportCsv} disabled={!list.length} title="Download the filtered list as CSV">
+            <Download className="w-3.5 h-3.5" /> Export CSV
           </SecondaryButton>
         }
       >
@@ -330,6 +440,11 @@ export default function RegisterView({
           </>
         )}
       </SectionCard>
+
+      {auditTask ? <TaskAuditHistoryModal task={auditTask} onClose={() => setAuditTask(null)} /> : null}
+      {deleteTask ? (
+        <RequestDeletionModal task={deleteTask} busy={busy} onSubmit={onRequestDeletion} onClose={() => setDeleteTask(null)} />
+      ) : null}
     </div>
   );
 }

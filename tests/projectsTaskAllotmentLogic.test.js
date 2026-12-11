@@ -62,7 +62,8 @@ describe('Task Allotment client logic', () => {
     expect(canDecide(t, mgr, EMPLOYEES)).toBe(true);
     expect(canWork(t, viewer)).toBe(false);
     expect(canDecide(t, viewer, EMPLOYEES)).toBe(false);
-    expect(canEdit(t, { can_access: true, user_id: 'u-mgr' })).toBe(true); // allotter
+    // 20261211200000: only L1 users edit; being the allotter alone is no longer enough.
+    expect(canEdit(t, { can_access: true, user_id: 'u-mgr' })).toBe(false);
 
     expect(pendingActions([t], l1, EMPLOYEES).map((a) => a.kind)).toContain('approval');
     expect(pendingActions([row()], assignee, EMPLOYEES).map((a) => a.kind)).toEqual(['ack', 'overdue']);

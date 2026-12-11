@@ -5,7 +5,9 @@
  *        RPCs task_allotment_context / _employees / _lookups.
  * Writes: RPCs only (create / update / status / comment / acknowledge / decide / delete);
  *         validation, permissions and workflow rules are enforced in the database.
- * Migration: supabase/migrations/20261209150000_projects_task_allotment.sql
+ * Migrations: 20261209150000_projects_task_allotment.sql (base),
+ *             20261211200000_task_allotment_access_approvals_audit.sql (tab access, L1-only
+ *             allotment, change requests for Completed status / deletion, audit trail).
  */
 import { supabase } from "../../../lib/supabase";
 
@@ -73,6 +75,7 @@ export function mapTask(row) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     updatedByName: row.updated_by_name || "",
+    deletedAt: row.deleted_at || null,
     assignees,
     emps: assignees.map((a) => a.name),
     empCodes: assignees.map((a) => a.code),
@@ -97,7 +100,14 @@ function toPayload(form) {
 }
 
 export async function fetchContext() {
-  return rpc("task_allotment_context", {}, "Load access");
+  const context = await rpc("task_allotment_context", {}, "Load access");
+  if (!context?.can_access) return context;
+  // Master Access (migration 20261211210000). Before it is applied the field stays unset and
+  // the UI falls back to L1, which is who manages the Workload Master today.
+  const { data, error } = await db().rpc("task_allotment_can_manage_master", {});
+  if (!error) return { ...context, can_manage_master: data === true };
+  if (isMissing(error)) return context;
+  throw new Error(taskAllotmentErrorMessage(error, "Load access"), { cause: error });
 }
 
 export async function fetchEmployees() {
@@ -124,12 +134,19 @@ export async function fetchLookups() {
   };
 }
 
+const isMissingColumn = (error) => String(error?.code || "") === "42703" || /column .* does not exist/i.test(String(error?.message || ""));
+
+/** Live tasks only: tasks archived by an approved deletion request are left out. */
 export async function fetchTasks() {
-  const { data, error } = await db()
-    .from("task_allotments")
-    .select("*, assignees:task_allotment_assignees(*)")
-    .order("created_at", { ascending: false })
-    .limit(2000);
+  const base = () =>
+    db()
+      .from("task_allotments")
+      .select("*, assignees:task_allotment_assignees(*)")
+      .order("created_at", { ascending: false })
+      .limit(2000);
+  let { data, error } = await base().is("deleted_at", null);
+  // Before 20261211200000 is applied there is no deleted_at column (and no soft deletes).
+  if (error && isMissingColumn(error)) ({ data, error } = await base());
   if (error) throw new Error(taskAllotmentErrorMessage(error, "Load tasks"), { cause: error });
   return (data || []).map(mapTask);
 }
@@ -163,8 +180,141 @@ export const acknowledgeTask = (id, employeeCode = null) =>
 export const decideCompletion = (id, approve, note) =>
   rpc("decide_task_allotment_completion", { p_id: id, p_approve: approve, p_note: note || null }, approve ? "Approve" : "Reject");
 
-export const deleteTask = (id, reason) =>
-  rpc("delete_task_allotment", { p_id: id, p_reason: reason || null }, "Delete task");
+// ---------------------------------------------------------------------------
+// Change requests, audit trail, tab access — migration 20261211200000
+// ---------------------------------------------------------------------------
+const APPROVALS_MIGRATION = "20261211200000_task_allotment_access_approvals_audit.sql";
+
+function approvalsError(error, context) {
+  if (isMissing(error)) {
+    return `${context} failed: change approvals are not set up in the database yet (migration ${APPROVALS_MIGRATION}).`;
+  }
+  return taskAllotmentErrorMessage(error, context);
+}
+
+async function rpc2(name, args, context) {
+  const { data, error } = await db().rpc(name, args);
+  if (error) throw new Error(approvalsError(error, context), { cause: error });
+  return data;
+}
+
+export function mapRequest(r) {
+  return {
+    id: r.id,
+    taskId: r.task_id,
+    letterNo: r.letter_no || "",
+    kind: r.kind, // status_change | deletion
+    fromStatus: r.from_status || "",
+    toStatus: r.to_status || "",
+    reason: r.reason || "",
+    status: r.status, // pending | approved | rejected | cancelled | superseded
+    requestedBy: r.requested_by,
+    requestedByName: r.requested_by_name || "",
+    requestedAt: r.requested_at,
+    decidedByName: r.decided_by_name || "",
+    decidedAt: r.decided_at || null,
+    decisionNote: r.decision_note || "",
+  };
+}
+
+/** Pending requests across all tasks ([] before the migration is applied). */
+export async function fetchPendingRequests() {
+  const { data, error } = await db()
+    .from("task_allotment_change_requests")
+    .select("*")
+    .eq("status", "pending")
+    .order("requested_at", { ascending: true })
+    .limit(500);
+  if (error) {
+    if (isMissing(error)) return [];
+    throw new Error(approvalsError(error, "Load approval requests"), { cause: error });
+  }
+  return (data || []).map(mapRequest);
+}
+
+/** Every request on one task, newest first (null before the migration). */
+export async function fetchTaskRequests(taskId) {
+  const { data, error } = await db()
+    .from("task_allotment_change_requests")
+    .select("*")
+    .eq("task_id", taskId)
+    .order("requested_at", { ascending: false })
+    .limit(100);
+  if (error) {
+    if (isMissing(error)) return null;
+    throw new Error(approvalsError(error, "Load requests"), { cause: error });
+  }
+  return (data || []).map(mapRequest);
+}
+
+/** Field-level audit trail of one task, newest first (null before the migration). */
+export async function fetchAudit(taskId) {
+  const { data, error } = await db()
+    .from("task_allotment_audit")
+    .select("id, action, field, old_value, new_value, request_id, note, actor_name, created_at")
+    .eq("task_id", taskId)
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(500);
+  if (error) {
+    if (isMissing(error)) return null;
+    throw new Error(approvalsError(error, "Load audit trail"), { cause: error });
+  }
+  return data || [];
+}
+
+export const requestStatusChange = (id, status, reason, expectedUpdatedAt) =>
+  rpc2(
+    "request_task_allotment_status_change",
+    { p_id: id, p_status: status, p_reason: reason, p_expected_updated_at: expectedUpdatedAt || null },
+    "Request status change"
+  );
+
+export const requestDeletion = (id, reason, expectedUpdatedAt) =>
+  rpc2("request_task_allotment_deletion", { p_id: id, p_reason: reason, p_expected_updated_at: expectedUpdatedAt || null }, "Request deletion");
+
+export const decideRequest = (requestId, approve, note) =>
+  rpc2("decide_task_allotment_request", { p_request_id: requestId, p_approve: approve, p_note: note || null }, approve ? "Approve request" : "Reject request");
+
+export const cancelRequest = (requestId) => rpc2("cancel_task_allotment_request", { p_request_id: requestId }, "Withdraw request");
+
+// Tab access (Admin / Super Admin)
+export async function fetchAccessOverview() {
+  const data = await rpc2("task_allotment_access_overview", {}, "Load access");
+  return {
+    policies: data?.policies || [],
+    grants: (data?.grants || []).map((g) => ({
+      userId: g.user_id,
+      key: g.grant_key,
+      name: g.name || "Unknown user",
+      email: g.email || "",
+      role: g.role || "",
+      team: g.team || "",
+      isActive: g.is_active !== false,
+      hasBaseAccess: g.has_base_access !== false,
+      grantedByName: g.granted_by_name || "",
+      grantedAt: g.granted_at || null,
+    })),
+    departmentL1: (data?.department_l1 || []).map((u) => ({ userId: u.user_id, name: u.name })),
+    recent: data?.recent || [],
+  };
+}
+
+export async function searchUsers(query) {
+  const data = await rpc2("task_allotment_search_users", { p_query: query || null }, "Search users");
+  return (data || []).map((u) => ({
+    userId: u.user_id,
+    name: u.name,
+    email: u.email || "",
+    role: u.role || "",
+    team: u.team || "",
+    hasBaseAccess: Boolean(u.has_base_access),
+  }));
+}
+
+export const setTabMode = (tab, mode) => rpc2("task_allotment_set_tab_mode", { p_tab: tab, p_mode: mode }, "Save tab access");
+export const grantAccess = (userIds, key) => rpc2("task_allotment_grant_access", { p_user_ids: userIds, p_grant_key: key }, "Grant access");
+export const revokeAccess = (userId, key) => rpc2("task_allotment_revoke_access", { p_user_id: userId, p_grant_key: key }, "Remove access");
 
 // ---------------------------------------------------------------------------
 // Workload Master — migration 20261210100000_projects_task_allotment_workload_master.sql

@@ -42,7 +42,7 @@ import {
   validatePlClSlMarksForUpserts,
 } from '../src/lib/attendanceLeaveLimits.js';
 
-describe('registerMarkFromPunchWindow', () => {
+describe('registerMarkFromPunchWindow (legacy, pre-2026-12 / no onDate)', () => {
   it('marks half day when out is on cutoff', () => {
     expect(registerMarkFromPunchWindow({ punchIn: '08:30', punchOut: '13:00' })).toBe('HD');
   });

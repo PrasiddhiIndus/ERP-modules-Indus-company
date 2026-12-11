@@ -8,6 +8,7 @@ import {
   isPathAllowed,
   getNavPageKeyForPath,
   canSeeNavPath,
+  NAV_PAGE_ALSO_OPENED_BY,
 } from '../src/config/roles.js';
 
 const ctx = (profile) => ({
@@ -96,7 +97,11 @@ describe('canSeeNavPath — only pages the user holds', () => {
           if (!canSeeNavPath(page.pathPrefix, c)) continue;
           expect(isPathAllowed(page.pathPrefix, c.accessibleModules, c.subModulePaths, profile), `${grant.value} → ${page.value}`).toBe(true);
           // Pages sharing one URL (Client / In-House Mail Outreach): holding either one shows the link.
-          const owners = NAV_PAGES.filter((p) => p.pathPrefix === page.pathPrefix);
+          // A page an older key also opens (Task Allotment ← Project Dashboard) counts that key too.
+          const owners = [
+            ...NAV_PAGES.filter((p) => p.pathPrefix === page.pathPrefix),
+            ...(NAV_PAGE_ALSO_OPENED_BY[page.value] || []).map((value) => ({ value })),
+          ];
           expect(
             owners.some((o) => canSeeSubModule(profile, c.accessibleModules, o.value, c.userMetadata)),
             `${grant.value} → ${page.value}`
