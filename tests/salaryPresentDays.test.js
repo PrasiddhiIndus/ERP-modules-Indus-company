@@ -15,6 +15,9 @@ import {
   usesSalaryDay31Basis,
   isDahejSalaryDepartment,
   workingDaysMonToSat,
+  isPayMonthEditLocked,
+  payMonthEditLockCutoffAt,
+  payMonthEditLockMessage,
 } from "../src/pages/adminOperations/salaryAdmin/salaryMonthProcessing.js";
 import { defaultPtForGross } from "../src/pages/adminOperations/salaryAdmin/salaryData.js";
 import {
@@ -26,6 +29,22 @@ import {
   registerPresentDayCreditForCell,
   registerPresentDaySummaryCreditForCell,
 } from "../src/lib/attendanceDaily.js";
+
+describe("pay month edit lock (last day 23:59)", () => {
+  it("locks at 23:59 on the last calendar day of the pay month", () => {
+    const cutoff = payMonthEditLockCutoffAt(2026, 11);
+    expect(cutoff.getFullYear()).toBe(2026);
+    expect(cutoff.getMonth()).toBe(10); // November
+    expect(cutoff.getDate()).toBe(30);
+    expect(cutoff.getHours()).toBe(23);
+    expect(cutoff.getMinutes()).toBe(59);
+
+    expect(isPayMonthEditLocked(2026, 11, new Date(2026, 10, 30, 23, 58, 59))).toBe(false);
+    expect(isPayMonthEditLocked(2026, 11, new Date(2026, 10, 30, 23, 59, 0))).toBe(true);
+    expect(isPayMonthEditLocked(2026, 11, new Date(2026, 11, 1, 0, 0, 0))).toBe(true);
+    expect(payMonthEditLockMessage(2026, 11)).toMatch(/30\/11\/2026 23:59/);
+  });
+});
 
 describe("salary working-day slab", () => {
   it("counts Monday–Saturday only (Sundays excluded)", () => {

@@ -246,6 +246,35 @@ export function calendarDaysInMonth(year, month) {
 }
 
 /**
+ * Local cutoff when P.Days / amounts freeze for a pay month:
+ * last calendar day at 23:59:00.
+ */
+export function payMonthEditLockCutoffAt(year, month) {
+  const y = Number(year);
+  const m = Number(month);
+  if (!Number.isFinite(y) || m < 1 || m > 12) return null;
+  return new Date(y, m, 0, 23, 59, 0, 0);
+}
+
+/** True once the pay month’s last day has reached 23:59 (local). */
+export function isPayMonthEditLocked(year, month, now = new Date()) {
+  const cutoff = payMonthEditLockCutoffAt(year, month);
+  if (!cutoff || !(now instanceof Date) || Number.isNaN(now.getTime())) return false;
+  return now.getTime() >= cutoff.getTime();
+}
+
+/** User-facing reason for the month-end P.Days lock. */
+export function payMonthEditLockMessage(year, month) {
+  const cutoff = payMonthEditLockCutoffAt(year, month);
+  if (!cutoff) return "";
+  const label = monthLabel(year, month);
+  const dd = String(cutoff.getDate()).padStart(2, "0");
+  const mm = String(cutoff.getMonth() + 1).padStart(2, "0");
+  const yyyy = cutoff.getFullYear();
+  return `${label} P.Days and amounts locked from ${dd}/${mm}/${yyyy} 23:59`;
+}
+
+/**
  * Salary payable working days for a pay month:
  * calendar days of that month excluding Sundays only.
  * 3rd Saturday is paid (included in the slab) — amount is given for that day.
@@ -2632,6 +2661,7 @@ export async function processSalaryMonth({
     );
   }
 
+  const monthEditLocked = isPayMonthEditLocked(y, m);
   let newLines = await buildLinesForEmployees(toProcess, {
     salaryMap,
     presentMap,
@@ -2642,8 +2672,9 @@ export async function processSalaryMonth({
   newLines = newLines.map((line) => {
     const prev = !fullReprocess ? existingByEmp.get(String(line.employee_master_id)) : null;
     let seeded = line;
-    if (prev && !salaryLineLocked(prev)) {
+    if (prev && (!salaryLineLocked(prev) || monthEditLocked)) {
       // Keep previous sheet P.Days (user edits / last save) over a fresh register rebuild.
+      // After month-end 23:59, never replace frozen P.Days from the register.
       seeded = recomputeLineFromEdits(
         {
           ...line,
@@ -2664,13 +2695,16 @@ export async function processSalaryMonth({
       );
       seeded = { ...seeded, id: prev.id };
     }
-    const draft = getScopeLineDraft(key, seeded.employee_master_id);
-    let next = draft ? applyScopeLineDraft(seeded, draft, days, { year, month }) : seeded;
-    // Yellow-box manual P.Days + LWP (e.g. Nov 2026) always win over register/prev.
-    const withLwp = applyConfiguredManualLwp(next, year, month);
-    if (withLwp !== next) {
-      next = recomputeLineFromEdits(withLwp, days, { year, month });
-      saveScopeLineDraft(key, next.employee_master_id, next);
+    let next = seeded;
+    if (!monthEditLocked) {
+      const draft = getScopeLineDraft(key, seeded.employee_master_id);
+      next = draft ? applyScopeLineDraft(seeded, draft, days, { year, month }) : seeded;
+      // Yellow-box manual P.Days + LWP (e.g. Nov 2026) always win over register/prev.
+      const withLwp = applyConfiguredManualLwp(next, year, month);
+      if (withLwp !== next) {
+        next = recomputeLineFromEdits(withLwp, days, { year, month });
+        saveScopeLineDraft(key, next.employee_master_id, next);
+      }
     }
     if (prev?.id) next = { ...next, id: prev.id };
     const emp = toProcess.find((e) => String(e.id) === String(line.employee_master_id));

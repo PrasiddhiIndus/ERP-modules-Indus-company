@@ -52,6 +52,9 @@ import {
   monthRunLocked,
   UNLOCK_REASON_MIN_LENGTH,
   subscribeSalaryProcessingRealtime,
+  isPayMonthEditLocked,
+  payMonthEditLockMessage,
+  payMonthEditLockCutoffAt,
 } from "./salaryMonthProcessing";
 import {
   USE_MOCK_SALARY_PROCESSING,
@@ -166,6 +169,11 @@ function formatProcessDay(ymd) {
 
 function lineIsSalaryLocked(line) {
   return Boolean(line?.salaryLocked || line?.processStatus === "locked");
+}
+
+/** Row edits blocked by process lock or pay-month end (last day 23:59). */
+function lineEditsLocked(line, payMonthClosed = false) {
+  return Boolean(payMonthClosed || lineIsSalaryLocked(line));
 }
 
 const PRESENT_DAYS_OVER_ROW =
@@ -975,12 +983,14 @@ function ScopeSalarySheetTable({
   onToggleSelect,
   onToggleSelectAll,
   readOnly = false,
+  /** Pay month past last-day 23:59 — freeze P.Days and amounts. */
+  payMonthClosed = false,
   showSelect = true,
   /** All Employees only — Processed / Payslip / Held hide voucher. */
   showVoucherColumn = false,
 }) {
   const selectableIds = lines
-    .filter((l) => !lineIsSalaryLocked(l))
+    .filter((l) => !lineEditsLocked(l, payMonthClosed))
     .map((l) => String(l.employee_master_id || ""))
     .filter(Boolean);
   const selectedSet = new Set((selectedIds || []).map(String));
@@ -1048,7 +1058,7 @@ function ScopeSalarySheetTable({
             lines.map((line, idx) => {
               const empKey = String(line.employee_master_id);
               const checked = selectedIds.some((id) => String(id) === empKey);
-              const rowLocked = lineIsSalaryLocked(line);
+              const rowLocked = lineEditsLocked(line, payMonthClosed);
               const rowReadOnly = readOnly || rowLocked;
               const lineWorking = resolveLineWorkingDays(line, workingDays, payYear, payMonth);
               const consultantDays = Number(
@@ -1655,6 +1665,27 @@ export default function SalaryProcessing() {
   const [saving, setSaving] = useState(false);
 
   const payMonthValue = monthKey(year, month);
+  const [payMonthClosed, setPayMonthClosed] = useState(() => isPayMonthEditLocked(year, month));
+
+  // Freeze P.Days / amounts at last calendar day 23:59 of the selected pay month.
+  useEffect(() => {
+    const refresh = () => setPayMonthClosed(isPayMonthEditLocked(year, month));
+    refresh();
+    const cutoff = payMonthEditLockCutoffAt(year, month);
+    const now = Date.now();
+    let timer = null;
+    if (cutoff && cutoff.getTime() > now) {
+      const delay = Math.min(cutoff.getTime() - now + 250, 2_147_000_000);
+      timer = window.setTimeout(refresh, delay);
+    }
+    const tick = window.setInterval(refresh, 60_000);
+    return () => {
+      if (timer != null) window.clearTimeout(timer);
+      window.clearInterval(tick);
+    };
+  }, [year, month]);
+
+  const payMonthLockHint = payMonthClosed ? payMonthEditLockMessage(year, month) : "";
 
   const loadGenRef = useRef(0);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -2181,6 +2212,10 @@ export default function SalaryProcessing() {
   const persistScopeLineEdits = useCallback(
     async (line, { quiet = false } = {}) => {
       if (salaryFiguresHidden() || !line?.employee_master_id) return false;
+      if (isPayMonthEditLocked(year, month)) {
+        if (!quiet) toast.warning(payMonthEditLockMessage(year, month) || "P.Days are locked for this pay month.");
+        return false;
+      }
       if (lineIsSalaryLocked(line)) {
         if (!quiet) toast.warning("This salary is locked for the month and cannot be changed.");
         return false;
@@ -2248,6 +2283,7 @@ export default function SalaryProcessing() {
   const updateScopeLine = useCallback(
     (id, patch) => {
       if (salaryFiguresHidden()) return;
+      if (isPayMonthEditLocked(year, month)) return;
       const key = monthKey(year, month);
       setScopeLines((prev) =>
         prev.map((row) => {
@@ -2273,6 +2309,10 @@ export default function SalaryProcessing() {
   const commitScopeLineOnBlur = useCallback(
     (line, patch = {}) => {
       if (!line || lineIsSalaryLocked(line) || salaryFiguresHidden()) return;
+      if (isPayMonthEditLocked(year, month)) {
+        toast.warning(payMonthEditLockMessage(year, month) || "P.Days are locked for this pay month.");
+        return;
+      }
       const next = recomputeLineFromEdits({ ...line, ...patch }, monthDays, {
         year,
         month,
@@ -2579,8 +2619,10 @@ export default function SalaryProcessing() {
         const processedOn = `${processDay.getFullYear()}-${String(processDay.getMonth() + 1).padStart(2, "0")}-${String(processDay.getDate()).padStart(2, "0")}`;
 
         // Flush visible sheet edits (P.Days etc.) into drafts before process.
+        // After month-end 23:59, P.Days are frozen — do not overwrite drafts.
+        const monthClosedNow = isPayMonthEditLocked(year, month);
         for (const line of scopeLines || []) {
-          if (!line?.employee_master_id || lineIsSalaryLocked(line)) continue;
+          if (!line?.employee_master_id || lineIsSalaryLocked(line) || monthClosedNow) continue;
           saveScopeLineDraft(key, line.employee_master_id, line);
         }
 
@@ -2658,17 +2700,17 @@ export default function SalaryProcessing() {
   const updateLine = useCallback(
     (id, patch) => {
       if (salaryFiguresHidden()) return;
-      const working = resolveSalaryMonthWorkingDays(
-        run?.pay_year ?? year,
-        run?.pay_month ?? month
-      );
+      const py = run?.pay_year ?? year;
+      const pm = run?.pay_month ?? month;
+      if (isPayMonthEditLocked(py, pm)) return;
+      const working = resolveSalaryMonthWorkingDays(py, pm);
       setLines((prev) =>
         prev.map((row) => {
           if (row.id !== id) return row;
           return recomputeLineFromEdits({ ...row, ...patch }, working, {
             keepPt: Object.prototype.hasOwnProperty.call(patch, "pt_amount"),
-            year: run?.pay_year ?? year,
-            month: run?.pay_month ?? month,
+            year: py,
+            month: pm,
           });
         })
       );
@@ -2680,6 +2722,13 @@ export default function SalaryProcessing() {
   const handleSave = useCallback(async () => {
     if (salaryFiguresHidden()) return;
     if (!run?.id) return;
+    if (isPayMonthEditLocked(run.pay_year ?? year, run.pay_month ?? month)) {
+      toast.warning(
+        payMonthEditLockMessage(run.pay_year ?? year, run.pay_month ?? month) ||
+          "P.Days are locked for this pay month."
+      );
+      return;
+    }
     setSaving(true);
     const working = resolveSalaryMonthWorkingDays(
       run?.pay_year ?? year,
@@ -2869,7 +2918,7 @@ export default function SalaryProcessing() {
         onSave={saveEmployeeDetail}
         dirty={detailDirty}
         saving={detailSaving}
-        readOnly={lineIsSalaryLocked(detailLine)}
+        readOnly={lineEditsLocked(detailLine, payMonthClosed)}
       />
     );
   }
@@ -3268,9 +3317,11 @@ export default function SalaryProcessing() {
         they work almost every day, so Sundays and Saturdays are not locked off. Consultants:
         P.Days 15 or more = full monthly salary; below 15 = full × P.Days ÷ calendar days.
         Non-consultant P.Days come from the attendance register; leave blank to pay the full month.
-        Consultants enter P.Days. P.Days above the basis block processing until corrected. For Nov 2026 yellow-box staff, Process salary
+        Consultants enter P.Days. P.Days above the basis block processing until corrected.         For Nov 2026 yellow-box staff, Process salary
         automatically sets P.Days to Days (Manual) and stores LWP = System − Manual on the
         salary line / slip (C-00007 and 8976 are skipped). Attendance register marks are not changed.
+        P.Days and amounts freeze at 23:59 on the last calendar day of the selected pay month
+        and cannot be changed after that time.
       </CollapsibleHelp>
 
       <SectionCard
@@ -3308,6 +3359,11 @@ export default function SalaryProcessing() {
               <span className="text-slate-400 mx-1">·</span>
               {calendarDaysInMonth(year, month)} days · {monthDays} working
             </span>
+            {payMonthClosed ? (
+              <span title={payMonthLockHint}>
+                <StatusChip label="P.Days locked · month-end 23:59" severity="warning" />
+              </span>
+            ) : null}
           </label>
         }
       >
@@ -3523,6 +3579,7 @@ export default function SalaryProcessing() {
               onToggleSelect={toggleSelectEmployee}
               onToggleSelectAll={toggleSelectAllVisible}
               readOnly={false}
+              payMonthClosed={payMonthClosed}
               showSelect
               showVoucherColumn={viewTab === "all"}
             />
