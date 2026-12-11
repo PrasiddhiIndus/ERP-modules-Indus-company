@@ -83,15 +83,22 @@ export default function PayslipTemplate({
 
   const monthDays = Number(payslip.month_days) || 0;
   const presentDays = Number(payslip.present_days) || 0;
+  // Prefer register weekoff stamped at generate time. Never invent WO from
+  // (working days − present) — that confuses salary divisor days with calendar offs.
   const weeklyOff =
-    payslip.weekly_off != null
-      ? Number(payslip.weekly_off)
-      : monthDays > presentDays
-        ? Math.max(
-            0,
-            monthDays - presentDays - Number(payslip.leave_days || 0) - Number(payslip.lop_days || 0)
-          )
-        : 0;
+    payslip.weekly_off != null && payslip.weekly_off !== ""
+      ? Math.max(0, Number(payslip.weekly_off) || 0)
+      : (() => {
+          const y = Number(payslip.pay_year);
+          const m = Number(payslip.pay_month);
+          if (!Number.isFinite(y) || m < 1 || m > 12) return 0;
+          const last = new Date(y, m, 0).getDate();
+          let sundays = 0;
+          for (let d = 1; d <= last; d += 1) {
+            if (new Date(y, m - 1, d).getDay() === 0) sundays += 1;
+          }
+          return sundays;
+        })();
   const lwpDays = Number(payslip.lwp_days || 0);
   const prevAdjDays = parseSlipAmount(payslip.prev_adj_days);
   const showPrevAdj = prevAdjDays != null && prevAdjDays !== 0;

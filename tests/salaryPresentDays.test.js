@@ -7,6 +7,7 @@ import {
   calendarDaysInMonth,
   recomputeLineFromEdits,
   resolveLineWorkingDays,
+  resolvePresentDaysForSalaryLine,
   resolveSalaryMonthWorkingDays,
   salaryPayableWorkingDays,
   salaryPresentDaysFromDayMarks,
@@ -14,6 +15,9 @@ import {
   usesSalaryDay31Basis,
   isDahejSalaryDepartment,
   workingDaysMonToSat,
+  isPayMonthEditLocked,
+  payMonthEditLockCutoffAt,
+  payMonthEditLockMessage,
 } from "../src/pages/adminOperations/salaryAdmin/salaryMonthProcessing.js";
 import { defaultPtForGross } from "../src/pages/adminOperations/salaryAdmin/salaryData.js";
 import {
@@ -25,6 +29,22 @@ import {
   registerPresentDayCreditForCell,
   registerPresentDaySummaryCreditForCell,
 } from "../src/lib/attendanceDaily.js";
+
+describe("pay month edit lock (last day 23:59)", () => {
+  it("locks at 23:59 on the last calendar day of the pay month", () => {
+    const cutoff = payMonthEditLockCutoffAt(2026, 11);
+    expect(cutoff.getFullYear()).toBe(2026);
+    expect(cutoff.getMonth()).toBe(10); // November
+    expect(cutoff.getDate()).toBe(30);
+    expect(cutoff.getHours()).toBe(23);
+    expect(cutoff.getMinutes()).toBe(59);
+
+    expect(isPayMonthEditLocked(2026, 11, new Date(2026, 10, 30, 23, 58, 59))).toBe(false);
+    expect(isPayMonthEditLocked(2026, 11, new Date(2026, 10, 30, 23, 59, 0))).toBe(true);
+    expect(isPayMonthEditLocked(2026, 11, new Date(2026, 11, 1, 0, 0, 0))).toBe(true);
+    expect(payMonthEditLockMessage(2026, 11)).toMatch(/30\/11\/2026 23:59/);
+  });
+});
 
 describe("salary working-day slab", () => {
   it("counts Monday–Saturday only (Sundays excluded)", () => {
@@ -77,6 +97,9 @@ describe("salary working-day slab", () => {
     expect(isDahejSalaryDepartment("Dahej")).toBe(true);
     expect(isDahejSalaryDepartment("Dahej-HR")).toBe(true);
     expect(isDahejSalaryDepartment("Project")).toBe(false);
+    expect(
+      usesFullCalendarSalaryBasis({ department: "Consultant", employee_code: "C-1" })
+    ).toBe(true);
     expect(
       usesFullCalendarSalaryBasis({ department: "Dahej", employee_code: "9001" })
     ).toBe(true);
@@ -320,6 +343,49 @@ describe("salary P.Days from register Total present", () => {
     expect(presentDaysFromRegisterMap(map, "10199")).toBe(22.5);
     expect(presentDaysFromRegisterMap(map, "8995")).toBe(7);
     expect(presentDaysFromRegisterMap(map, "A-00011")).toBe(3);
+  });
+
+  it("prefers draft then saved sheet P.Days over register", () => {
+    expect(
+      resolvePresentDaysForSalaryLine({
+        draftPresentDays: 19,
+        savedPresentDays: 22,
+        registerPresentDays: 27,
+        fallbackDays: 26,
+      })
+    ).toBe(19);
+    expect(
+      resolvePresentDaysForSalaryLine({
+        draftPresentDays: null,
+        savedPresentDays: 22,
+        registerPresentDays: 27,
+        fallbackDays: 26,
+      })
+    ).toBe(22);
+    expect(
+      resolvePresentDaysForSalaryLine({
+        draftPresentDays: "",
+        savedPresentDays: null,
+        registerPresentDays: 27,
+        fallbackDays: 26,
+      })
+    ).toBe(27);
+    expect(
+      resolvePresentDaysForSalaryLine({
+        draftPresentDays: null,
+        savedPresentDays: null,
+        registerPresentDays: null,
+        fallbackDays: 26,
+      })
+    ).toBe(26);
+    expect(
+      resolvePresentDaysForSalaryLine({
+        draftPresentDays: null,
+        savedPresentDays: null,
+        registerPresentDays: null,
+        fallbackDays: null,
+      })
+    ).toBeNull();
   });
 });
 

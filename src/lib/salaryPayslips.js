@@ -293,6 +293,29 @@ export function buildPayslipFromLine(run, line, opts = {}) {
     esic_number: line.esic_number || "",
   });
 
+  const reg =
+    opts.registerSummary && typeof opts.registerSummary === "object"
+      ? opts.registerSummary
+      : line.computed_json?.register_day_summary &&
+          typeof line.computed_json.register_day_summary === "object"
+        ? line.computed_json.register_day_summary
+        : line.source_snapshot_json?.register_day_summary &&
+            typeof line.source_snapshot_json.register_day_summary === "object"
+          ? line.source_snapshot_json.register_day_summary
+          : null;
+  const calendarDays =
+    reg?.calendarDays != null && reg.calendarDays !== ""
+      ? num(reg.calendarDays)
+      : new Date(Number(run.pay_year), Number(run.pay_month), 0).getDate();
+  const weeklyOffFromReg =
+    reg?.weekoff != null && reg.weekoff !== "" ? Math.max(0, num(reg.weekoff)) : null;
+  const leaveFromReg =
+    reg?.leave != null && reg.leave !== "" ? Math.max(0, num(reg.leave)) : null;
+  const registerPresent =
+    reg?.totalPresent != null && reg.totalPresent !== ""
+      ? Math.max(0, num(reg.totalPresent))
+      : null;
+
   return {
     id: payslipId(monthKey, line.employee_master_id),
     employee_master_id: line.employee_master_id,
@@ -305,6 +328,7 @@ export function buildPayslipFromLine(run, line, opts = {}) {
     month_key: monthKey,
     month_label: monthLabel(run.pay_year, run.pay_month),
     month_days: num(run.month_days) || 26,
+    calendar_days: calendarDays,
     revision_no: num(run.revision_no) || 1,
     run_id: run.id,
     account_no: line.account_no || "",
@@ -327,6 +351,9 @@ export function buildPayslipFromLine(run, line, opts = {}) {
     date_of_joining: line.date_of_joining || null,
     confirmation_date: line.confirmation_date || null,
     present_days: num(line.present_days),
+    ...(registerPresent != null ? { register_present_days: registerPresent } : {}),
+    ...(weeklyOffFromReg != null ? { weekly_off: weeklyOffFromReg } : {}),
+    ...(leaveFromReg != null ? { leave_days: leaveFromReg } : {}),
     salary_rate: num(line.salary_rate),
     basic_full: num(line.basic_full),
     basic_earned: num(line.basic_earned),
@@ -551,6 +578,32 @@ export async function fetchPayslipsForMonthFromDb(monthKeyValue) {
   return (data || []).map(slipFromDbRow).filter(Boolean);
 }
 
+/** Delete all payslip rows for a pay month from the database. */
+export async function deletePayslipsForMonthFromDb(monthKeyValue) {
+  const mk = String(monthKeyValue || "").slice(0, 7);
+  if (!mk) return 0;
+  const { data, error } = await supabase
+    .from(PAYSLIPS_TABLE)
+    .delete()
+    .eq("month_key", mk)
+    .select("id");
+  if (error) {
+    console.warn("Salary slips: month delete skipped", error);
+    return 0;
+  }
+  return (data || []).length;
+}
+
+/** Drop cached payslips for one month from localStorage. */
+export function clearPayslipsLocalCacheForMonth(monthKeyValue) {
+  const mk = String(monthKeyValue || "").slice(0, 7);
+  if (!mk) return 0;
+  const all = readAll();
+  const next = all.filter((p) => String(p.month_key || "").slice(0, 7) !== mk);
+  writeAll(next);
+  return all.length - next.length;
+}
+
 export async function generateAndSavePayslipsForRun(run, lines, opts = {}) {
   const created = generatePayslipsForRun(run, lines, opts);
   if (created.length) {
@@ -694,6 +747,31 @@ export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
     lines.map((l) => l.employee_master_id)
   );
 
+  /** Register weekoff / present / leave for Days summary on the slip. */
+  let registerSummaries = opts.registerSummaries || null;
+  let lookupRegisterDaySummary = null;
+  if (!registerSummaries) {
+    try {
+      const mod = await import("../pages/adminOperations/salaryAdmin/salaryMonthProcessing.js");
+      lookupRegisterDaySummary = mod.lookupRegisterDaySummary;
+      registerSummaries = await mod.fetchRegisterDaySummariesByEmployeeCode(
+        run.pay_year,
+        run.pay_month
+      );
+    } catch (err) {
+      console.warn("Payslips: register day summaries unavailable", err);
+      registerSummaries = {};
+    }
+  } else {
+    try {
+      lookupRegisterDaySummary = (
+        await import("../pages/adminOperations/salaryAdmin/salaryMonthProcessing.js")
+      ).lookupRegisterDaySummary;
+    } catch {
+      lookupRegisterDaySummary = null;
+    }
+  }
+
   const processedOn = opts.processedOn || todayProcessDate();
   const generatedAt = opts.generatedAt || new Date().toISOString();
   const created = [];
@@ -706,14 +784,26 @@ export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
     if (opts.skipExisting && prev && !opts.forceRevision) continue;
 
     const master = masterStatutoryById.get(empId) || {};
+    const empCode = master.employee_code || line.employee_code || "";
+    let registerSummary =
+      line.computed_json?.register_day_summary ||
+      line.source_snapshot_json?.register_day_summary ||
+      null;
+    if (!registerSummary && lookupRegisterDaySummary && registerSummaries) {
+      registerSummary = lookupRegisterDaySummary(registerSummaries, {
+        employee_code: empCode,
+        employee_id: master.employee_id || line.employee_id,
+      });
+    }
     const built = buildPayslipFromLine(run, line, {
       processedOn: prev?.processed_on || processedOn,
       generatedAt,
       monthRemarks: opts.remarksByEmp?.get?.(empId) ?? line.computed_json?.month_remarks ?? "",
       showMonthRemarks: line.computed_json?.show_month_remarks,
-      employeeCode: master.employee_code || line.employee_code,
+      employeeCode: empCode,
       uan_no: master.uan_no || line.uan_no,
       esic_no: master.esic_no || line.esic_no,
+      registerSummary,
     });
     const base = applyPreviousLwpArrears(built, previousLines.get(empId));
     if (!base) continue;
@@ -742,7 +832,10 @@ export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
   return created;
 }
 
-/** Full slips built from this employee's lines on processed salary months (the saved salary sheet). */
+/**
+ * Slips rebuilt from month lines only when a slip was actually generated
+ * (Generate Payslip). Processed salary alone must not appear in Indus One.
+ */
 export async function fetchPayslipsFromMonthLines(employeeMasterId) {
   if (employeeMasterId == null || employeeMasterId === "") return [];
   const { data: lines, error } = await supabase
@@ -773,6 +866,10 @@ export async function fetchPayslipsFromMonthLines(employeeMasterId) {
       line.source_snapshot_json && typeof line.source_snapshot_json === "object"
         ? line.source_snapshot_json
         : {};
+    const slipGenerated = Boolean(
+      cj.slip_generated_on || snap.slip_generated_on || cj.payslip
+    );
+    if (!slipGenerated) continue;
     const slip = buildPayslipFromLine(run, line, {
       processedOn: String(
         cj.slip_generated_on || snap.slip_generated_on || run.summary_json?.processed_on || ""
@@ -902,6 +999,13 @@ export async function fetchSalaryHistoryForEmployee(employeeMasterId) {
     for (const { run, lines } of bundles || []) {
       const line = (lines || []).find((l) => String(l.employee_master_id) === String(id));
       if (!line) continue;
+      const cj =
+        line.computed_json && typeof line.computed_json === "object" ? line.computed_json : {};
+      const snap =
+        line.source_snapshot_json && typeof line.source_snapshot_json === "object"
+          ? line.source_snapshot_json
+          : {};
+      if (!cj.slip_generated_on && !snap.slip_generated_on && !cj.payslip) continue;
       rows.push({
         id: `${run.month_key}_${id}`,
         month_key: run.month_key,

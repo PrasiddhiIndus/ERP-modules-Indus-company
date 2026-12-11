@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, Eye, FileText, History, PencilLine, RefreshCw, Search } from "lucide-react";
 import {
-  Badge,
   Drawer,
   FilterBar,
   KpiTile,
@@ -23,15 +22,12 @@ import {
   getMonthRunWithLines,
   monthKey,
   monthLabel,
+  purgeProcessedSalaryMonth,
   reviseProcessedLineForPayslip,
   salaryLineLocked,
   salaryLockedOn,
 } from "./salaryMonthProcessing";
-import {
-  buildPayslipDemoBundle,
-  demoGeneratePayslips,
-  demoRevisePayslip,
-} from "./salaryPayslipDemo";
+import { confirmDialog } from "../../../lib/dialog";
 import { formatINRPlain } from "./salaryData";
 import { salaryFiguresHidden } from "./salaryPrivacy";
 import PayslipPreviewModal from "../../admin/employeeMaster/PayslipPreviewModal";
@@ -78,7 +74,6 @@ function matchesDepartmentFilter(department, selectedDepartments) {
 export default function SalaryGeneratePayslips({ year, month, monthDays, onChanged }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [isDemo, setIsDemo] = useState(false);
   const [run, setRun] = useState(null);
   const [lines, setLines] = useState([]);
   const [slipsByEmp, setSlipsByEmp] = useState(() => new Map());
@@ -94,24 +89,18 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
   const [reviseForm, setReviseForm] = useState({});
   const [reviseNote, setReviseNote] = useState("");
 
-  const applyBundle = useCallback((bundle, demo) => {
-    setIsDemo(Boolean(demo || bundle?.isDemo));
+  const applyBundle = useCallback((bundle) => {
     setRun(bundle?.run || null);
     setLines(bundle?.lines || []);
     setSlipsByEmp(bundle?.slipsByEmp || new Map());
     setDepartments(bundle?.departments || []);
   }, []);
 
-  const loadDemo = useCallback(() => {
-    const bundle = buildPayslipDemoBundle({
-      year,
-      month,
-      monthDays: monthDays || 26,
-    });
-    applyBundle(bundle, true);
+  const loadEmpty = useCallback(() => {
+    applyBundle({ run: null, lines: [], slipsByEmp: new Map(), departments: [] });
     setSelectedIds([]);
     setLoading(false);
-  }, [year, month, monthDays, applyBundle]);
+  }, [applyBundle]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -119,7 +108,7 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
       const key = monthKey(year, month);
       const existing = await getMonthRunByKey(key);
       if (!existing?.id) {
-        loadDemo();
+        loadEmpty();
         return;
       }
       const bundle = await getMonthRunWithLines(existing.id);
@@ -138,24 +127,21 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
         }
       }
 
-      applyBundle(
-        {
-          run: bundle.run,
-          lines: monthLines,
-          slipsByEmp: map,
-          departments: depts,
-        },
-        false
-      );
+      applyBundle({
+        run: bundle.run,
+        lines: monthLines,
+        slipsByEmp: map,
+        departments: depts,
+      });
       setSelectedIds([]);
     } catch (err) {
       console.error(err);
-      toast.warning("Could not load live processed salary — showing demo.");
-      loadDemo();
+      toast.warning("Could not load processed salary for this month.");
+      loadEmpty();
     } finally {
       setLoading(false);
     }
-  }, [year, month, applyBundle, loadDemo]);
+  }, [year, month, applyBundle, loadEmpty]);
 
   useEffect(() => {
     load();
@@ -226,6 +212,12 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
   };
 
   const handleGenerate = async ({ forceRevision = false, deptOnly = false } = {}) => {
+    if (!run) {
+      toast.warning(
+        `Process salary for ${monthLabel(year, month)} first (select people or a department), then generate payslips here.`
+      );
+      return;
+    }
     const ids = resolveGenerateIds({ deptOnly });
     if (!ids.length) {
       toast.warning(
@@ -237,32 +229,6 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
     }
     setBusy(true);
     try {
-      if (isDemo) {
-        const result = demoGeneratePayslips({
-          run,
-          lines,
-          slipsByEmp,
-          employeeIds: ids,
-          forceRevision,
-          note: forceRevision ? "Regenerated from salary sheet (demo)" : "Generated (demo)",
-        });
-        setLines(result.lines);
-        setSlipsByEmp(result.slipsByEmp);
-        if (!result.slipCount) {
-          toast.warning(
-            forceRevision
-              ? "No payslips were updated."
-              : "Selected employees already have payslips. Use Regenerate selected for a new revision."
-          );
-        } else {
-          toast.success(
-            `${result.slipCount} payslip(s) ${forceRevision ? "updated" : "generated"} (demo).`
-          );
-        }
-        setSelectedIds([]);
-        return;
-      }
-
       const result = await generatePayslipsForProcessedEmployees({
         year,
         month,
@@ -287,6 +253,44 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
     } catch (err) {
       console.error(err);
       toast.error(err?.message || "Could not generate payslips.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePurgeMonth = async () => {
+    if (!run) {
+      toast.warning("No live processed salary for this month to remove.");
+      return;
+    }
+    const label = monthLabel(year, month);
+    const ok = await confirmDialog({
+      title: `Remove ${label} salary process?`,
+      message:
+        `This deletes the processed salary sheet and every generated payslip for ${label}. ` +
+        "They will no longer appear in Indus One or Employee Master. This cannot be undone.",
+      confirmLabel: "Remove all",
+      cancelLabel: "Keep",
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const result = await purgeProcessedSalaryMonth({
+        year,
+        month,
+        unlockReason: `Remove ${label} salary process and all generated payslips`,
+      });
+      toast.success(
+        result.runDeleted
+          ? `${label} process and payslips removed.`
+          : `${label} payslips cleared (no process sheet found).`
+      );
+      setSelectedIds([]);
+      await load();
+      onChanged?.();
+    } catch (err) {
+      console.error(err);
+      toast.error(err?.message || "Could not remove salary process and payslips.");
     } finally {
       setBusy(false);
     }
@@ -350,40 +354,18 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
 
   const saveRevision = async () => {
     if (!reviseFor?.line) return;
+    if (!run) {
+      toast.warning("Process salary for this month first, then regenerate payslips.");
+      return;
+    }
     setBusy(true);
     const defaultNote =
-      reviseMode === "regenerate"
-        ? isDemo
-          ? "Regenerated with amount edits (demo)"
-          : "Regenerated with amount edits"
-        : isDemo
-          ? "Amount revision (demo)"
-          : "Amount revision";
+      reviseMode === "regenerate" ? "Regenerated with amount edits" : "Amount revision";
     try {
       const patch = {};
       for (const [k, v] of Object.entries(reviseForm)) {
         if (v === "" || v == null) continue;
         patch[k] = Number(v);
-      }
-
-      if (isDemo) {
-        const result = demoRevisePayslip({
-          run,
-          lines,
-          slipsByEmp,
-          employeeMasterId: reviseFor.line.employee_master_id,
-          patch,
-          note: reviseNote.trim() || defaultNote,
-        });
-        setLines(result.lines);
-        setSlipsByEmp(result.slipsByEmp);
-        toast.success(
-          `Payslip regenerated · Rev ${result.slip?.payslip_revision_no || ""} · ${reviseFor.line.employee_name || "employee"} (demo).`
-        );
-        setReviseFor(null);
-        setSelectedIds([]);
-        if (result.slip) setPreview(result.slip);
-        return;
       }
 
       const result = await reviseProcessedLineForPayslip({
@@ -411,17 +393,11 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
 
   return (
     <div className="space-y-3">
-      {isDemo ? (
-        <div className="rounded-lg border border-info-border bg-info-soft px-3 py-2 text-[11px] text-info flex flex-wrap items-center justify-between gap-2">
-          <span>
-            <strong>Demo mode</strong> — no live processed salary for {monthLabel(year, month)}.
-            Try filters, Generate by department, Preview, Revise amounts, and History. Nothing is
-            saved to the database. Process salary on All Employees to use live data.
-          </span>
-          <button type="button" className={btnGhost} onClick={loadDemo} disabled={busy}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            Reset demo
-          </button>
+      {!loading && !run ? (
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-ink-secondary">
+          No processed salary for <strong>{monthLabel(year, month)}</strong> yet. On{" "}
+          <strong>All Employees</strong>, select people or department(s), click{" "}
+          <strong>Process salary</strong>, then return here to generate payslips.
         </div>
       ) : null}
 
@@ -441,9 +417,8 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
         title="Payslips for processed salary"
         right={
           <div className="flex items-center gap-2">
-            {isDemo ? <Badge tone="bg-info-soft text-info border border-info-border">Demo</Badge> : null}
             <StatusChip
-              label={run ? `Sheet rev ${run.revision_no || 1}` : "—"}
+              label={run ? `Sheet rev ${run.revision_no || 1}` : "No sheet yet"}
               severity="neutral"
             />
           </div>
@@ -490,7 +465,7 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
                 type="button"
                 className={btnGhost}
                 disabled={busy || loading}
-                onClick={() => (isDemo ? loadDemo() : load())}
+                onClick={() => load()}
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
                 Refresh
@@ -528,6 +503,15 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
                     ? `Generate selected (${selectedPool.length})`
                     : `Generate filtered (${selectedPool.length})`}
               </button>
+              <button
+                type="button"
+                className={`${btnGhost} text-rose-700 border-rose-200 hover:bg-rose-50`}
+                disabled={busy || !run}
+                title="Delete this month's process and all generated payslips (also hides them in Indus One)"
+                onClick={handlePurgeMonth}
+              >
+                Remove process & slips
+              </button>
             </div>
           </FilterBar>
 
@@ -563,7 +547,9 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
                 ) : rows.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="px-3 py-10 text-center text-ink-muted">
-                      No processed employees match these filters.
+                      {run
+                        ? "No processed employees match these filters."
+                        : `Process salary for ${monthLabel(year, month)} first, then generate payslips here.`}
                     </td>
                   </tr>
                 ) : (
@@ -715,7 +701,6 @@ export default function SalaryGeneratePayslips({ year, month, monthDays, onChang
             <p className="text-ink-secondary">
               {reviseFor.line.employee_code} · {monthLabel(year, month)} · working days{" "}
               {monthDays || run?.month_days || "—"}
-              {isDemo ? " · demo" : ""}
             </p>
             <div className="rounded-lg border border-border bg-surface-sunken/40 px-3 py-2 grid grid-cols-2 gap-2 text-[11px]">
               <div>
