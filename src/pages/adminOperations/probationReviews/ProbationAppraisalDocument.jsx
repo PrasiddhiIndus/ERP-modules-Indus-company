@@ -8,6 +8,7 @@
  * (`onOpenSignature`), which saves to the same shared signature store.
  */
 import React, { forwardRef } from "react";
+import { Check, Loader2, SquarePen, X } from "lucide-react";
 import {
   PROBATION_RECOMMENDATIONS,
   PROBATION_WORKFLOW_STEPS,
@@ -17,6 +18,12 @@ import {
 import SignatureSection from "./SignatureSection";
 import { t } from "./probationStrings";
 import "./probationReview.css";
+
+function isoDateValue(iso) {
+  if (!iso) return "";
+  const d = String(iso).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : "";
+}
 
 const STEP_LABEL = {
   awaiting_l1: "Awaiting L1",
@@ -67,6 +74,12 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
     l2Remarks,
     returnComments,
     canEditL1,
+    canEditHeader = false,
+    canStartEdit = false,
+    isEditing = false,
+    onStartEdit,
+    onSaveEdit,
+    onCancelEdit,
     canEditL2Remarks,
     showReturnComments,
     activeSigRole,
@@ -80,6 +93,7 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
     busy,
     actionMessage,
     actions,
+    onHeaderChange,
     onScoreChange,
     onRecommendationChange,
     onL1RemarksChange,
@@ -124,33 +138,110 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
       <header className="pr-doc-head">
         <div className="pr-doc-title-row">
           <h1>PERFORMANCE APPRAISAL FORM [PROBATION REVIEW]</h1>
-          <span className={`pr-chip ${statusChip.cls}`}>{statusChip.label}</span>
+          <div className="pr-doc-actions pr-no-print">
+            {canStartEdit && !isEditing ? (
+              <button
+                type="button"
+                className="pr-btn pr-edit-btn"
+                disabled={busy}
+                onClick={() => onStartEdit?.()}
+                title={t("probation.editHint")}
+              >
+                <SquarePen className="pr-action-icon" strokeWidth={2.25} aria-hidden />
+                {t("probation.editForm")}
+              </button>
+            ) : null}
+            {canStartEdit && isEditing ? (
+              <>
+                <button
+                  type="button"
+                  className="pr-btn pr-cancel-btn"
+                  disabled={busy}
+                  onClick={() => onCancelEdit?.()}
+                >
+                  <X className="pr-action-icon" strokeWidth={2.25} aria-hidden />
+                  {t("probation.cancelEdit")}
+                </button>
+                <button
+                  type="button"
+                  className="pr-btn pr-btn-pri pr-save-btn"
+                  disabled={busy}
+                  onClick={() => onSaveEdit?.()}
+                >
+                  {busy ? (
+                    <Loader2 className="pr-action-icon animate-spin" strokeWidth={2.25} aria-hidden />
+                  ) : (
+                    <Check className="pr-action-icon" strokeWidth={2.25} aria-hidden />
+                  )}
+                  {busy ? t("probation.saving") : t("probation.saveChanges")}
+                </button>
+              </>
+            ) : null}
+            <span className={`pr-chip ${statusChip.cls}`}>{statusChip.label}</span>
+          </div>
         </div>
+        {isEditing ? <p className="pr-edit-banner pr-no-print">{t("probation.editingBanner")}</p> : null}
         <div className="pr-stripe" />
         <div className="pr-fields">
           <div className="pr-fld">
             <label>Name</label>
-            <input readOnly value={review.employee_name || ""} placeholder="Employee full name" />
+            <input
+              readOnly={!canEditHeader}
+              value={review.employee_name || ""}
+              placeholder="Employee full name"
+              onChange={(e) => onHeaderChange?.("employee_name", e.target.value)}
+            />
           </div>
           <div className="pr-fld">
             <label>Employee No</label>
-            <input readOnly value={review.employee_code || ""} placeholder="e.g. IFS-0000" />
+            <input
+              readOnly={!canEditHeader}
+              value={review.employee_code || ""}
+              placeholder="e.g. IFS-0000"
+              onChange={(e) => onHeaderChange?.("employee_code", e.target.value)}
+            />
           </div>
           <div className="pr-fld">
             <label>Designation</label>
-            <input readOnly value={review.designation || ""} placeholder="Designation" />
+            <input
+              readOnly={!canEditHeader}
+              value={review.designation || ""}
+              placeholder="Designation"
+              onChange={(e) => onHeaderChange?.("designation", e.target.value)}
+            />
           </div>
           <div className="pr-fld">
             <label>Department</label>
-            <input readOnly value={review.department || ""} placeholder="Department" />
+            <input
+              readOnly={!canEditHeader}
+              value={review.department || ""}
+              placeholder="Department"
+              onChange={(e) => onHeaderChange?.("department", e.target.value)}
+            />
           </div>
           <div className="pr-fld">
             <label>Date of Joining</label>
-            <input readOnly value={formatDate(review.date_of_joining)} />
+            {canEditHeader ? (
+              <input
+                type="date"
+                value={isoDateValue(review.date_of_joining)}
+                onChange={(e) => onHeaderChange?.("date_of_joining", e.target.value)}
+              />
+            ) : (
+              <input readOnly value={formatDate(review.date_of_joining)} />
+            )}
           </div>
           <div className="pr-fld">
             <label>Probation Completion Date</label>
-            <input readOnly value={formatDate(review.probation_completion_date)} />
+            {canEditHeader ? (
+              <input
+                type="date"
+                value={isoDateValue(review.probation_completion_date)}
+                onChange={(e) => onHeaderChange?.("probation_completion_date", e.target.value)}
+              />
+            ) : (
+              <input readOnly value={formatDate(review.probation_completion_date)} />
+            )}
           </div>
           <div className="pr-fld">
             <label>Work Level</label>
@@ -161,13 +252,24 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
           </div>
           <div className="pr-fld">
             <label>Review Deadline</label>
-            <input
-              readOnly
-              value={formatDate(review.deadline_date)}
-              className={
-                review.is_overdue || review.display_status === "overdue" ? "text-[var(--pr-bad,#b3261e)]" : undefined
-              }
-            />
+            {canEditHeader ? (
+              <input
+                type="date"
+                value={isoDateValue(review.deadline_date)}
+                onChange={(e) => onHeaderChange?.("deadline_date", e.target.value)}
+                className={
+                  review.is_overdue || review.display_status === "overdue" ? "text-[var(--pr-bad,#b3261e)]" : undefined
+                }
+              />
+            ) : (
+              <input
+                readOnly
+                value={formatDate(review.deadline_date)}
+                className={
+                  review.is_overdue || review.display_status === "overdue" ? "text-[var(--pr-bad,#b3261e)]" : undefined
+                }
+              />
+            )}
           </div>
         </div>
         {review.correction_comments ? (

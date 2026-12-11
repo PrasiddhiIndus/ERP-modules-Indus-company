@@ -5,10 +5,11 @@
  */
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, CalendarClock, Hash } from "lucide-react";
+import { ArrowRight, CalendarClock, Hash, Pencil, SquarePen } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
 import { empCodesMatch, fetchMyProbationReviews } from "./probationReviewApi";
 import { needsMyProbationAction } from "./probationReviewForm";
+import { getLatestProbationEdit } from "./probationEditHistory";
 import { PROBATION_REVIEWS_PATH, useProbationReviewsAccess } from "./probationAccess";
 import { t } from "./probationStrings";
 import "./probationIoTheme.css";
@@ -18,6 +19,21 @@ function statusClass(status) {
   if (status === "finalized") return "io-badge io-badge-success";
   if (status === "cancelled") return "io-badge io-badge-neutral";
   return "io-badge io-badge-warning";
+}
+
+function formatEditWhen(iso) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return String(iso);
+  }
 }
 
 export function ProbationPageHeader() {
@@ -50,6 +66,7 @@ export default function ProbationReviewsPage() {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [editMetaTick, setEditMetaTick] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,6 +86,13 @@ export default function ProbationReviewsPage() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // Refresh “Edited by …” when returning to this list after a save.
+  useEffect(() => {
+    const onFocus = () => setEditMetaTick((n) => n + 1);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
   const { pending, history } = useMemo(
@@ -100,15 +124,20 @@ export default function ProbationReviewsPage() {
         </div>
       ) : (
         <>
-          <Section title={t("probation.pendingSection")} items={pending} />
-          <Section title={t("probation.historySection")} items={history} />
+          <Section title={t("probation.pendingSection")} items={pending} showEditMeta={false} />
+          <Section
+            title={t("probation.historySection")}
+            items={history}
+            showEditMeta
+            editMetaTick={editMetaTick}
+          />
         </>
       )}
     </div>
   );
 }
 
-function Section({ title, items }) {
+function Section({ title, items, showEditMeta = false, editMetaTick = 0 }) {
   return (
     <section className="space-y-3">
       <div className="flex items-baseline justify-between gap-2">
@@ -121,44 +150,74 @@ function Section({ title, items }) {
         </div>
       ) : (
         <ul className="io-panel divide-y divide-[var(--border-subtle)] overflow-hidden">
-          {items.map((r) => (
-            <li key={r.id}>
-              <Link
-                to={`${PROBATION_REVIEWS_PATH}/${encodeURIComponent(r.id)}`}
-                className="group flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-[var(--card-muted)] sm:gap-4 sm:px-5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="io-text truncate font-semibold">{r.employee_name || r.employee_code}</p>
-                    <span className={`shrink-0 capitalize ${statusClass(r.display_status)}`}>
-                      {t(`probation.status.${r.display_status}`, { defaultValue: r.display_status })}
-                    </span>
+          {items.map((r) => {
+            const latest = showEditMeta ? getLatestProbationEdit(r.id) : null;
+            // editMetaTick forces re-read of localStorage after returning from form.
+            void editMetaTick;
+            const editorLabel = latest
+              ? [latest.actor_name, latest.actor_code].filter(Boolean).join(" · ")
+              : "";
+            const detailBase = `${PROBATION_REVIEWS_PATH}/${encodeURIComponent(r.id)}`;
+            return (
+              <li key={r.id} className="flex items-stretch">
+                <Link
+                  to={detailBase}
+                  className="group flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 transition-colors hover:bg-[var(--card-muted)] sm:gap-4 sm:px-5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="io-text truncate font-semibold">{r.employee_name || r.employee_code}</p>
+                      <span className={`shrink-0 capitalize ${statusClass(r.display_status)}`}>
+                        {t(`probation.status.${r.display_status}`, { defaultValue: r.display_status })}
+                      </span>
+                    </div>
+                    <div className="io-text-muted mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                      <span className="inline-flex items-center gap-1">
+                        <Hash className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
+                        {r.employee_code}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <CalendarClock className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
+                        DOJ {r.date_of_joining}
+                      </span>
+                      <span>Trigger {r.trigger_date}</span>
+                      <span
+                        className={
+                          r.is_overdue || r.display_status === "overdue"
+                            ? "font-semibold text-[var(--status-danger)]"
+                            : undefined
+                        }
+                      >
+                        Due {r.deadline_date}
+                      </span>
+                    </div>
+                    {latest ? (
+                      <p className="io-text mt-2 flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--accent-primary)]">
+                        <Pencil className="h-3.5 w-3.5 shrink-0" strokeWidth={2.25} aria-hidden />
+                        {t("probation.listEditedBy", {
+                          name: editorLabel || "—",
+                          when: formatEditWhen(latest.at),
+                        })}
+                      </p>
+                    ) : null}
                   </div>
-                  <div className="io-text-muted mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                    <span className="inline-flex items-center gap-1">
-                      <Hash className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                      {r.employee_code}
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <CalendarClock className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                      DOJ {r.date_of_joining}
-                    </span>
-                    <span>Trigger {r.trigger_date}</span>
-                    <span
-                      className={
-                        r.is_overdue || r.display_status === "overdue"
-                          ? "font-semibold text-[var(--status-danger)]"
-                          : undefined
-                      }
+                  <ArrowRight className="io-text-muted h-4 w-4 shrink-0 transition group-hover:translate-x-0.5 group-hover:text-[var(--accent-primary)]" />
+                </Link>
+                {showEditMeta ? (
+                  <div className="flex shrink-0 items-center border-l border-[var(--border-subtle)] px-2 sm:px-3">
+                    <Link
+                      to={`${detailBase}?edit=1`}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--card-muted)] text-[var(--accent-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/10"
+                      title={t("probation.openEdit")}
+                      aria-label={t("probation.openEdit")}
                     >
-                      Due {r.deadline_date}
-                    </span>
+                      <SquarePen className="h-4 w-4" strokeWidth={2.25} aria-hidden />
+                    </Link>
                   </div>
-                </div>
-                <ArrowRight className="io-text-muted h-4 w-4 shrink-0 transition group-hover:translate-x-0.5 group-hover:text-[var(--accent-primary)]" />
-              </Link>
-            </li>
-          ))}
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
