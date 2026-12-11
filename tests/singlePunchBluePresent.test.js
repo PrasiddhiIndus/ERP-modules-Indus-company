@@ -9,6 +9,8 @@ import {
   resolveRegisterPurplePresentDisplay,
   shouldRenderPodAsPresentGreen,
   SINGLE_PUNCH_BLUE_PRESENT_START_MONTH,
+  REGISTER_MARK_HALF_WFH_ALONE,
+  REGISTER_BULK_BUTTON_CLASS,
 } from "../src/lib/attendanceDaily.js";
 
 describe("single-punch sky-blue Present (from 2026-12)", () => {
@@ -31,10 +33,10 @@ describe("single-punch sky-blue Present (from 2026-12)", () => {
     expect(isRegisterSinglePunchBluePresent("P/CL", ctx)).toBe(false);
   });
 
-  it("zeros present credit for single-punch blue P and keeps P(OD) credit", () => {
+  it("credits 1 Total Present for single-punch blue P from Dec 2026 (multi-punch unchanged)", () => {
     const blue = { year: 2026, month: 12, day: 7, punchCount: 1 };
-    expect(registerPresentDayCreditForCell("P", blue)).toBe(0);
-    expect(registerPresentDaySummaryCreditForCell("P", blue)).toBe(0);
+    expect(registerPresentDayCreditForCell("P", blue)).toBe(1);
+    expect(registerPresentDaySummaryCreditForCell("P", blue)).toBe(1);
     expect(registerPresentDaySummaryCreditForCell("P(OD)", blue)).toBe(1);
     expect(registerPresentDaySummaryCreditForCell("T", blue)).toBe(1);
     // Prior months keep full credit even with one punch.
@@ -102,7 +104,7 @@ describe("single-punch sky-blue Present (from 2026-12)", () => {
     ).toBe(true);
   });
 
-  it("reduces Total present via attachRegisterRowSummaries when punch lookup is provided", () => {
+  it("counts single-punch and multi-punch Present as 1 in Total present from Dec 2026", () => {
     // Wednesday 2026-12-09 — working day, not Sunday/WO edge cases.
     const dayMarks = { 9: "P" };
     const punches = [{ empCode: "1001", punchDate: "2026-12-09", punchTime: "09:15" }];
@@ -115,7 +117,7 @@ describe("single-punch sky-blue Present (from 2026-12)", () => {
       31,
       { year: 2026, month: 12, punchByEmpDate }
     );
-    expect(row.summary.totalPresent).toBe(0);
+    expect(row.summary.totalPresent).toBe(1);
 
     const [withTwoPunches] = attachRegisterRowSummaries(
       [{ empCode: "1001", employeeName: "Test", department: "HR", dayMarks }],
@@ -140,7 +142,7 @@ describe("single-punch sky-blue Present (from 2026-12)", () => {
     );
     expect(podPriority.summary.totalPresent).toBe(1);
 
-    // Prior month: single punch still credits 1.
+    // Prior month: single punch still credits 1 (historical behaviour unchanged).
     const [historical] = attachRegisterRowSummaries(
       [{ empCode: "1001", employeeName: "Test", department: "HR", dayMarks: { 9: "P" } }],
       {},
@@ -157,3 +159,33 @@ describe("single-punch sky-blue Present (from 2026-12)", () => {
   });
 });
 
+describe("WFH cell colour uses Present green", () => {
+  const presentGreen = "#1a7a1a";
+
+  it("solid WFH and half-WFH alone match Present green", () => {
+    expect(resolveRegisterMarkCellColors("WFH").bg).toBe(presentGreen);
+    expect(resolveRegisterMarkCellColors("WFH").border).toBe(presentGreen);
+    expect(resolveRegisterMarkCellColors(REGISTER_MARK_HALF_WFH_ALONE).bg).toBe(presentGreen);
+    expect(resolveRegisterMarkCellColors(REGISTER_MARK_HALF_WFH_ALONE).topLeft).toBe(presentGreen);
+  });
+
+  it("WFH halves in composites use Present green (not info blue)", () => {
+    expect(resolveRegisterMarkCellColors("P/WFH").bottomRight).toBe(presentGreen);
+    expect(resolveRegisterMarkCellColors("P(OD)/WFH").bottomRight).toBe(presentGreen);
+    expect(resolveRegisterMarkCellColors("WFH/SL").topLeft).toBe(presentGreen);
+    expect(resolveRegisterMarkCellColors("WFH/CL").topLeft).toBe(presentGreen);
+    expect(resolveRegisterMarkCellColors("WFH/PL").topLeft).toBe(presentGreen);
+    expect(resolveRegisterMarkCellColors("WFH/LWP").topLeft).toBe(presentGreen);
+  });
+
+  it("Mark WFH bulk button uses Present success styling", () => {
+    expect(REGISTER_BULK_BUTTON_CLASS.WFH).toContain("bg-success");
+    expect(REGISTER_BULK_BUTTON_CLASS.WFH).not.toContain("bg-info");
+  });
+
+  it("keeps single-punch Present sky-blue distinct from WFH green", () => {
+    expect(resolveRegisterMarkCellColors("P", { purplePresent: true }).bg).toBe("#0ea5e9");
+    expect(resolveRegisterMarkCellColors("WFH").bg).toBe(presentGreen);
+    expect(resolveRegisterMarkCellColors("P").bg).toBe(presentGreen);
+  });
+});

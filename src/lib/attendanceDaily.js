@@ -850,7 +850,8 @@ export function isPlClSlOnWeekoffDate(mark, { year, month, day, department, empl
 }
 
 /**
- * Single-punch sky-blue Present (display + Total present) starts this month.
+ * Single-punch sky-blue Present display starts this month.
+ * From this month onward the cell stays sky-blue (#0ea5e9) and still credits 1 to Total Present.
  * Earlier months keep the prior unusual-window blue display and full present credit.
  */
 export const SINGLE_PUNCH_BLUE_PRESENT_START_MONTH = "2026-12";
@@ -915,10 +916,9 @@ export function resolveRegisterPurplePresentDisplay({
   );
 }
 
-/** Present credit for a day cell (PL/CL/SL on weekoff → 0; single-punch blue P → 0). */
+/** Present credit for a day cell (PL/CL/SL on weekoff → 0). Single-punch blue P still credits 1. */
 export function registerPresentDayCreditForCell(mark, ctx = {}) {
   if (isPlClSlOnWeekoffDate(mark, ctx)) return 0;
-  if (isRegisterSinglePunchBluePresent(mark, ctx)) return 0;
   return registerPresentDayCredit(mark);
 }
 
@@ -1043,8 +1043,7 @@ export function registerPresentDaySummaryCreditForCell(mark, ctx = {}) {
   ) {
     return 0;
   }
-  // Single-punch sky-blue P: 0 Total present / attendance credit (start month onward).
-  if (isRegisterSinglePunchBluePresent(mark, ctx)) return 0;
+  // Single-punch sky-blue P (start month+): display-only colour; still credits 1 via present marks.
   if (isCoOnWoNhPhDate(mark, ctx)) return 0;
   if (isPaidThirdSaturdayWeekoffCell(mark, ctx)) return 1;
   if (isPaidThirdSaturdayWorkingDeptCell(mark, ctx)) return 1;
@@ -1073,7 +1072,7 @@ export function registerMarkStatusLabel(mark) {
 /**
  * Present vs marked-other vs unmarked for one calendar day across register rows.
  * Unmarked = no punch and no stored mark (blank cell).
- * Single-punch blue P (start month+) counts as marked-other, not present.
+ * Single-punch blue P (start month+) still counts as present (display colour only).
  */
 export function computeDayAttendanceBreakdown(rows, day, { year, month, punchByEmpDate = null } = {}) {
   const presentEmployees = [];
@@ -1320,7 +1319,7 @@ export const REGISTER_BULK_BUTTON_CLASS = {
   "P(OD)": "bg-info hover:bg-info text-white",
   L: "bg-critical hover:bg-critical text-white",
   LWP: "bg-critical hover:bg-critical text-white",
-  WFH: "bg-info hover:bg-info text-white",
+  WFH: "bg-success hover:bg-accent-deep text-white",
   PL: "bg-critical hover:bg-critical text-white",
   CL: "bg-critical hover:bg-critical text-white",
   SL: "bg-critical hover:bg-critical text-white",
@@ -1401,22 +1400,22 @@ export const REGISTER_MARK_CELL_COLORS = {
     topLeft: "#1a7a1a",
     bottomRight: "#c62818",
   },
-  /** Diagonal: Present first half + WFH second half (Indus One P/WFH). */
+  /** Diagonal: Present first half + WFH second half (Indus One P/WFH). WFH uses Present green. */
   "P/WFH": {
     bg: "#1a7a1a",
-    border: TOKENS.info,
+    border: "#1a7a1a",
     text: "white",
     diagonal: true,
     topLeft: "#1a7a1a",
-    bottomRight: TOKENS.info,
+    bottomRight: "#1a7a1a",
   },
   /** Display-only half-day WFH alone (no punch/leave yet). */
   [REGISTER_MARK_HALF_WFH_ALONE]: {
-    bg: TOKENS.info,
+    bg: "#1a7a1a",
     border: TOKENS.borderStrong,
     text: "white",
     diagonal: true,
-    topLeft: TOKENS.info,
+    topLeft: "#1a7a1a",
     bottomRight: TOKENS.surfaceSunken,
   },
   /** Display-only half-day tour alone (no punch/leave/WFH yet). */
@@ -1430,11 +1429,11 @@ export const REGISTER_MARK_CELL_COLORS = {
   },
   "P(OD)/WFH": {
     bg: "#9a2a9a",
-    border: TOKENS.info,
+    border: "#1a7a1a",
     text: "white",
     diagonal: true,
     topLeft: "#9a2a9a",
-    bottomRight: TOKENS.info,
+    bottomRight: "#1a7a1a",
   },
   "P(OD)/SL": {
     bg: "#9a2a9a",
@@ -1493,59 +1492,59 @@ export const REGISTER_MARK_CELL_COLORS = {
     bottomRight: "#c62818",
   },
   "WFH/SL": {
-    bg: TOKENS.info,
+    bg: "#1a7a1a",
     border: "#c62818",
     text: "white",
     diagonal: true,
-    topLeft: TOKENS.info,
+    topLeft: "#1a7a1a",
     bottomRight: "#c62818",
   },
   "WFH/CL": {
-    bg: TOKENS.info,
+    bg: "#1a7a1a",
     border: "#c62818",
     text: "white",
     diagonal: true,
-    topLeft: TOKENS.info,
+    topLeft: "#1a7a1a",
     bottomRight: "#c62818",
   },
   "WFH/PL": {
-    bg: TOKENS.info,
+    bg: "#1a7a1a",
     border: "#c62818",
     text: "white",
     diagonal: true,
-    topLeft: TOKENS.info,
+    topLeft: "#1a7a1a",
     bottomRight: "#c62818",
   },
   "WFH/LWP": {
-    bg: TOKENS.info,
+    bg: "#1a7a1a",
     border: "#c62818",
     text: "white",
     diagonal: true,
-    topLeft: TOKENS.info,
+    topLeft: "#1a7a1a",
     bottomRight: "#c62818",
   },
   "WFH/CO": {
-    bg: TOKENS.info,
+    bg: "#1a7a1a",
     border: "#c62818",
     text: "white",
     diagonal: true,
-    topLeft: TOKENS.info,
+    topLeft: "#1a7a1a",
     bottomRight: "#c62818",
   },
   "WFH/SPLA": {
-    bg: TOKENS.info,
+    bg: "#1a7a1a",
     border: "#c62818",
     text: "white",
     diagonal: true,
-    topLeft: TOKENS.info,
+    topLeft: "#1a7a1a",
     bottomRight: "#c62818",
   },
   "WFH/SPLB": {
-    bg: TOKENS.info,
+    bg: "#1a7a1a",
     border: "#c62818",
     text: "white",
     diagonal: true,
-    topLeft: TOKENS.info,
+    topLeft: "#1a7a1a",
     bottomRight: "#c62818",
   },
   /** Diagonal display-only: leave first half (red) + Present second half (green). */
@@ -1597,6 +1596,15 @@ export const REGISTER_MARK_CELL_COLORS = {
     topLeft: "#c62818",
     bottomRight: "#1a7a1a",
   },
+  /** Display-only WFH first + Present second; WFH uses Present green. */
+  "WFH/P": {
+    bg: "#1a7a1a",
+    border: "#1a7a1a",
+    text: "white",
+    diagonal: true,
+    topLeft: "#1a7a1a",
+    bottomRight: "#1a7a1a",
+  },
   "LWP/PL": { bg: "#c62818", border: "#c62818", text: "white", dual: true },
   "LWP/SL": { bg: "#c62818", border: "#c62818", text: "white", dual: true },
   "LWP/CL": { bg: "#c62818", border: "#c62818", text: "white", dual: true },
@@ -1634,7 +1642,7 @@ export const REGISTER_MARK_CELL_COLORS = {
     topLeft: "#1a7a1a",
     bottomRight: "#1a7a1a",
   },
-  WFH: { bg: TOKENS.info, border: TOKENS.info, text: "white" },
+  WFH: { bg: "#1a7a1a", border: "#1a7a1a", text: "white" },
   [REGISTER_MARK_LEFT]: { bg: TOKENS.textMuted, border: TOKENS.textSecondary, text: "white" },
 };
 
