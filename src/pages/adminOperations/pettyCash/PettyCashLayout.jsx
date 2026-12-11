@@ -24,8 +24,8 @@ const TABS = [
     to: `${PETTY_CASH_APP_PATH}/masters`,
     label: "Overhead & Vendor Master",
     icon: Layers,
-    title: "Overhead & Vendor Master",
-    subtitle: "Manage overhead categories and vendors used on daily petty cash expenses.",
+    title: "Overhead, Vendor & Payment By Master",
+    subtitle: "Manage overhead categories, vendors, and Payment By people used on daily petty cash expenses.",
   },
 ];
 

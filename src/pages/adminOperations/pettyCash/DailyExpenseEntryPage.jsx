@@ -37,6 +37,7 @@ import {
   formatInr,
   listExpenseEntries,
   PAYMENT_MODES,
+  paymentBySelectOptions,
   removeVoucherAttachment,
   todayIst,
   updateVoucher,
@@ -49,6 +50,7 @@ const PAGE_SIZES = [25, 50, 100];
 const blankForm = () => ({
   expenseDate: todayIst(),
   paymentMode: "",
+  paymentBy: "",
   overheadCategoryId: "",
   expenseCategoryName: "",
   description: "",
@@ -62,6 +64,7 @@ function formFromVoucher(v) {
   return {
     expenseDate: v.expense_date || todayIst(),
     paymentMode: v.payment_mode || "",
+    paymentBy: v.payment_by || "",
     overheadCategoryId: v.overhead_category_id != null ? String(v.overhead_category_id) : "",
     expenseCategoryName: v.expense_category_name || "",
     description: v.description || "",
@@ -85,6 +88,7 @@ function validate(f) {
   if (!f.expenseDate) e.expenseDate = "Expense date is required";
   else if (f.expenseDate > todayIst()) e.expenseDate = "Expense date cannot be in the future";
   if (!f.paymentMode) e.paymentMode = "Select a payment mode";
+  if (!f.paymentBy) e.paymentBy = "Select Payment By";
   if (!f.overheadCategoryId) e.overheadCategoryId = "Select an overhead category";
   if (!String(f.expenseCategoryName || "").trim()) e.expenseCategoryName = "Expense category is required";
   if (String(f.description).trim().length < 5) e.description = "Description must be at least 5 characters";
@@ -370,8 +374,15 @@ function AttachmentPicker({ files, onChange, disabled }) {
 
 export default function DailyExpenseEntryPage() {
   const { canManageMasters } = usePettyCashAccess();
-  const { overheads, vendors, loaded: mastersLoaded, error: mastersError } = usePettyCashMasters();
+  const {
+    overheads,
+    vendors,
+    paymentByPeople,
+    loaded: mastersLoaded,
+    error: mastersError,
+  } = usePettyCashMasters();
   const vendorOptions = useMemo(() => activeVendors(vendors), [vendors]);
+  const paymentByOptions = useMemo(() => paymentBySelectOptions(paymentByPeople), [paymentByPeople]);
   const ohName = useCallback(
     (id) => overheads.find((o) => o.id === id)?.name || "—",
     [overheads]
@@ -427,6 +438,7 @@ export default function DailyExpenseEntryPage() {
         v.expense_category_name,
         v.description,
         v.payment_mode,
+        v.payment_by,
         v.remarks,
         ohName(v.overhead_category_id),
         formatInr(v.amount),
@@ -478,8 +490,13 @@ export default function DailyExpenseEntryPage() {
       },
       {
         key: "payment_mode",
-        label: "Payment",
+        label: "Payment Mode",
         render: (row) => row.payment_mode || "—",
+      },
+      {
+        key: "payment_by",
+        label: "Payment By",
+        render: (row) => row.payment_by || "—",
       },
       {
         key: "amount",
@@ -637,6 +654,7 @@ export default function DailyExpenseEntryPage() {
         canManageMasters={canManageMasters}
         overheads={overheads}
         vendorOptions={vendorOptions}
+        paymentByOptions={paymentByOptions}
         mastersLoaded={mastersLoaded}
         mastersError={mastersError}
         onSubmitted={async () => {
@@ -651,6 +669,7 @@ export default function DailyExpenseEntryPage() {
         canEdit={canManageMasters}
         overheads={overheads}
         vendorOptions={vendorOptions}
+        paymentByPeople={paymentByPeople}
         ohName={ohName}
         onSaved={(updated) => {
           if (!updated?.id) return;
@@ -676,6 +695,7 @@ function NewExpenseModal({
   canManageMasters,
   overheads,
   vendorOptions,
+  paymentByOptions,
   mastersLoaded,
   mastersError,
   onSubmitted,
@@ -687,6 +707,7 @@ function NewExpenseModal({
   const today = todayIst();
   const noOverheads = mastersLoaded && !overheads.length;
   const noVendors = mastersLoaded && !vendorOptions.length;
+  const noPaymentByPeople = mastersLoaded && !paymentByOptions.length;
 
   useEffect(() => {
     if (!open) return;
@@ -706,9 +727,12 @@ function NewExpenseModal({
       if (f.paidTo && !vendorOptions.some((v) => v.name === f.paidTo)) {
         next = { ...next, paidTo: "" };
       }
+      if (f.paymentBy && !paymentByOptions.some((m) => m.name === f.paymentBy)) {
+        next = { ...next, paymentBy: "" };
+      }
       return next;
     });
-  }, [open, mastersLoaded, overheads, vendorOptions]);
+  }, [open, mastersLoaded, overheads, vendorOptions, paymentByOptions]);
 
   const set = (key) => (e) => {
     const value = e?.target ? e.target.value : e;
@@ -814,11 +838,42 @@ function NewExpenseModal({
               />
             </FormField>
             <FormField label="Payment Mode" required error={errors.paymentMode} htmlFor="pc-mode">
-              <select id="pc-mode" value={form.paymentMode} onChange={set("paymentMode")} className={input("paymentMode")}>
+              <select
+                id="pc-mode"
+                value={form.paymentMode}
+                onChange={set("paymentMode")}
+                className={input("paymentMode")}
+              >
                 <option value="">Select mode</option>
                 {PAYMENT_MODES.map((m) => (
                   <option key={m} value={m}>
                     {m}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField
+              label="Payment By"
+              required
+              error={errors.paymentBy}
+              hint={
+                noPaymentByPeople
+                  ? "Add people in Payment By Master"
+                  : "From Payment By Master (active people only)"
+              }
+              htmlFor="pc-payment-by"
+            >
+              <select
+                id="pc-payment-by"
+                value={form.paymentBy}
+                onChange={set("paymentBy")}
+                disabled={noPaymentByPeople}
+                className={input("paymentBy")}
+              >
+                <option value="">{noPaymentByPeople ? "No people yet" : "Select Payment By"}</option>
+                {paymentByOptions.map((m) => (
+                  <option key={m.id} value={m.name}>
+                    {m.name}
                   </option>
                 ))}
               </select>
@@ -1049,7 +1104,16 @@ function AttachmentLinks({
   );
 }
 
-function ExpenseDetailDrawer({ voucher, onClose, canEdit, overheads, vendorOptions, ohName, onSaved }) {
+function ExpenseDetailDrawer({
+  voucher,
+  onClose,
+  canEdit,
+  overheads,
+  vendorOptions,
+  paymentByPeople,
+  ohName,
+  onSaved,
+}) {
   const open = Boolean(voucher);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(blankForm);
@@ -1082,6 +1146,11 @@ function ExpenseDetailDrawer({ voucher, onClose, canEdit, overheads, vendorOptio
     }
     return list;
   }, [vendorOptions, form.paidTo]);
+
+  const paymentSelectOptions = useMemo(
+    () => paymentBySelectOptions(paymentByPeople, form.paymentBy),
+    [paymentByPeople, form.paymentBy]
+  );
 
   const set = (key) => (e) => {
     const value = e?.target ? e.target.value : e;
@@ -1158,6 +1227,21 @@ function ExpenseDetailDrawer({ voucher, onClose, canEdit, overheads, vendorOptio
                 {PAYMENT_MODES.map((m) => (
                   <option key={m} value={m}>
                     {m}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            <FormField label="Payment By" required error={errors.paymentBy} htmlFor="pc-edit-payment-by">
+              <select
+                id="pc-edit-payment-by"
+                value={form.paymentBy}
+                onChange={set("paymentBy")}
+                className={input("paymentBy")}
+              >
+                <option value="">Select Payment By</option>
+                {paymentSelectOptions.map((m) => (
+                  <option key={m.id} value={m.name}>
+                    {m.name}
                   </option>
                 ))}
               </select>
@@ -1278,7 +1362,8 @@ function ExpenseDetailDrawer({ voucher, onClose, canEdit, overheads, vendorOptio
             <DetailField label="Overhead">{ohName(voucher.overhead_category_id)}</DetailField>
             <DetailField label="Expense category">{voucher.expense_category_name}</DetailField>
             <DetailField label="Vendor / Paid to">{voucher.paid_to}</DetailField>
-            <DetailField label="Payment mode">{voucher.payment_mode}</DetailField>
+            <DetailField label="Payment Mode">{voucher.payment_mode}</DetailField>
+            <DetailField label="Payment By">{voucher.payment_by || "—"}</DetailField>
             <DetailField label="Amount">
               <span className="font-semibold tabular-nums">{formatInr(voucher.amount)}</span>
             </DetailField>

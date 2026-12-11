@@ -1,9 +1,9 @@
 /**
- * Petty Cash data layer: overhead categories, vendors, vouchers, and R2 attachment metadata.
+ * Petty Cash data layer: overhead categories, vendors, Payment By people, vouchers, and R2 attachments.
  *
  * One in-memory store is shared by every Petty Cash screen, so a change made in the
- * Overhead & Vendor Master shows up straight away in Daily Expense Entry (same tab), and each
- * screen also reloads when it mounts or the window regains focus.
+ * Overhead / Vendor / Payment By Master shows up straight away in Daily Expense Entry (same tab),
+ * and each screen also reloads when it mounts or the window regains focus.
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { actorLabel, fetchActivityActors } from "../../../lib/activityLogView";
@@ -13,6 +13,7 @@ import { deletePettyCashR2Object, uploadPettyCashFileToR2 } from "../../../lib/p
 const EMPTY = Object.freeze({
   overheads: [],
   vendors: [],
+  paymentByPeople: [],
   usage: {},
   loading: true,
   loaded: false,
@@ -44,6 +45,10 @@ export function pettyCashErrorMessage(error, fallback = "Something went wrong. P
   if (code === "23505") {
     if (msg.includes("uq_overhead_category_name")) return "An overhead category with this name already exists.";
     if (msg.includes("uq_petty_cash_vendor_name")) return "A vendor with this name already exists.";
+    if (msg.includes("uq_petty_cash_payment_by_name")) return "A person with this Payment By name already exists.";
+    if (msg.includes("uq_petty_cash_payment_by_employee_master")) {
+      return "This employee is already in Payment By Master.";
+    }
     return "This record already exists.";
   }
   if (code === "23503") return "This record is still in use and cannot be removed.";
@@ -54,12 +59,16 @@ export function pettyCashErrorMessage(error, fallback = "Something went wrong. P
 }
 
 async function fetchAll() {
-  const [oh, vd, us] = await Promise.all([
+  const [oh, vd, pb, us] = await Promise.all([
     supabase.from("overhead_category").select("id, name, code, created_at").order("name"),
     supabase.from("petty_cash_vendor").select("id, name, contact_num, is_active, created_at").order("name"),
+    supabase
+      .from("petty_cash_payment_by")
+      .select("id, name, employee_master_id, is_active, created_at")
+      .order("name"),
     supabase.from("overhead_category_usage").select("overhead_category_id, voucher_count, spent_this_month"),
   ]);
-  const err = oh.error || vd.error || us.error;
+  const err = oh.error || vd.error || pb.error || us.error;
   if (err) throw err;
   const usage = {};
   for (const row of us.data || []) {
@@ -68,7 +77,12 @@ async function fetchAll() {
       spentThisMonth: Number(row.spent_this_month) || 0,
     };
   }
-  return { overheads: oh.data || [], vendors: vd.data || [], usage };
+  return {
+    overheads: oh.data || [],
+    vendors: vd.data || [],
+    paymentByPeople: pb.data || [],
+    usage,
+  };
 }
 
 /** Reload masters + usage. Concurrent callers share one request. */
@@ -178,13 +192,118 @@ export function activeVendors(vendors) {
 }
 
 // ---------------------------------------------------------------------------
+// Payment By people (Payment By Master → Payment By dropdown)
+// Selected from Employee Master; name only is shown / stored on vouchers.
+// ---------------------------------------------------------------------------
+
+/** Payload for insert / update of petty_cash_payment_by. */
+export function paymentByWritePayload({ name, employeeMasterId, isActive } = {}) {
+  const row = {};
+  if (name !== undefined) row.name = cleanName(name);
+  if (employeeMasterId !== undefined) {
+    const n = Number(employeeMasterId);
+    row.employee_master_id = Number.isFinite(n) ? n : null;
+  }
+  if (isActive !== undefined) row.is_active = Boolean(isActive);
+  return row;
+}
+
+/**
+ * Typeahead against Employee Master. Returns display names only (+ id for linking).
+ * Suggestions appear only after the user types (callers pass term length ≥ 2).
+ */
+export async function searchEmployeeNamesForPaymentBy(term, { excludeEmployeeMasterIds = [] } = {}) {
+  const q = String(term || "").trim();
+  if (q.length < 2) return [];
+  const safe = q.replace(/[%(),]/g, " ").trim();
+  if (!safe) return [];
+
+  const excluded = new Set(
+    (excludeEmployeeMasterIds || []).map((id) => String(id)).filter(Boolean)
+  );
+
+  const { data, error } = await supabase
+    .from("admin_ifsp_employee_master")
+    .select("id, full_name, status")
+    .ilike("full_name", `%${safe}%`)
+    .order("full_name", { ascending: true })
+    .limit(25);
+
+  if (error) throw new Error(pettyCashErrorMessage(error, "Could not search Employee Master."));
+
+  return (data || [])
+    .map((row) => ({
+      employeeMasterId: row.id,
+      name: cleanName(row.full_name),
+      status: String(row.status || "").trim(),
+    }))
+    .filter((row) => {
+      if (!row.employeeMasterId || !row.name) return false;
+      if (excluded.has(String(row.employeeMasterId))) return false;
+      const status = row.status.toLowerCase();
+      // Prefer active employees; still allow blank status for older rows.
+      if (status && status !== "active") return false;
+      return true;
+    })
+    .map(({ employeeMasterId, name }) => ({ employeeMasterId, name }))
+    .slice(0, 15);
+}
+
+/** Add a selected Employee Master person to Payment By Master (name snapshot only). */
+export function createPaymentByPerson({ name, employeeMasterId } = {}) {
+  const clean = cleanName(name);
+  if (!clean) throw new Error("Select an employee from Employee Master.");
+  const payload = paymentByWritePayload({ name: clean, employeeMasterId, isActive: true });
+  if (payload.employee_master_id == null) {
+    throw new Error("Select an employee from Employee Master.");
+  }
+  return run(supabase.from("petty_cash_payment_by").insert(payload).select().single());
+}
+
+/** Activate / deactivate (or refresh display name) — does not invent free-text people. */
+export function updatePaymentByPerson(id, { name, isActive } = {}) {
+  return run(
+    supabase
+      .from("petty_cash_payment_by")
+      .update(paymentByWritePayload({ name, isActive }))
+      .eq("id", id)
+      .select()
+      .single()
+  );
+}
+
+export function deletePaymentByPerson(id) {
+  return run(supabase.from("petty_cash_payment_by").delete().eq("id", id));
+}
+
+/** Active people for Daily Expense Entry (name is copied onto voucher.payment_by). */
+export function activePaymentByPeople(people) {
+  return (people || []).filter((p) => p.is_active !== false);
+}
+
+/**
+ * Options for Payment By: active people from Payment By Master, plus a legacy name
+ * already on the voucher so edit/history never breaks when a person was deactivated
+ * or removed. Never sourced from Vendor Master. Names only — no employee codes.
+ */
+export function paymentBySelectOptions(people, selectedName = "") {
+  const list = activePaymentByPeople(people).map((p) => ({ id: p.id, name: p.name }));
+  const selected = String(selectedName || "").trim();
+  if (selected && !list.some((p) => p.name === selected)) {
+    list.unshift({ id: `legacy:${selected}`, name: selected });
+  }
+  return list;
+}
+
+// ---------------------------------------------------------------------------
 // Vouchers (Daily Expense Entry)
 // ---------------------------------------------------------------------------
 
+/** Hard-coded Payment Mode options — unchanged original field (not from Payment By Master). */
 export const PAYMENT_MODES = ["Cash", "UPI", "Bank", "Other"];
 
 const VOUCHER_SELECT =
-  "id, voucher_no, expense_date, payment_mode, overhead_category_id, expense_category_name, description, amount, paid_to, remarks, attachments, created_at, created_by";
+  "id, voucher_no, expense_date, payment_mode, payment_by, overhead_category_id, expense_category_name, description, amount, paid_to, remarks, attachments, created_at, created_by";
 
 /**
  * Map each voucher's created_by (auth user id) → display name via profiles + Employee Master.
@@ -225,7 +344,7 @@ export async function listVouchersBetween(fromIso, toIso, maxRows = 20000) {
   for (let start = 0; start < maxRows; start += PAGE) {
     const { data, error } = await supabase
       .from("petty_cash_voucher")
-      .select("id, expense_date, payment_mode, overhead_category_id, expense_category_name, amount")
+      .select("id, expense_date, payment_mode, payment_by, overhead_category_id, expense_category_name, amount")
       .gte("expense_date", fromIso)
       .lte("expense_date", toIso)
       .order("expense_date", { ascending: true })
@@ -302,14 +421,16 @@ function attachmentObjectKey(att) {
 
 /**
  * Create a voucher, then upload optional files to Cloudflare R2 and persist attachment metadata.
- * @param {{ expenseDate, paymentMode, overheadCategoryId, expenseCategoryName, description, amount, paidTo, remarks, files?: File[] }} input
+ * @param {{ expenseDate, paymentMode, paymentBy, overheadCategoryId, expenseCategoryName, description, amount, paidTo, remarks, files?: File[] }} input
  */
 export async function createVoucher(input) {
+  const paymentBy = String(input.paymentBy || "").trim();
   const { data, error } = await supabase
     .from("petty_cash_voucher")
     .insert({
       expense_date: input.expenseDate,
       payment_mode: input.paymentMode,
+      payment_by: paymentBy || null,
       overhead_category_id: input.overheadCategoryId,
       expense_category_name: cleanName(input.expenseCategoryName),
       description: String(input.description || "").trim(),
@@ -376,9 +497,11 @@ export async function updateVoucher(id, input) {
     failures.push(...uploaded.failures);
   }
 
+  const paymentBy = String(input.paymentBy || "").trim();
   const patch = {
     expense_date: input.expenseDate,
     payment_mode: input.paymentMode,
+    payment_by: paymentBy || null,
     overhead_category_id: input.overheadCategoryId,
     expense_category_name: cleanName(input.expenseCategoryName),
     description: String(input.description || "").trim(),
