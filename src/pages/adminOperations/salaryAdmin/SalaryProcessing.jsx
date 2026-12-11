@@ -989,8 +989,10 @@ function ScopeSalarySheetTable({
   /** All Employees only — Processed / Payslip / Held hide voucher. */
   showVoucherColumn = false,
 }) {
+  // Selection stays available after month-end; only salary-locked rows skip select.
+  // payMonthClosed freezes P.Days / amounts only (data), not checkboxes.
   const selectableIds = lines
-    .filter((l) => !lineEditsLocked(l, payMonthClosed))
+    .filter((l) => !lineIsSalaryLocked(l))
     .map((l) => String(l.employee_master_id || ""))
     .filter(Boolean);
   const selectedSet = new Set((selectedIds || []).map(String));
@@ -1058,8 +1060,9 @@ function ScopeSalarySheetTable({
             lines.map((line, idx) => {
               const empKey = String(line.employee_master_id);
               const checked = selectedIds.some((id) => String(id) === empKey);
-              const rowLocked = lineEditsLocked(line, payMonthClosed);
-              const rowReadOnly = readOnly || rowLocked;
+              const salaryLocked = lineIsSalaryLocked(line);
+              const dataLocked = lineEditsLocked(line, payMonthClosed);
+              const rowReadOnly = readOnly || dataLocked;
               const lineWorking = resolveLineWorkingDays(line, workingDays, payYear, payMonth);
               const consultantDays = Number(
                 line.consultant_p_days ??
@@ -1083,17 +1086,19 @@ function ScopeSalarySheetTable({
                 title={
                   daysOver
                     ? `P.Days (${line.present_days}) exceed working days (${lineWorking})`
-                    : undefined
+                    : payMonthClosed && !salaryLocked
+                      ? "P.Days locked after month-end 23:59 — you can still select and Process"
+                      : undefined
                 }
                 className={[
                   daysOver
                     ? PRESENT_DAYS_OVER_ROW
                     : line.has_identity_error
                       ? "bg-red-50/80"
-                      : rowLocked
+                      : salaryLocked
                         ? "bg-emerald-50"
                         : "bg-white hover:bg-slate-50/80",
-                  !daysOver && checked && !rowLocked ? "bg-amber-50/50" : "",
+                  !daysOver && checked && !salaryLocked ? "bg-amber-50/50" : "",
                 ].join(" ")}
               >
                 {showSelect ? (
@@ -1105,9 +1110,14 @@ function ScopeSalarySheetTable({
                       type="checkbox"
                       className="rounded border-slate-300"
                       checked={checked}
-                      disabled={rowLocked}
+                      disabled={salaryLocked}
                       onChange={() => onToggleSelect?.(empKey)}
                       aria-label={`Select ${line.employee_name || empKey}`}
+                      title={
+                        salaryLocked
+                          ? "Already locked for this month"
+                          : "Select to Process salary"
+                      }
                     />
                   </td>
                 ) : null}
