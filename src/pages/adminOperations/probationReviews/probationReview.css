@@ -92,6 +92,60 @@
   gap: 8px 12px;
 }
 
+.pr-doc-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pr-edit-btn,
+.pr-cancel-btn,
+.pr-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  font-weight: 600;
+}
+
+.pr-action-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.pr-edit-btn {
+  border-color: var(--pr-or, #e8651a);
+  color: var(--pr-or-d, #b84a0c);
+  background: color-mix(in srgb, var(--pr-or, #e8651a) 10%, #fff);
+}
+
+.pr-edit-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pr-or, #e8651a) 18%, #fff);
+}
+
+.pr-cancel-btn {
+  border-color: var(--pr-line, #d0d0d0);
+  color: var(--pr-ink, #1a1a1a);
+}
+
+.pr-edit-banner {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--pr-or, #e8651a) 12%, #fff);
+  color: var(--pr-or-d, #b84a0c);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.pr-fld input:not([readonly]) {
+  background: #fff;
+  border-color: var(--pr-or, #e8651a);
+}
+
 .pr-stripe {
   height: 8px;
   background:
