@@ -344,6 +344,7 @@ export default function PettyCashDashboardPage() {
                   <th>Expense / Overhead</th>
                   <th>Paid to</th>
                   <th>Mode</th>
+                  <th>Payment By</th>
                   <th className="text-right">Amount</th>
                 </tr>
               </thead>
@@ -358,6 +359,7 @@ export default function PettyCashDashboardPage() {
                     </td>
                     <td className="text-ink-secondary">{v.paid_to}</td>
                     <td className="text-ink-secondary">{v.payment_mode}</td>
+                    <td className="text-ink-secondary">{v.payment_by || "—"}</td>
                     <td className="erp-numeric whitespace-nowrap text-right font-semibold tabular-nums">{formatInr(v.amount)}</td>
                   </tr>
                 ))}

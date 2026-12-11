@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Building2, Layers, Pencil, Plus, Trash2, Users } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Building2, CreditCard, Layers, Pencil, Plus, Trash2, Users } from "lucide-react";
 import {
   EmptyState,
   FormField,
@@ -14,12 +14,16 @@ import { alertDialog, confirmDialog } from "../../../lib/dialog";
 import { usePettyCashAccess } from "./pettyCashAccess";
 import {
   createOverheadCategory,
+  createPaymentByPerson,
   createVendor,
   deleteOverheadCategory,
+  deletePaymentByPerson,
   deleteVendor,
   formatInr,
   previewNextOverheadCode,
+  searchEmployeeNamesForPaymentBy,
   updateOverheadCategory,
+  updatePaymentByPerson,
   updateVendor,
   usePettyCashMasters,
 } from "./pettyCashApi";
@@ -52,7 +56,7 @@ function CountBadge({ count, active, title }) {
 
 export default function OverheadExpenseMasterPage() {
   const { canManageMasters } = usePettyCashAccess();
-  const { overheads, vendors, usage, loading, loaded, error } = usePettyCashMasters();
+  const { overheads, vendors, paymentByPeople, usage, loading, loaded, error } = usePettyCashMasters();
   const [masterTab, setMasterTab] = useState("overheads");
 
   const [selectedId, setSelectedId] = useState(null);
@@ -61,6 +65,9 @@ export default function OverheadExpenseMasterPage() {
 
   const [vendorSearch, setVendorSearch] = useState("");
   const [vendorModal, setVendorModal] = useState(null);
+
+  const [paymentBySearch, setPaymentBySearch] = useState("");
+  const [paymentByModal, setPaymentByModal] = useState(null);
 
   const usageFor = (id) => usage[id] || { vouchers: 0, spentThisMonth: 0 };
 
@@ -88,9 +95,25 @@ export default function OverheadExpenseMasterPage() {
     );
   }, [vendors, vendorSearch]);
 
+  const filteredPaymentByPeople = useMemo(() => {
+    const q = norm(paymentBySearch);
+    if (!q) return paymentByPeople;
+    return paymentByPeople.filter((m) => norm(m.name).includes(q));
+  }, [paymentByPeople, paymentBySearch]);
+
   const activeVendorCount = useMemo(
     () => vendors.filter((v) => v.is_active !== false).length,
     [vendors]
+  );
+
+  const activePaymentByCount = useMemo(
+    () => paymentByPeople.filter((m) => m.is_active !== false).length,
+    [paymentByPeople]
+  );
+
+  const paymentByExcludeIds = useMemo(
+    () => paymentByPeople.map((p) => p.employee_master_id).filter((id) => id != null),
+    [paymentByPeople]
   );
 
   const totalVouchers = useMemo(
@@ -150,6 +173,43 @@ export default function OverheadExpenseMasterPage() {
     }
   };
 
+  const openEditPaymentByPerson = (m) =>
+    setPaymentByModal({
+      id: m.id,
+      name: m.name,
+      employee_master_id: m.employee_master_id ?? null,
+      is_active: m.is_active !== false,
+    });
+
+  const handleDeletePaymentByPerson = async (m) => {
+    const ok = await confirmDialog({
+      title: "Remove from Payment By Master?",
+      message: `"${m.name}" will be removed from Payment By Master. Existing expenses that used this name keep their Payment By value.`,
+      confirmLabel: "Remove",
+      tone: "danger",
+    });
+    if (!ok) return;
+    try {
+      await deletePaymentByPerson(m.id);
+      toast.success("Removed from Payment By Master", m.name);
+    } catch (e) {
+      toast.error("Could not remove person", e.message);
+    }
+  };
+
+  const handleAddEmployeeFromMaster = async (employee) => {
+    try {
+      await createPaymentByPerson({
+        name: employee.name,
+        employeeMasterId: employee.employeeMasterId,
+      });
+      toast.success("Added to Payment By Master", employee.name);
+      setPaymentBySearch("");
+    } catch (e) {
+      toast.error("Could not add person", e.message);
+    }
+  };
+
   if (!loaded && loading) return <LoadingBlock rows={6} />;
 
   return (
@@ -164,6 +224,7 @@ export default function OverheadExpenseMasterPage() {
           options={[
             ["overheads", "Overheads"],
             ["vendors", "Vendors"],
+            ["payments", "Payment By Master"],
           ]}
         />
       </div>
@@ -290,15 +351,15 @@ export default function OverheadExpenseMasterPage() {
                     </div>
                   </dl>
                   <p className="text-[12.5px] leading-relaxed text-ink-secondary">
-                    Expense category is entered as free text on Daily Expense Entry. Vendors for Paid To are managed
-                    under the Vendors tab.
+                    Expense category is entered as free text on Daily Expense Entry. Vendors for Paid To and people for
+                    Payment By are managed under their own tabs.
                   </p>
                 </div>
               )}
             </Panel>
           </div>
         </>
-      ) : (
+      ) : masterTab === "vendors" ? (
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <StatTile icon={Users} label="Vendors" value={vendors.length} hint="Payees for Daily Expense Entry" />
@@ -380,6 +441,102 @@ export default function OverheadExpenseMasterPage() {
             )}
           </Panel>
         </>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <StatTile
+              icon={CreditCard}
+              label="Payment By people"
+              value={paymentByPeople.length}
+              hint="Selected from Employee Master"
+            />
+            <StatTile
+              icon={CreditCard}
+              label="Active for entry"
+              value={activePaymentByCount}
+              hint="Shown in Payment By dropdown"
+            />
+          </div>
+
+          <Panel
+            title="Payment By Master"
+            subtitle="Select employees from Employee Master. Names only — not vendors or Payment Mode."
+            bodyClassName="!p-0"
+          >
+            {canManageMasters ? (
+              <div className="border-b border-divider px-3 py-2.5">
+                <PaymentByEmployeeTypeahead
+                  value={paymentBySearch}
+                  onChange={setPaymentBySearch}
+                  excludeEmployeeMasterIds={paymentByExcludeIds}
+                  onSelect={handleAddEmployeeFromMaster}
+                />
+              </div>
+            ) : (
+              <div className="border-b border-divider px-3 py-2.5">
+                <SearchInput
+                  value={paymentBySearch}
+                  onChange={setPaymentBySearch}
+                  placeholder="Filter by name"
+                />
+              </div>
+            )}
+            {!paymentByPeople.length ? (
+              <div className="p-4">
+                <EmptyState
+                  icon={CreditCard}
+                  title="No Payment By people yet"
+                  message={
+                    canManageMasters
+                      ? "Type an employee name above to search Employee Master, then select a person for Daily Expense Entry."
+                      : "Ask a Petty Cash master manager to add people from Employee Master."
+                  }
+                />
+              </div>
+            ) : !filteredPaymentByPeople.length ? (
+              <p className="py-8 text-center text-[13px] text-ink-muted">No people match your filter.</p>
+            ) : (
+              <ul className="divide-y divide-divider">
+                {filteredPaymentByPeople.map((m) => {
+                  const active = m.is_active !== false;
+                  return (
+                    <li key={m.id} className="flex items-center gap-3 px-4 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13px] font-semibold text-ink-strong">{m.name}</p>
+                        <p className="text-[11.5px] text-ink-muted">
+                          {active ? "Active · available in Daily Expense Entry" : "Inactive · hidden from entry"}
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
+                          active
+                            ? "border-success-border bg-success-soft text-success"
+                            : "border-border bg-surface-sunken text-ink-muted"
+                        }`}
+                      >
+                        {active ? "Active" : "Inactive"}
+                      </span>
+                      {canManageMasters ? (
+                        <div className="flex shrink-0 items-center">
+                          <IconButton title={`Edit ${m.name}`} onClick={() => openEditPaymentByPerson(m)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </IconButton>
+                          <IconButton
+                            title={`Remove ${m.name}`}
+                            tone="danger"
+                            onClick={() => handleDeletePaymentByPerson(m)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </IconButton>
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Panel>
+        </>
       )}
 
       {ohModal && canManageMasters ? (
@@ -400,6 +557,14 @@ export default function OverheadExpenseMasterPage() {
           vendors={vendors}
           onClose={() => setVendorModal(null)}
           onSaved={() => setVendorModal(null)}
+        />
+      ) : null}
+
+      {paymentByModal && canManageMasters ? (
+        <PaymentByPersonModal
+          initial={paymentByModal}
+          onClose={() => setPaymentByModal(null)}
+          onSaved={() => setPaymentByModal(null)}
         />
       ) : null}
     </div>
@@ -554,6 +719,145 @@ function VendorModal({ initial, vendors, onClose, onSaved }) {
         ) : (
           <p className="text-[12px] text-ink-muted">New vendors are active immediately in Daily Expense Entry.</p>
         )}
+      </form>
+    </Modal>
+  );
+}
+
+/** Typeahead: Employee Master names only; suggestions after the user types. */
+function PaymentByEmployeeTypeahead({ value, onChange, excludeEmployeeMasterIds, onSelect }) {
+  const [results, setResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [hint, setHint] = useState("");
+  const timer = useRef(null);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    clearTimeout(timer.current);
+    const q = String(value || "").trim();
+    if (q.length < 2) {
+      setResults([]);
+      setSearching(false);
+      setHint(q.length === 1 ? "Keep typing to search Employee Master…" : "Type a name to search Employee Master");
+      return undefined;
+    }
+    setSearching(true);
+    setHint("Select an employee name");
+    timer.current = setTimeout(async () => {
+      try {
+        const rows = await searchEmployeeNamesForPaymentBy(q, {
+          excludeEmployeeMasterIds,
+        });
+        setResults(rows);
+      } catch {
+        setResults([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 250);
+    return () => clearTimeout(timer.current);
+  }, [value, excludeEmployeeMasterIds]);
+
+  useEffect(() => {
+    const onDoc = (e) => {
+      if (!wrapRef.current?.contains(e.target)) setResults([]);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, []);
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <SearchInput
+        value={value}
+        onChange={onChange}
+        placeholder="Type employee name to add…"
+      />
+      {hint || searching ? (
+        <p className="mt-1.5 text-[11px] text-ink-muted">
+          {searching ? "Searching Employee Master…" : hint}
+        </p>
+      ) : null}
+      {results.length > 0 ? (
+        <ul className="absolute z-30 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-border bg-surface shadow-card">
+          {results.map((r) => (
+            <li key={r.employeeMasterId}>
+              <button
+                type="button"
+                className="w-full px-3 py-2 text-left text-[13px] font-medium text-ink-strong hover:bg-surface-sunken"
+                onClick={() => {
+                  onSelect?.(r);
+                  setResults([]);
+                }}
+              >
+                {r.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : String(value || "").trim().length >= 2 && !searching ? (
+        <p className="mt-1.5 text-[11px] text-ink-muted">No matching employee name. Try another spelling.</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Edit = activate / deactivate only (name comes from Employee Master selection). */
+function PaymentByPersonModal({ initial, onClose, onSaved }) {
+  const [isActive, setIsActive] = useState(initial.is_active !== false);
+  const [err, setErr] = useState("");
+  const [saving, setSaving] = useState(false);
+  const name = initial.name || "";
+
+  const submit = async (e) => {
+    e?.preventDefault();
+    if (!initial.id) return;
+    setSaving(true);
+    try {
+      await updatePaymentByPerson(initial.id, { isActive });
+      toast.success("Payment By person updated", name);
+      onSaved();
+    } catch (ex) {
+      setErr(ex.message);
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      title="Edit Payment By Person"
+      onClose={onClose}
+      widthClass="max-w-lg"
+      footer={
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <SecondaryButton onClick={onClose} className={PC_BTN}>
+            Cancel
+          </SecondaryButton>
+          <PrimaryButton onClick={submit} disabled={saving} className={PC_BTN}>
+            {saving ? "Saving…" : "Save"}
+          </PrimaryButton>
+        </div>
+      }
+    >
+      <form onSubmit={submit} noValidate className="space-y-4 text-[13px]">
+        <FormField label="Employee Name" htmlFor="pc-payment-by-name">
+          <input
+            id="pc-payment-by-name"
+            value={name}
+            readOnly
+            className={`${PC_INPUT} bg-surface-sunken`}
+          />
+        </FormField>
+        <label className="flex items-center gap-2 text-[13px] text-ink">
+          <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
+          Active (available in Daily Expense Entry)
+        </label>
+        {err ? <p className="text-[12px] text-critical">{err}</p> : null}
+        <p className="text-[12px] text-ink-muted">
+          Names come from Employee Master. Deactivating hides this person from new expenses without changing past
+          vouchers.
+        </p>
       </form>
     </Modal>
   );
