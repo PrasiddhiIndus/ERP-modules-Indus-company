@@ -803,6 +803,72 @@ export async function dbReviseSalaryStructure(employeeMasterId, payload, meta = 
 }
 
 /**
+ * Delete one archived CTC revision row (history entry that is not current).
+ */
+export async function dbDeleteSalaryRevision(revisionId) {
+  const id = revisionId != null ? String(revisionId).trim() : "";
+  if (!id) throw new Error("Missing revision to delete.");
+  const { error } = await salaryTable("structure_revisions").delete().eq("id", id);
+  if (error) throw error;
+  return true;
+}
+
+/**
+ * Delete a CTC history entry shown in Employee Master CTC details.
+ * - Past revision: remove that archived row.
+ * - Current: restore the latest archived revision as current (if any), otherwise remove the CTC.
+ */
+export async function dbDeleteCtcHistoryEntry(employeeMasterId, historySummary) {
+  const empId = toMasterId(employeeMasterId);
+  if (empId == null) throw new Error("Invalid employee.");
+  if (!historySummary) throw new Error("Missing history row.");
+
+  const userId = await currentAuthUserId();
+  const current = await dbGetSalaryStructure(empId, { withRevisions: true });
+  if (!current?.id || !current.declared) throw new Error("No CTC record to delete.");
+
+  if (!historySummary.current) {
+    const revId = historySummary.row?.id;
+    if (!revId) throw new Error("This history row cannot be deleted.");
+    await dbDeleteSalaryRevision(revId);
+    return dbGetSalaryStructure(empId);
+  }
+
+  const revisions = Array.isArray(current.revisions) ? current.revisions : [];
+  const latest = revisions[0] || null;
+
+  if (latest?.id) {
+    const snap =
+      latest.snapshot_json && typeof latest.snapshot_json === "object"
+        ? { ...latest, ...latest.snapshot_json }
+        : latest;
+    const cols = uiPayloadToStructureColumns(
+      {
+        ...snap,
+        declared: true,
+        wef_date: snap.wef_date || latest.wef_date || null,
+        revision_reason: snap.revision_reason || latest.revision_reason || null,
+      },
+      empId
+    );
+    const nextCount = Math.max(0, (Number(current.revision_count) || revisions.length) - 1);
+    const { error } = await updateStructureById(current.id, cols, nextCount, userId);
+    if (error) throw error;
+    await dbDeleteSalaryRevision(latest.id);
+    return dbGetSalaryStructure(empId);
+  }
+
+  // Only current CTC — remove structure (and any orphaned revision rows).
+  const { error: revDelErr } = await salaryTable("structure_revisions")
+    .delete()
+    .eq("employee_master_id", empId);
+  if (revDelErr) throw revDelErr;
+  const { error: structErr } = await salaryTable("structures").delete().eq("id", current.id);
+  if (structErr) throw structErr;
+  return null;
+}
+
+/**
  * Change only the W.E.F. date of the current CTC record. Amounts are not recalculated.
  * The previous record's closing date moves with it when it was closed by this record.
  */

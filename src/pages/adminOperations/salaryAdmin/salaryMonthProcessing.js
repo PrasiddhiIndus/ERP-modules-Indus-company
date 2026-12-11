@@ -52,6 +52,10 @@ import {
   mediclaimApplicable,
   resolveHraMonthly,
 } from "./salaryData";
+import {
+  applyManualLwpToSalaryLine,
+  findManualLwpAdjustment,
+} from "./salaryManualLwpAdjustments";
 
 export { getRunSheetNo, formatRunSheetNo } from "./salarySheetNumbers";
 
@@ -499,10 +503,104 @@ export function presentDaysFromRegisterMap(presentMap, empCode, fallbackDays = 0
   return fallbackVal;
 }
 
+/**
+ * Register P.Days for an employee, or null when they have no register row.
+ * (Unlike presentDaysFromRegisterMap, missing is null — not 0 — so callers can
+ * fall back to saved sheet days / full month.)
+ * Tries employee_code and employee_id so master/register code mismatches still resolve.
+ */
 function lookupPresentDays(presentMap, emp) {
   if (!presentMap || typeof presentMap !== "object") return null;
-  // Register Total present is keyed by employee_code only (see fetchPresentDaysByEmployeeCode).
-  return presentDaysFromRegisterMap(presentMap, emp?.employee_code, 0);
+  const codes = [
+    ...attendanceEmpCodeLookupVariants(emp?.employee_code),
+    ...attendanceEmpCodeLookupVariants(emp?.employee_id),
+  ];
+  const seen = new Set();
+  for (const variant of codes) {
+    if (!variant || seen.has(variant)) continue;
+    seen.add(variant);
+    if (Object.prototype.hasOwnProperty.call(presentMap, variant)) {
+      const v = Number(presentMap[variant]);
+      return presentDaysFromRegisterTotal(Number.isFinite(v) ? v : 0);
+    }
+  }
+  return null;
+}
+
+/**
+ * Full register day summary by attendance code (present, weekoff, leave, lwp).
+ * Used by payslips so Weekly off / Present match the Daily Attendance Register.
+ */
+export async function fetchRegisterDaySummariesByEmployeeCode(year, month) {
+  const y = Number(year);
+  const m = Number(month);
+  const map = {};
+  if (!Number.isFinite(y) || m < 1 || m > 12) return map;
+  try {
+    const monthValue = `${y}-${String(m).padStart(2, "0")}`;
+    const result = await fetchMonthlyRegisterPayrollTotals(supabase, monthValue);
+    for (const row of result.rows || []) {
+      const summary = {
+        totalPresent: presentDaysFromRegisterTotal(row.summary?.totalPresent),
+        weekoff: Math.max(0, Number(row.summary?.weekoff) || 0),
+        leave: Math.max(0, Number(row.summary?.leave) || 0),
+        lwp: Math.max(0, Number(row.summary?.lwp) || 0),
+        nhph: Math.max(0, Number(row.summary?.nhph) || 0),
+        calendarDays: Number(result.daysInMonth) || calendarDaysInMonth(y, m),
+      };
+      const variants = attendanceEmpCodeLookupVariants(row.empCode);
+      if (!variants.length) continue;
+      for (const variant of variants) {
+        map[variant] = summary;
+      }
+    }
+  } catch (err) {
+    console.warn("Salary processing: register day summaries unavailable", err);
+    return {};
+  }
+  return map;
+}
+
+/** Look up register day summary by employee_code and/or employee_id. */
+export function lookupRegisterDaySummary(summaryMap, empOrCode) {
+  if (!summaryMap || typeof summaryMap !== "object") return null;
+  const codes =
+    empOrCode != null && typeof empOrCode === "object"
+      ? [
+          ...attendanceEmpCodeLookupVariants(empOrCode.employee_code),
+          ...attendanceEmpCodeLookupVariants(empOrCode.employee_id),
+        ]
+      : attendanceEmpCodeLookupVariants(empOrCode);
+  const seen = new Set();
+  for (const variant of codes) {
+    if (!variant || seen.has(variant)) continue;
+    seen.add(variant);
+    if (summaryMap[variant]) return summaryMap[variant];
+  }
+  return null;
+}
+
+/**
+ * Resolve P.Days for a salary line: draft edit → saved sheet → register → fallback.
+ * User corrections (draft / DB) beat attendance register so edits stick across reload/process.
+ */
+export function resolvePresentDaysForSalaryLine({
+  draftPresentDays,
+  savedPresentDays,
+  registerPresentDays,
+  fallbackDays = 0,
+} = {}) {
+  if (draftPresentDays != null && draftPresentDays !== "") {
+    return presentDaysFromRegisterTotal(draftPresentDays);
+  }
+  if (savedPresentDays != null && savedPresentDays !== "") {
+    return presentDaysFromRegisterTotal(savedPresentDays);
+  }
+  if (registerPresentDays != null && registerPresentDays !== "") {
+    return presentDaysFromRegisterTotal(registerPresentDays);
+  }
+  if (fallbackDays == null || fallbackDays === "") return null;
+  return presentDaysFromRegisterTotal(fallbackDays);
 }
 
 const LINE_DB_COLUMNS = [
@@ -564,6 +662,13 @@ function toDbLinePayload(line, { includeRunId = false } = {}) {
       line.voucher_processed ?? prevCj.voucher_processed ?? prevSnap.voucher_processed
     ),
   };
+  const lwpFields = {};
+  if (line.lwp_days != null && line.lwp_days !== "") lwpFields.lwp_days = Number(line.lwp_days) || 0;
+  else if (prevCj.lwp_days != null && prevCj.lwp_days !== "") lwpFields.lwp_days = Number(prevCj.lwp_days) || 0;
+  if (line.paid_days != null && line.paid_days !== "") lwpFields.paid_days = Number(line.paid_days);
+  else if (prevCj.paid_days != null && prevCj.paid_days !== "") lwpFields.paid_days = Number(prevCj.paid_days);
+  if (prevCj.lwp_manual_system_days != null) lwpFields.lwp_manual_system_days = prevCj.lwp_manual_system_days;
+  if (prevCj.lwp_manual_remark) lwpFields.lwp_manual_remark = prevCj.lwp_manual_remark;
   const cj = {
     ...prevCj,
     custom_earn_full: line.custom_earn_full,
@@ -578,6 +683,7 @@ function toDbLinePayload(line, { includeRunId = false } = {}) {
     ctc_monthly: line.ctc_monthly ?? prevCj.ctc_monthly ?? prevSnap.ctc_monthly ?? null,
     pay_month_key: line.pay_month_key || prevCj.pay_month_key || "",
     ...voucherFields,
+    ...lwpFields,
   };
   const snap = {
     ...prevSnap,
@@ -588,6 +694,7 @@ function toDbLinePayload(line, { includeRunId = false } = {}) {
     pan_card_no: cj.pan_card_no,
     ctc_monthly: cj.ctc_monthly,
     ...voucherFields,
+    ...lwpFields,
   };
   const out = {};
   for (const key of LINE_DB_COLUMNS) {
@@ -638,6 +745,8 @@ function hydrateMonthLine(line) {
     uan_no: line.uan_no || cj.uan_no || snap.uan_no || "",
     esic_no: line.esic_no || cj.esic_no || snap.esic_no || "",
   });
+  const lwpDays = line.lwp_days ?? cj.lwp_days ?? snap.lwp_days;
+  const paidDays = line.paid_days ?? cj.paid_days ?? snap.paid_days;
   return {
     ...line,
     custom_earn_full: cj.custom_earn_full ?? 0,
@@ -652,6 +761,8 @@ function hydrateMonthLine(line) {
     pan_card_no: line.pan_card_no || cj.pan_card_no || snap.pan_card_no || "",
     ctc_monthly: line.ctc_monthly ?? cj.ctc_monthly ?? snap.ctc_monthly ?? null,
     pay_month_key: line.pay_month_key || cj.pay_month_key || "",
+    ...(lwpDays != null && lwpDays !== "" ? { lwp_days: Number(lwpDays) || 0 } : {}),
+    ...(paidDays != null && paidDays !== "" ? { paid_days: Number(paidDays) } : {}),
     salaryLocked,
     lockedOn,
     alreadyProcessed: true,
@@ -1190,10 +1301,20 @@ export function recomputeLineFromEdits(lineIn, monthDays, opts) {
   const net = gross - totalDed;
   const bank = round0(net);
   const voucherSnap = resolveVoucherSnapOnRecompute(line, cj, snap, K, td);
+  const lwpCarry = {};
+  const lwpRaw = line.lwp_days ?? cj.lwp_days ?? snap.lwp_days;
+  if (lwpRaw != null && lwpRaw !== "") {
+    lwpCarry.lwp_days = Math.max(0, Number(lwpRaw) || 0);
+    lwpCarry.paid_days =
+      line.paid_days ?? cj.paid_days ?? snap.paid_days ?? (presentUnknown ? td : K);
+  }
+  if (cj.lwp_manual_system_days != null) lwpCarry.lwp_manual_system_days = cj.lwp_manual_system_days;
+  if (cj.lwp_manual_remark) lwpCarry.lwp_manual_remark = cj.lwp_manual_remark;
   return {
     ...line,
     present_days: presentUnknown ? (pDaysEarly > 0 ? rawPresent : td) : K,
     total_days: td,
+    ...lwpCarry,
     pf_earned_basic: pfEarned,
     basic_earned: basicEarned,
     hra_earned: hraEarned,
@@ -1251,8 +1372,9 @@ export function recomputeLineFromEdits(lineIn, monthDays, opts) {
           }
         : {}),
       ...voucherSnap,
+      ...lwpCarry,
     },
-    source_snapshot_json: { ...snap, ...consultantSnap, ...voucherSnap },
+    source_snapshot_json: { ...snap, ...consultantSnap, ...voucherSnap, ...lwpCarry },
   };
 }
 
@@ -1437,6 +1559,8 @@ const SCOPE_DRAFT_FIELDS = [
   "ifsc",
   "confirmation_date",
   "present_days",
+  "lwp_days",
+  "paid_days",
   "pf_basic",
   "custom_earn_full",
   "pt_amount",
@@ -1446,6 +1570,14 @@ const SCOPE_DRAFT_FIELDS = [
   "tds",
   "custom_ded_full",
 ];
+
+/** Stamp Nov (etc.) manual P.Days + LWP when configured for this employee/month. */
+export function applyConfiguredManualLwp(line, year, month) {
+  if (!line) return line;
+  const adj = findManualLwpAdjustment(year, month, line.employee_code);
+  if (!adj) return line;
+  return applyManualLwpToSalaryLine(line, adj);
+}
 
 function readScopeDraftStore() {
   try {
@@ -1493,7 +1625,7 @@ export function saveScopeLineDraft(monthKeyValue, employeeMasterId, line) {
   return patch;
 }
 
-export function applyScopeLineDraft(line, draft, monthDays) {
+export function applyScopeLineDraft(line, draft, monthDays, opts) {
   if (!line || !draft || typeof draft !== "object") return line;
   const merged = { ...line };
   for (const key of SCOPE_DRAFT_FIELDS) {
@@ -1521,7 +1653,7 @@ export function applyScopeLineDraft(line, draft, monthDays) {
           : merged.computed_json?.custom_ded_full,
     };
   }
-  return recomputeLineFromEdits(merged, monthDays);
+  return recomputeLineFromEdits(merged, monthDays, opts);
 }
 
 /**
@@ -1891,23 +2023,34 @@ async function buildLinesForEmployees(employees, { salaryMap, presentMap, monthD
       pay_month_key: payMonthKey || undefined,
     };
     const lineDays = resolveLineWorkingDays(empBasis, days, payYear, payMonth);
-    // Consultants: P.Days are entered (register miss → 0 until set).
-    // Other departments: register Total present (3rd Sat / offs already applied);
-    // if no register row, pay the full month basis for that employee.
-    const present =
-      fromRegister != null ? fromRegister : consultantDays > 0 ? 0 : lineDays;
-    lines.push(
-      buildSheetLineFromSources({
-        employee: emp,
-        structure,
-        presentDays: present,
-        monthDays: days,
-        deductions: dedMap.get(String(emp.id)) || emptyDedSeed(),
-        payYear,
-        payMonth,
-        payMonthKey,
-      })
-    );
+    const draft = getScopeLineDraft(payMonthKey, emp.id);
+    // Prefer draft / saved sheet P.Days over register so edits stick.
+    // Consultants with no draft/register stay 0 until entered; others default to full month.
+    const present = resolvePresentDaysForSalaryLine({
+      draftPresentDays: draft?.present_days,
+      savedPresentDays: emp._savedLine?.present_days,
+      registerPresentDays: fromRegister,
+      fallbackDays: consultantDays > 0 ? 0 : lineDays,
+    });
+    let line = buildSheetLineFromSources({
+      employee: emp,
+      structure,
+      presentDays: present,
+      monthDays: days,
+      deductions: dedMap.get(String(emp.id)) || emptyDedSeed(),
+      payYear,
+      payMonth,
+      payMonthKey,
+    });
+    if (draft) {
+      line = applyScopeLineDraft(line, draft, days, { year: payYear, month: payMonth });
+    }
+    const withLwp = applyConfiguredManualLwp(line, payYear, payMonth);
+    if (withLwp !== line) {
+      line = recomputeLineFromEdits(withLwp, days, { year: payYear, month: payMonth });
+      saveScopeLineDraft(payMonthKey, emp.id, line);
+    }
+    lines.push(line);
   }
   return lines;
 }
@@ -2151,14 +2294,23 @@ export async function buildSalaryScopePreviewLines({
         pan_card_no: fresh.pan_card_no ?? emp.pan_card_no,
       };
       const fromRegister = lookupPresentDays(presentMap, bankEmp);
-      const present =
-        fromRegister != null
-          ? fromRegister
-          : emp._savedLine
-            ? presentDaysFromRegisterTotal(emp._savedLine.present_days)
-            : 0;
+      const draftEarly = getScopeLineDraft(key, emp.id);
+      // Draft → saved sheet → register → 0. Never let register wipe a saved/edited P.Days.
+      const present = resolvePresentDaysForSalaryLine({
+        draftPresentDays: draftEarly?.present_days,
+        savedPresentDays: emp._savedLine?.present_days,
+        registerPresentDays: fromRegister,
+        fallbackDays: 0,
+      });
       const savedForMonth = emp._savedLine
-        ? { ...emp._savedLine, present_days: present, pay_month_key: key }
+        ? {
+            ...emp._savedLine,
+            present_days:
+              emp._savedLine.present_days != null && emp._savedLine.present_days !== ""
+                ? emp._savedLine.present_days
+                : present,
+            pay_month_key: key,
+          }
         : null;
       let line;
       if (savedForMonth && structure?.declared) {
@@ -2197,7 +2349,12 @@ export async function buildSalaryScopePreviewLines({
       }
       const draft = getScopeLineDraft(key, emp.id);
       if (draft) {
-        line = applyScopeLineDraft(line, draft, days);
+        line = applyScopeLineDraft(line, draft, days, { year, month });
+      }
+      const withLwp = applyConfiguredManualLwp(line, year, month);
+      if (withLwp !== line) {
+        line = recomputeLineFromEdits(withLwp, days, { year, month });
+        saveScopeLineDraft(key, emp.id, line);
       }
       line = overlayMasterBankOnLine(line, bankEmp);
       computedById.set(
@@ -2218,17 +2375,27 @@ export async function buildSalaryScopePreviewLines({
         decorateScopeLine(
           {
             ...emptyPreviewLineFromEmployee(item.emp, days, year, month),
-            present_days:
-              lookupPresentDays(presentMap, item.emp) ?? item.line?.present_days ?? null,
+            present_days: resolvePresentDaysForSalaryLine({
+              draftPresentDays: getScopeLineDraft(key, item.emp.id)?.present_days,
+              savedPresentDays: item.line?.present_days,
+              registerPresentDays: lookupPresentDays(presentMap, item.emp),
+              fallbackDays: null,
+            }),
             pay_month_key: key,
           },
           item.emp,
           { pay_month_key: key, identityStats }
         );
     } else if (item.kind === "empty") {
+      const draftPresent = getScopeLineDraft(key, item.emp.id)?.present_days;
       item.line = {
         ...item.line,
-        present_days: lookupPresentDays(presentMap, item.emp) ?? item.line.present_days,
+        present_days: resolvePresentDaysForSalaryLine({
+          draftPresentDays: draftPresent,
+          savedPresentDays: item.line.present_days,
+          registerPresentDays: lookupPresentDays(presentMap, item.emp),
+          fallbackDays: item.line.present_days,
+        }),
         pay_month_key: key,
       };
     }
@@ -2238,7 +2405,7 @@ export async function buildSalaryScopePreviewLines({
     if (item.kind !== "saved") return item.line;
     const draft = getScopeLineDraft(key, item.emp.id);
     if (!draft) return item.line;
-    return decorateScopeLine(applyScopeLineDraft(item.line, draft, days), item.emp, {
+    return decorateScopeLine(applyScopeLineDraft(item.line, draft, days, { year, month }), item.emp, {
       alreadyProcessed: true,
       hasCtc: item.line.hasCtc,
       pay_month_key: key,
@@ -2355,9 +2522,10 @@ export async function processSalaryMonth({
       : new Date().toISOString().slice(0, 10);
   const processAt = new Date().toISOString();
 
-  const [salaryMap, presentMap, existing, allEmployees] = await Promise.all([
+  const [salaryMap, presentMap, registerSummaries, existing, allEmployees] = await Promise.all([
     fetchSalaryStructureMapForMonth(y, m),
     fetchPresentDaysByEmployeeCode(y, m).then((map) => map || {}),
+    fetchRegisterDaySummariesByEmployeeCode(y, m).then((map) => map || {}),
     getMonthRunByKey(key),
     fetchAllActiveEmployeesForSalary(),
   ]);
@@ -2440,10 +2608,14 @@ export async function processSalaryMonth({
     const prev = !fullReprocess ? existingByEmp.get(String(line.employee_master_id)) : null;
     let seeded = line;
     if (prev && !salaryLineLocked(prev)) {
+      // Keep previous sheet P.Days (user edits / last save) over a fresh register rebuild.
       seeded = recomputeLineFromEdits(
         {
           ...line,
-          present_days: line.present_days,
+          present_days:
+            prev.present_days != null && prev.present_days !== ""
+              ? prev.present_days
+              : line.present_days,
           loan: prev.loan ?? line.loan,
           sal_adv: prev.sal_adv ?? line.sal_adv,
           unpaid_paid: prev.unpaid_paid ?? line.unpaid_paid,
@@ -2452,12 +2624,19 @@ export async function processSalaryMonth({
           ifsc: prev.ifsc || line.ifsc,
           confirmation_date: prev.confirmation_date ?? line.confirmation_date,
         },
-        days
+        days,
+        { year, month }
       );
       seeded = { ...seeded, id: prev.id };
     }
     const draft = getScopeLineDraft(key, seeded.employee_master_id);
-    let next = draft ? applyScopeLineDraft(seeded, draft, days) : seeded;
+    let next = draft ? applyScopeLineDraft(seeded, draft, days, { year, month }) : seeded;
+    // Yellow-box manual P.Days + LWP (e.g. Nov 2026) always win over register/prev.
+    const withLwp = applyConfiguredManualLwp(next, year, month);
+    if (withLwp !== next) {
+      next = recomputeLineFromEdits(withLwp, days, { year, month });
+      saveScopeLineDraft(key, next.employee_master_id, next);
+    }
     if (prev?.id) next = { ...next, id: prev.id };
     const emp = toProcess.find((e) => String(e.id) === String(line.employee_master_id));
     const fresh = bankMap.get(String(line.employee_master_id)) || {};
@@ -2467,7 +2646,7 @@ export async function processSalaryMonth({
       uan_no: fresh.uan_no || emp?.uan_no || line.uan_no || "",
       esic_no: fresh.esic_no || emp?.esic_no || line.esic_no || "",
     });
-    return overlayMasterBankOnLine(next, {
+    const banked = overlayMasterBankOnLine(next, {
       ...(emp || {}),
       id: emp?.id ?? line.employee_master_id,
       employee_id: fresh.employee_id ?? emp?.employee_id,
@@ -2480,6 +2659,22 @@ export async function processSalaryMonth({
       esic_no: statutory.esic_no,
       pan_card_no: fresh.pan_card_no ?? emp?.pan_card_no,
     });
+    const regSummary = lookupRegisterDaySummary(registerSummaries, {
+      employee_code: mergedCode,
+      employee_id: fresh.employee_id ?? emp?.employee_id ?? banked.employee_id,
+    });
+    if (!regSummary) return banked;
+    const cj =
+      banked.computed_json && typeof banked.computed_json === "object" ? banked.computed_json : {};
+    const snap =
+      banked.source_snapshot_json && typeof banked.source_snapshot_json === "object"
+        ? banked.source_snapshot_json
+        : {};
+    return {
+      ...banked,
+      computed_json: { ...cj, register_day_summary: regSummary },
+      source_snapshot_json: { ...snap, register_day_summary: regSummary },
+    };
   }).map((line) => ({
     ...line,
     pay_month_key: key,

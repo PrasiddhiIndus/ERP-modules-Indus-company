@@ -293,6 +293,29 @@ export function buildPayslipFromLine(run, line, opts = {}) {
     esic_number: line.esic_number || "",
   });
 
+  const reg =
+    opts.registerSummary && typeof opts.registerSummary === "object"
+      ? opts.registerSummary
+      : line.computed_json?.register_day_summary &&
+          typeof line.computed_json.register_day_summary === "object"
+        ? line.computed_json.register_day_summary
+        : line.source_snapshot_json?.register_day_summary &&
+            typeof line.source_snapshot_json.register_day_summary === "object"
+          ? line.source_snapshot_json.register_day_summary
+          : null;
+  const calendarDays =
+    reg?.calendarDays != null && reg.calendarDays !== ""
+      ? num(reg.calendarDays)
+      : new Date(Number(run.pay_year), Number(run.pay_month), 0).getDate();
+  const weeklyOffFromReg =
+    reg?.weekoff != null && reg.weekoff !== "" ? Math.max(0, num(reg.weekoff)) : null;
+  const leaveFromReg =
+    reg?.leave != null && reg.leave !== "" ? Math.max(0, num(reg.leave)) : null;
+  const registerPresent =
+    reg?.totalPresent != null && reg.totalPresent !== ""
+      ? Math.max(0, num(reg.totalPresent))
+      : null;
+
   return {
     id: payslipId(monthKey, line.employee_master_id),
     employee_master_id: line.employee_master_id,
@@ -305,6 +328,7 @@ export function buildPayslipFromLine(run, line, opts = {}) {
     month_key: monthKey,
     month_label: monthLabel(run.pay_year, run.pay_month),
     month_days: num(run.month_days) || 26,
+    calendar_days: calendarDays,
     revision_no: num(run.revision_no) || 1,
     run_id: run.id,
     account_no: line.account_no || "",
@@ -327,6 +351,9 @@ export function buildPayslipFromLine(run, line, opts = {}) {
     date_of_joining: line.date_of_joining || null,
     confirmation_date: line.confirmation_date || null,
     present_days: num(line.present_days),
+    ...(registerPresent != null ? { register_present_days: registerPresent } : {}),
+    ...(weeklyOffFromReg != null ? { weekly_off: weeklyOffFromReg } : {}),
+    ...(leaveFromReg != null ? { leave_days: leaveFromReg } : {}),
     salary_rate: num(line.salary_rate),
     basic_full: num(line.basic_full),
     basic_earned: num(line.basic_earned),
@@ -694,6 +721,31 @@ export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
     lines.map((l) => l.employee_master_id)
   );
 
+  /** Register weekoff / present / leave for Days summary on the slip. */
+  let registerSummaries = opts.registerSummaries || null;
+  let lookupRegisterDaySummary = null;
+  if (!registerSummaries) {
+    try {
+      const mod = await import("../pages/adminOperations/salaryAdmin/salaryMonthProcessing.js");
+      lookupRegisterDaySummary = mod.lookupRegisterDaySummary;
+      registerSummaries = await mod.fetchRegisterDaySummariesByEmployeeCode(
+        run.pay_year,
+        run.pay_month
+      );
+    } catch (err) {
+      console.warn("Payslips: register day summaries unavailable", err);
+      registerSummaries = {};
+    }
+  } else {
+    try {
+      lookupRegisterDaySummary = (
+        await import("../pages/adminOperations/salaryAdmin/salaryMonthProcessing.js")
+      ).lookupRegisterDaySummary;
+    } catch {
+      lookupRegisterDaySummary = null;
+    }
+  }
+
   const processedOn = opts.processedOn || todayProcessDate();
   const generatedAt = opts.generatedAt || new Date().toISOString();
   const created = [];
@@ -706,14 +758,26 @@ export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
     if (opts.skipExisting && prev && !opts.forceRevision) continue;
 
     const master = masterStatutoryById.get(empId) || {};
+    const empCode = master.employee_code || line.employee_code || "";
+    let registerSummary =
+      line.computed_json?.register_day_summary ||
+      line.source_snapshot_json?.register_day_summary ||
+      null;
+    if (!registerSummary && lookupRegisterDaySummary && registerSummaries) {
+      registerSummary = lookupRegisterDaySummary(registerSummaries, {
+        employee_code: empCode,
+        employee_id: master.employee_id || line.employee_id,
+      });
+    }
     const built = buildPayslipFromLine(run, line, {
       processedOn: prev?.processed_on || processedOn,
       generatedAt,
       monthRemarks: opts.remarksByEmp?.get?.(empId) ?? line.computed_json?.month_remarks ?? "",
       showMonthRemarks: line.computed_json?.show_month_remarks,
-      employeeCode: master.employee_code || line.employee_code,
+      employeeCode: empCode,
       uan_no: master.uan_no || line.uan_no,
       esic_no: master.esic_no || line.esic_no,
+      registerSummary,
     });
     const base = applyPreviousLwpArrears(built, previousLines.get(empId));
     if (!base) continue;

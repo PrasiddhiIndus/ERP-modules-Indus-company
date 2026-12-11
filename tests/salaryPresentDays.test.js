@@ -7,6 +7,7 @@ import {
   calendarDaysInMonth,
   recomputeLineFromEdits,
   resolveLineWorkingDays,
+  resolvePresentDaysForSalaryLine,
   resolveSalaryMonthWorkingDays,
   salaryPayableWorkingDays,
   salaryPresentDaysFromDayMarks,
@@ -320,6 +321,49 @@ describe("salary P.Days from register Total present", () => {
     expect(presentDaysFromRegisterMap(map, "10199")).toBe(22.5);
     expect(presentDaysFromRegisterMap(map, "8995")).toBe(7);
     expect(presentDaysFromRegisterMap(map, "A-00011")).toBe(3);
+  });
+
+  it("prefers draft then saved sheet P.Days over register", () => {
+    expect(
+      resolvePresentDaysForSalaryLine({
+        draftPresentDays: 19,
+        savedPresentDays: 22,
+        registerPresentDays: 27,
+        fallbackDays: 26,
+      })
+    ).toBe(19);
+    expect(
+      resolvePresentDaysForSalaryLine({
+        draftPresentDays: null,
+        savedPresentDays: 22,
+        registerPresentDays: 27,
+        fallbackDays: 26,
+      })
+    ).toBe(22);
+    expect(
+      resolvePresentDaysForSalaryLine({
+        draftPresentDays: "",
+        savedPresentDays: null,
+        registerPresentDays: 27,
+        fallbackDays: 26,
+      })
+    ).toBe(27);
+    expect(
+      resolvePresentDaysForSalaryLine({
+        draftPresentDays: null,
+        savedPresentDays: null,
+        registerPresentDays: null,
+        fallbackDays: 26,
+      })
+    ).toBe(26);
+    expect(
+      resolvePresentDaysForSalaryLine({
+        draftPresentDays: null,
+        savedPresentDays: null,
+        registerPresentDays: null,
+        fallbackDays: null,
+      })
+    ).toBeNull();
   });
 });
 

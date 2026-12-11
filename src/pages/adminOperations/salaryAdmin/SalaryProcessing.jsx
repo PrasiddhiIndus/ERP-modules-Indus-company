@@ -441,13 +441,18 @@ function OverviewProcessTable({
 }
 
 function presentDaysBasisTitle(line, lineWorking, { consultantDays = 0, blankIsFull = false } = {}) {
+  const lwp = Number(line?.lwp_days ?? line?.computed_json?.lwp_days);
+  const lwpNote =
+    Number.isFinite(lwp) && lwp > 0
+      ? ` LWP ${lwp} day(s) stored for this month (shows on slip; next month can pay arrear).`
+      : "";
   if (consultantDays > 0) {
-    return `Consultant paid days (enter manually). Full monthly amount when paid days are ${lineWorking} or more. Below that, amount = full × paid days ÷ ${lineWorking}.`;
+    return `Consultant paid days (enter manually). Full monthly amount when paid days are ${lineWorking} or more. Below that, amount = full × paid days ÷ ${lineWorking}.${lwpNote}`;
   }
   if (usesFullCalendarSalaryBasis(line)) {
-    return `Present days for salary. Basis ${lineWorking} calendar days this month (Dahej / full-month staff — no Sunday or Saturday lock; amount = full × P.Days ÷ ${lineWorking}).${blankIsFull ? " Blank = full month." : ""}`;
+    return `Present days for salary. Basis ${lineWorking} calendar days this month (Dahej / full-month staff — no Sunday or Saturday lock; amount = full × P.Days ÷ ${lineWorking}).${blankIsFull ? " Blank = full month." : ""}${lwpNote}`;
   }
-  return `Present days for salary. Basis ${lineWorking} working days (Sundays off; 3rd Saturday paid; amount = full × P.Days ÷ ${lineWorking}).${blankIsFull ? " Blank = full month." : ""}`;
+  return `Present days for salary. Basis ${lineWorking} working days (Sundays off; 3rd Saturday paid; amount = full × P.Days ÷ ${lineWorking}).${blankIsFull ? " Blank = full month." : ""}${lwpNote}`;
 }
 
 function EmployeeSalaryDetailPage({
@@ -963,6 +968,7 @@ function ScopeSalarySheetTable({
   payMonth = null,
   emptyHint,
   onUpdateLine,
+  onCommitLine,
   onOpenEmployee,
   selectedIds = [],
   onToggleSelect,
@@ -1164,7 +1170,10 @@ function ScopeSalarySheetTable({
                         consultantDays,
                         blankIsFull: true,
                       })}
-                      onChange={(e) => onUpdateLine(line.id, { present_days: e.target.value })}
+                      onChange={(e) => onUpdateLine?.(line.id, { present_days: e.target.value })}
+                      onBlur={(e) =>
+                        onCommitLine?.(line, { present_days: e.target.value })
+                      }
                     />
                   )}
                 </td>
@@ -1492,17 +1501,22 @@ function hasLoadedPresentDays(line) {
   return line?.present_days != null && line.present_days !== "";
 }
 
-function overlayLoadedPresentDays(built, prev, payKey) {
+function overlayLoadedPresentDays(built, prev, payKey, { monthDays, year, month } = {}) {
   const prevById = new Map();
   for (const row of prev || []) {
     const id = String(row.employee_master_id || "");
     if (id) prevById.set(id, row);
   }
   return (built || []).map((line) => {
-    if (hasLoadedPresentDays(line)) return line;
     const prevRow = prevById.get(String(line.employee_master_id));
+    // Keep same-month in-memory P.Days edits over a fresh reload, and recompute amounts.
     if (prevRow?.pay_month_key === payKey && hasLoadedPresentDays(prevRow)) {
-      return { ...line, present_days: prevRow.present_days };
+      if (String(prevRow.present_days) === String(line.present_days ?? "")) return line;
+      return recomputeLineFromEdits(
+        { ...line, present_days: prevRow.present_days },
+        monthDays ?? line.total_days,
+        { year, month }
+      );
     }
     return line;
   });
@@ -2147,7 +2161,7 @@ export default function SalaryProcessing() {
         if (!cancelled) {
           const payKey = monthKey(year, month);
           setScopeLines((prev) =>
-            overlayLoadedPresentDays(built, prev, payKey)
+            overlayLoadedPresentDays(built, prev, payKey, { monthDays, year, month })
           );
         }
       } catch (err) {
@@ -2166,18 +2180,89 @@ export default function SalaryProcessing() {
     }
   }, [scopeLines, detailLineId]);
 
+  const persistScopeLineEdits = useCallback(
+    async (line, { quiet = false } = {}) => {
+      if (salaryFiguresHidden() || !line?.employee_master_id) return false;
+      if (lineIsSalaryLocked(line)) {
+        if (!quiet) toast.warning("This salary is locked for the month and cannot be changed.");
+        return false;
+      }
+      const key = monthKey(year, month);
+      const recomputed = recomputeLineFromEdits(line, monthDays, { year, month });
+      const lineWorking = resolveLineWorkingDays(recomputed, monthDays, year, month);
+      if (presentDaysExceedWorkingDays(recomputed, monthDays)) {
+        if (!quiet) {
+          toast.error(
+            `Cannot save. P.Days (${recomputed.present_days}) are greater than working days (${lineWorking}). Correct them first.`
+          );
+        }
+        return false;
+      }
+      saveScopeLineDraft(key, recomputed.employee_master_id, recomputed);
+      setScopeLines((prev) =>
+        prev.map((row) =>
+          String(row.employee_master_id) === String(recomputed.employee_master_id)
+            ? { ...recomputed, id: row.id }
+            : row
+        )
+      );
+      try {
+        const existing = candidates.existingRun || (await api.getByKey(key));
+        if (existing?.id) {
+          const bundle = await api.getWithLines(existing.id);
+          const sheetLine = (bundle.lines || []).find(
+            (l) => String(l.employee_master_id) === String(recomputed.employee_master_id)
+          );
+          if (sheetLine?.id && !lineIsSalaryLocked(sheetLine)) {
+            await api.save(existing.id, [
+              {
+                ...sheetLine,
+                account_no: recomputed.account_no,
+                ifsc: recomputed.ifsc,
+                confirmation_date: recomputed.confirmation_date,
+                present_days: recomputed.present_days,
+                pf_basic: recomputed.pf_basic,
+                custom_earn_full: recomputed.custom_earn_full,
+                pt_amount: recomputed.pt_amount,
+                loan: recomputed.loan,
+                sal_adv: recomputed.sal_adv,
+                unpaid_paid: recomputed.unpaid_paid,
+                tds: recomputed.tds,
+                custom_ded_full: recomputed.custom_ded_full,
+                computed_json: recomputed.computed_json,
+              },
+            ]);
+            if (!quiet) toast.success("P.Days saved to salary sheet.");
+            return true;
+          }
+        }
+        if (!quiet) toast.success("P.Days saved. Applied when you process salary.");
+        return true;
+      } catch (err) {
+        console.error("Persist scope line failed", err);
+        if (!quiet) toast.error(err?.message || "Could not save P.Days.");
+        return false;
+      }
+    },
+    [year, month, monthDays, candidates.existingRun]
+  );
+
   const updateScopeLine = useCallback(
     (id, patch) => {
       if (salaryFiguresHidden()) return;
+      const key = monthKey(year, month);
       setScopeLines((prev) =>
         prev.map((row) => {
           if (row.id !== id) return row;
           if (lineIsSalaryLocked(row)) return row;
-          return recomputeLineFromEdits({ ...row, ...patch }, monthDays, {
+          const next = recomputeLineFromEdits({ ...row, ...patch }, monthDays, {
             keepPt: Object.prototype.hasOwnProperty.call(patch, "pt_amount"),
             year,
             month,
           });
+          // Persist P.Days / deduction edits so Process and sheet reload keep them.
+          saveScopeLineDraft(key, next.employee_master_id, next);
+          return next;
         })
       );
       if (detailLineId && id === detailLineId) {
@@ -2185,6 +2270,22 @@ export default function SalaryProcessing() {
       }
     },
     [monthDays, detailLineId, year, month]
+  );
+
+  const commitScopeLineOnBlur = useCallback(
+    (line, patch = {}) => {
+      if (!line || lineIsSalaryLocked(line) || salaryFiguresHidden()) return;
+      const next = recomputeLineFromEdits({ ...line, ...patch }, monthDays, {
+        year,
+        month,
+      });
+      saveScopeLineDraft(monthKey(year, month), next.employee_master_id, next);
+      setScopeLines((prev) =>
+        prev.map((row) => (row.id === line.id ? { ...next, id: row.id } : row))
+      );
+      void persistScopeLineEdits(next, { quiet: true });
+    },
+    [monthDays, year, month, persistScopeLineEdits]
   );
 
   const detailLine = useMemo(
@@ -2311,6 +2412,7 @@ export default function SalaryProcessing() {
         toast.error(
           `Cannot save. P.Days (${line.present_days}) are greater than working days (${lineWorking}). Correct them first.`
         );
+        setDetailSaving(false);
         return;
       }
       try {
@@ -2453,6 +2555,12 @@ export default function SalaryProcessing() {
         const processDay = new Date();
         const processedOn = `${processDay.getFullYear()}-${String(processDay.getMonth() + 1).padStart(2, "0")}-${String(processDay.getDate()).padStart(2, "0")}`;
 
+        // Flush visible sheet edits (P.Days etc.) into drafts before process.
+        for (const line of scopeLines || []) {
+          if (!line?.employee_master_id || lineIsSalaryLocked(line)) continue;
+          saveScopeLineDraft(key, line.employee_master_id, line);
+        }
+
         const result = await api.process({
           year,
           month,
@@ -2511,6 +2619,7 @@ export default function SalaryProcessing() {
       loadCandidates,
       processPreview.blockedPresentDays,
       processPreview.poolBlocked,
+      scopeLines,
     ]
   );
 
@@ -3127,7 +3236,9 @@ export default function SalaryProcessing() {
         they work almost every day, so Sundays and Saturdays are not locked off. Salary uses
         Present ÷ that day basis. Non-consultant P.Days come from the attendance register;
         leave blank to pay the full month. Consultants enter P.Days. P.Days above the basis
-        block processing until corrected.
+        block processing until corrected. For Nov 2026 yellow-box staff, Process salary
+        automatically sets P.Days to Days (Manual) and stores LWP = System − Manual on the
+        salary line / slip (C-00007 and 8976 are skipped). Attendance register marks are not changed.
       </CollapsibleHelp>
 
       <SectionCard
@@ -3369,6 +3480,7 @@ export default function SalaryProcessing() {
                         : "No active employees found."
               }
               onUpdateLine={updateScopeLine}
+              onCommitLine={commitScopeLineOnBlur}
               onOpenEmployee={handleOpenScopeEmployee}
               selectedIds={selectedIds}
               onToggleSelect={toggleSelectEmployee}
