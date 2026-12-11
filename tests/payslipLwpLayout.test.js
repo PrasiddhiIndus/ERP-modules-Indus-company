@@ -63,6 +63,32 @@ describe("buildPayslipFromLine LWP fields", () => {
     expect(slip.prev_adj_days).toBe(-10);
     expect(slip.pf_arrear).toBe(201);
   });
+
+  it("stamps present days and weekly off from the attendance register summary", () => {
+    const slip = buildPayslipFromLine(
+      { pay_year: 2026, pay_month: 11, month_key: "2026-11", id: "r", month_days: 25 },
+      {
+        employee_master_id: "1",
+        employee_code: "9001",
+        present_days: 23,
+        lwp_days: 0,
+      },
+      {
+        registerSummary: {
+          totalPresent: 23,
+          weekoff: 5,
+          leave: 2,
+          lwp: 0,
+          calendarDays: 30,
+        },
+      }
+    );
+    expect(slip.present_days).toBe(23);
+    expect(slip.weekly_off).toBe(5);
+    expect(slip.leave_days).toBe(2);
+    expect(slip.register_present_days).toBe(23);
+    expect(slip.calendar_days).toBe(30);
+  });
 });
 
 describe("which slip to print", () => {

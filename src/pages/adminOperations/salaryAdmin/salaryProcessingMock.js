@@ -638,7 +638,7 @@ export async function mockProcessSalaryMonth({
         deductions: dedMap.get(String(emp.id)) || seedSalaryDeductionsForMonth(emp.id, key),
       });
       const draft = getScopeLineDraft(key, emp.id);
-      if (draft) line = applyScopeLineDraft(line, draft, days);
+      if (draft) line = applyScopeLineDraft(line, draft, days, { year, month });
       line = {
         ...line,
         account_no: emp.bank_account_no || line.account_no || "",

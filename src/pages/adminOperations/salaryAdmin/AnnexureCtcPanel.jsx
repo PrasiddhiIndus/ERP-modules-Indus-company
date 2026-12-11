@@ -54,7 +54,12 @@ import {
   visibleAnnexureRows,
 } from "./ctcEngine";
 import { fetchRuleVersions, findRuleVersionById, resolveRuleVersion } from "./payrollRulesDb";
-import { dbReviseSalaryStructure, dbSaveSalaryStructure, dbUpdateCurrentWefDate } from "./salaryDb";
+import {
+  dbDeleteCtcHistoryEntry,
+  dbReviseSalaryStructure,
+  dbSaveSalaryStructure,
+  dbUpdateCurrentWefDate,
+} from "./salaryDb";
 import { MASKED_SECRET, salaryFiguresHidden } from "./salaryPrivacy";
 import { getSalaryStructure } from "./salaryData";
 import { listMonthRuns } from "./salaryMonthProcessing";
@@ -682,6 +687,7 @@ export default function AnnexureCtcPanel({ employee, onEmployeeUpdated }) {
   const [remarkShowOnDocuments, setRemarkShowOnDocuments] = useState(false);
   const [remarkSaving, setRemarkSaving] = useState(false);
   const [remarkRows, setRemarkRows] = useState([]);
+  const [historyDeletingKey, setHistoryDeletingKey] = useState(null);
 
   const segment = employmentTypeLabel(employee?.employment_type) || "—";
 
@@ -997,7 +1003,7 @@ export default function AnnexureCtcPanel({ employee, onEmployeeUpdated }) {
     if (form.category === CATEGORY_CONSULTANT && !(consultantPDays > 0 && consultantPDays <= 31)) {
       return toast.error(
         "P. Days required",
-        "Enter P. Days from 1 to 31. Salary stays full when paid days reach this number. Paid days below it are cut."
+        "Enter P. Days from 1 to 31 (reference). Pay rule: 15 or more days = full salary; below 15 = cut on the month’s calendar days (Dahej-style)."
       );
     }
 
@@ -1291,6 +1297,37 @@ export default function AnnexureCtcPanel({ employee, onEmployeeUpdated }) {
     return idx >= 0 ? history[idx + 1] || null : null;
   };
 
+  const deleteHistoryRow = async (r) => {
+    if (salaryFiguresHidden() || !r || historyDeletingKey) return;
+    const hasOlder = history.length > 1;
+    const ok = await confirmDialog({
+      title: r.current ? "Delete current CTC?" : "Delete CTC history?",
+      message: r.current
+        ? hasOlder
+          ? "This removes the current CTC and restores the previous history record as current."
+          : "This permanently removes CTC for this employee. Continue?"
+        : `Remove the CTC record from ${fmtDate(r.effective_from)}? This cannot be undone.`,
+      confirmLabel: "Delete",
+      cancelLabel: "Keep",
+      tone: "danger",
+    });
+    if (!ok) return;
+    setHistoryDeletingKey(r.key);
+    try {
+      const next = await dbDeleteCtcHistoryEntry(employee.id, r);
+      setStructure(next?.declared ? next : null);
+      if (viewRow?.key === r.key) setViewRow(null);
+      toast.success(
+        r.current && !next?.declared ? "CTC removed" : "History record deleted"
+      );
+    } catch (err) {
+      console.error("CTC history delete failed", err);
+      toast.error(err?.message || "Could not delete history record.");
+    } finally {
+      setHistoryDeletingKey(null);
+    }
+  };
+
   // ── Render ──────────────────────────────────────────────────────────────
   if (loading) {
     return <div className="p-6 text-sm text-ink-muted">Loading CTC details…</div>;
@@ -1341,6 +1378,17 @@ export default function AnnexureCtcPanel({ employee, onEmployeeUpdated }) {
           {previousOf(r.key) ? (
             <button type="button" title="Compare with previous" className="text-accent" onClick={() => setCompareRow(r)}>
               <GitCompare className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {!salaryFiguresHidden() ? (
+            <button
+              type="button"
+              title={r.current ? "Delete current CTC" : "Delete this history record"}
+              className="text-ink-muted hover:text-critical disabled:opacity-40"
+              disabled={Boolean(historyDeletingKey)}
+              onClick={() => deleteHistoryRow(r)}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
             </button>
           ) : null}
         </span>
@@ -1638,7 +1686,7 @@ export default function AnnexureCtcPanel({ employee, onEmployeeUpdated }) {
                     step="any"
                     className="mt-1 w-full"
                     value={form.pDays}
-                    placeholder="e.g. 13"
+                    placeholder="e.g. 15"
                     onChange={(e) => {
                       const raw = e.target.value;
                       if (raw === "") {
@@ -1651,7 +1699,8 @@ export default function AnnexureCtcPanel({ employee, onEmployeeUpdated }) {
                     }}
                   />
                   <span className="mt-1 block text-[11px] text-ink-muted">
-                    Enter 1 to 31. Salary stays full when paid days are this number or more. If paid days are less, the amount is cut as full amount × paid days ÷ P. Days.
+                    Salary Processing: P.Days 15 or more = full monthly amount. Below 15 = cut on the pay
+                    month’s full calendar days (Sundays included, same as Dahej — Nov → 30, Dec → 31).
                   </span>
                 </label>
               ) : null}
@@ -2253,7 +2302,8 @@ export default function AnnexureCtcPanel({ employee, onEmployeeUpdated }) {
         <DenseTable columns={historyColumns} rows={history} rowKey="key" showSerialNumber={false} />
         <CollapsibleHelp label="how history works">
           Every save adds a record; earlier records are never overwritten. A record applies from its W.E.F. date until
-          the day before the next one. Salary Processing uses the record in force for the pay month.
+          the day before the next one. Salary Processing uses the record in force for the pay month. Use the delete
+          icon to remove a history row — deleting Current restores the previous record when one exists.
         </CollapsibleHelp>
       </SectionCard>
 
