@@ -79,6 +79,9 @@ describe("salary working-day slab", () => {
     expect(isDahejSalaryDepartment("Dahej-HR")).toBe(true);
     expect(isDahejSalaryDepartment("Project")).toBe(false);
     expect(
+      usesFullCalendarSalaryBasis({ department: "Consultant", employee_code: "C-1" })
+    ).toBe(true);
+    expect(
       usesFullCalendarSalaryBasis({ department: "Dahej", employee_code: "9001" })
     ).toBe(true);
     expect(

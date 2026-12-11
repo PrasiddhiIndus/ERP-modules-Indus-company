@@ -1003,7 +1003,7 @@ export default function AnnexureCtcPanel({ employee, onEmployeeUpdated }) {
     if (form.category === CATEGORY_CONSULTANT && !(consultantPDays > 0 && consultantPDays <= 31)) {
       return toast.error(
         "P. Days required",
-        "Enter P. Days from 1 to 31. Salary stays full when paid days reach this number. Paid days below it are cut."
+        "Enter P. Days from 1 to 31 (reference). Pay rule: 15 or more days = full salary; below 15 = cut on the month’s calendar days (Dahej-style)."
       );
     }
 
@@ -1686,7 +1686,7 @@ export default function AnnexureCtcPanel({ employee, onEmployeeUpdated }) {
                     step="any"
                     className="mt-1 w-full"
                     value={form.pDays}
-                    placeholder="e.g. 13"
+                    placeholder="e.g. 15"
                     onChange={(e) => {
                       const raw = e.target.value;
                       if (raw === "") {
@@ -1699,7 +1699,8 @@ export default function AnnexureCtcPanel({ employee, onEmployeeUpdated }) {
                     }}
                   />
                   <span className="mt-1 block text-[11px] text-ink-muted">
-                    Enter 1 to 31. Salary stays full when paid days are this number or more. If paid days are less, the amount is cut as full amount × paid days ÷ P. Days.
+                    Salary Processing: P.Days 15 or more = full monthly amount. Below 15 = cut on the pay
+                    month’s full calendar days (Sundays included, same as Dahej — Nov → 30, Dec → 31).
                   </span>
                 </label>
               ) : null}

@@ -32,6 +32,7 @@ import {
   readVoucherFull,
   hasGenerateVoucher,
   prorateVoucherByPresentDays,
+  CONSULTANT_FULL_PAY_MIN_DAYS,
   consultantEarnedAmount,
   consultantPayableDays,
   consultantPayableDaysFromSources,
@@ -298,7 +299,22 @@ export function isDahejSalaryDepartment(department) {
   return d === "dahej" || d.startsWith("dahej ") || d.includes(" dahej");
 }
 
-/** Consultant category on the line / CTC / snapshot. */
+/** Consultant department (any spelling) — same full-calendar basis as Dahej. */
+export function isConsultantSalaryDepartment(department) {
+  const d = String(department || "")
+    .toLowerCase()
+    .replace(/[\s_/.-]+/g, " ")
+    .trim();
+  if (!d) return false;
+  return (
+    d === "consultant" ||
+    d === "consultants" ||
+    d.startsWith("consultant ") ||
+    d.includes(" consultant")
+  );
+}
+
+/** Consultant category on the line / CTC / snapshot, or Consultant department. */
 export function isConsultantSalaryLine(empOrLineOrCode) {
   if (!empOrLineOrCode || typeof empOrLineOrCode === "string") return false;
   const cats = [
@@ -307,6 +323,11 @@ export function isConsultantSalaryLine(empOrLineOrCode) {
     empOrLineOrCode.source_snapshot_json?.employee_category,
   ];
   if (cats.some((c) => String(c || "").toLowerCase() === "consultant")) return true;
+  const dept =
+    empOrLineOrCode.department ??
+    empOrLineOrCode.source_snapshot_json?.department ??
+    empOrLineOrCode.computed_json?.department;
+  if (isConsultantSalaryDepartment(dept)) return true;
   return consultantPayableDaysFromSources(empOrLineOrCode, empOrLineOrCode.computed_json, empOrLineOrCode.source_snapshot_json) > 0;
 }
 
@@ -322,6 +343,7 @@ export function usesFullCalendarSalaryBasis(empOrLineOrCode) {
     empOrLineOrCode.source_snapshot_json?.department ??
     empOrLineOrCode.computed_json?.department;
   if (isDahejSalaryDepartment(dept)) return true;
+  if (isConsultantSalaryDepartment(dept)) return true;
   if (isConsultantSalaryLine(empOrLineOrCode)) return true;
   return false;
 }
@@ -371,9 +393,10 @@ export function resolveLineWorkingDays(empOrLineOrCode, monthDays, payYear, payM
 }
 
 /**
- * Consultant payable-day divisor for the pay month.
- * Consultants use the month’s calendar days (30/31) — no Sunday / Sat lock.
+ * Consultant calendar-month divisor for the pay month (cut when P.Days &lt; 15).
+ * Consultants use full calendar days (30/31) — Sundays included, same as Dahej.
  * Non-consultants return 0 (normal present ÷ working-days path).
+ * Full pay still applies when present days ≥ {@link CONSULTANT_FULL_PAY_MIN_DAYS} (15).
  */
 export function resolveConsultantPayableDaysForLine(line, monthDays, payYear, payMonth) {
   if (!isConsultantSalaryLine(line)) return 0;
@@ -800,12 +823,10 @@ export function buildSheetLineFromSources({
     pay_month: payMonth,
   };
   const lineWorkingDays = resolveLineWorkingDays(empForBasis, monthDays, payYear, payMonth);
-  const structureForEarn =
-    consultantPayableDays(structure) > 0
-      ? { ...structure, consultant_p_days: lineWorkingDays }
-      : structure;
+  // Consultants: totalDays = calendar month (Dahej-style). Full pay at ≥15 P.Days;
+  // below 15, earnMonth cuts as full × P.Days ÷ calendar days.
   const computed = computeProcessingRow({
-    structure: structureForEarn,
+    structure,
     presentDays: payableDays,
     totalDays: lineWorkingDays,
     loan: ded.loan,
@@ -850,11 +871,9 @@ export function buildSheetLineFromSources({
     ctc_monthly: structure?.ctc_monthly,
   };
 
-  const ctcConsultantDays = consultantPayableDays(structure);
-  const consultantDays =
-    ctcConsultantDays > 0
-      ? resolveLineWorkingDays(empForBasis, monthDays, payYear, payMonth)
-      : 0;
+  const consultantDays = isConsultantSalaryLine(empForBasis)
+    ? lineWorkingDays
+    : 0;
   const takeHomeOnly = Boolean(computed.take_home_only) || isTakeHomeStructure(structure);
   const personComps = takeHomeOnly
     ? { custom_earn_full: 0, custom_ded_full: 0, custom_employer_full: 0, items: [] }
@@ -1110,13 +1129,22 @@ export function recomputeLineFromEdits(lineIn, monthDays, opts) {
       K <= 0 || monthlyNet === 0
         ? 0
         : pDays > 0
-          ? round0(consultantEarnedAmount(monthlyNet, K, pDays) ?? 0)
+          ? round0(
+              consultantEarnedAmount(monthlyNet, K, pDays, CONSULTANT_FULL_PAY_MIN_DAYS) ?? 0
+            )
           : td <= 0
             ? 0
             : Math.abs(K - td) < 1e-6
               ? monthlyNet
               : round0((monthlyNet / td) * K);
-    const consultantSnap = pDays > 0 ? { employee_category: "consultant", consultant_p_days: pDays } : {};
+    const consultantSnap =
+      pDays > 0
+        ? {
+            employee_category: "consultant",
+            consultant_p_days: CONSULTANT_FULL_PAY_MIN_DAYS,
+            consultant_month_days: pDays,
+          }
+        : {};
     const voucherSnap = resolveVoucherSnapOnRecompute(line, cj, snap, K, td);
     return {
       ...line,
@@ -1188,12 +1216,19 @@ export function recomputeLineFromEdits(lineIn, monthDays, opts) {
     line.custom_ded_full != null ? line.custom_ded_full : cj.custom_ded_full ?? snap.custom_ded_full
   );
   const pDays = pDaysEarly;
-  const consultantSnap = pDays > 0 ? { employee_category: "consultant", consultant_p_days: pDays } : {};
+  const consultantSnap =
+    pDays > 0
+      ? {
+          employee_category: "consultant",
+          consultant_p_days: CONSULTANT_FULL_PAY_MIN_DAYS,
+          consultant_month_days: pDays,
+        }
+      : {};
   const prorate = (full) => {
     const base = num(full);
     if (pDays > 0) {
       if (K <= 0 || base === 0) return 0;
-      return round0(consultantEarnedAmount(base, K, pDays) ?? 0);
+      return round0(consultantEarnedAmount(base, K, pDays, CONSULTANT_FULL_PAY_MIN_DAYS) ?? 0);
     }
     if (K <= 0 || td <= 0 || base === 0) return 0;
     if (Math.abs(K - td) < 1e-6) return round0(base);
@@ -3463,6 +3498,109 @@ export async function generatePayslipsForProcessedEmployees({
   }
 
   return { run: bundle.run, slips, slipCount: slips.length };
+}
+
+/**
+ * Remove generated payslips for a month: DB rows, local cache, and slip stamps on lines.
+ * Does not delete the processed salary sheet.
+ */
+export async function revokePayslipsForMonth({ year, month } = {}) {
+  const y = Number(year);
+  const m = Number(month);
+  if (!Number.isFinite(y) || m < 1 || m > 12) {
+    throw new Error("Select a valid month and year.");
+  }
+  const key = monthKey(y, m);
+  const {
+    deletePayslipsForMonthFromDb,
+    clearPayslipsLocalCacheForMonth,
+  } = await import("../../../lib/salaryPayslips");
+
+  let clearedLines = 0;
+  const existing = await getMonthRunByKey(key);
+  if (existing?.id) {
+    const bundle = await getMonthRunWithLines(existing.id);
+    const nowIso = new Date().toISOString();
+    for (const line of bundle.lines || []) {
+      if (!line?.id) continue;
+      const cj =
+        line.computed_json && typeof line.computed_json === "object" ? { ...line.computed_json } : {};
+      const snap =
+        line.source_snapshot_json && typeof line.source_snapshot_json === "object"
+          ? { ...line.source_snapshot_json }
+          : {};
+      const hadSlip = Boolean(
+        cj.payslip || cj.slip_generated_on || snap.slip_generated_on || cj.slip_generated_at
+      );
+      if (!hadSlip) continue;
+      delete cj.payslip;
+      delete cj.slip_generated_on;
+      delete cj.slip_generated_at;
+      delete snap.slip_generated_on;
+      const { error } = await supabase
+        .from(MONTH_LINES_TABLE)
+        .update({
+          computed_json: cj,
+          source_snapshot_json: snap,
+          updated_at: nowIso,
+        })
+        .eq("id", line.id);
+      if (error) throw error;
+      clearedLines += 1;
+    }
+  }
+
+  const deletedDb = await deletePayslipsForMonthFromDb(key);
+  const clearedCache = clearPayslipsLocalCacheForMonth(key);
+  return { monthKey: key, deletedDb, clearedLines, clearedCache };
+}
+
+/**
+ * Fully remove a month's salary process and every generated slip for that month.
+ * Deletes month lines, run revisions, the month run, and payslip rows.
+ */
+export async function purgeProcessedSalaryMonth({ year, month, unlockReason } = {}) {
+  const y = Number(year);
+  const m = Number(month);
+  if (!Number.isFinite(y) || m < 1 || m > 12) {
+    throw new Error("Select a valid month and year.");
+  }
+  const key = monthKey(y, m);
+  const revoked = await revokePayslipsForMonth({ year: y, month: m });
+  const existing = await getMonthRunByKey(key);
+  if (!existing?.id) {
+    return { ...revoked, runDeleted: false, linesDeleted: 0 };
+  }
+
+  if (existing.is_locked || existing.locked_at || existing.locked_by) {
+    try {
+      await unlockMonthRun(
+        existing.id,
+        String(unlockReason || "").trim() ||
+          `Clear ${monthLabel(y, m)} salary process and generated payslips`
+      );
+    } catch (unlockErr) {
+      console.warn("Salary month unlock before purge skipped", unlockErr);
+    }
+  }
+
+  const { data: deletedLines, error: lineErr } = await supabase
+    .from(MONTH_LINES_TABLE)
+    .delete()
+    .eq("run_id", existing.id)
+    .select("id");
+  if (lineErr) throw lineErr;
+
+  await supabase.from(RUN_REVISIONS_TABLE).delete().eq("run_id", existing.id);
+
+  const { error: runErr } = await supabase.from(MONTH_RUNS_TABLE).delete().eq("id", existing.id);
+  if (runErr) throw runErr;
+
+  return {
+    ...revoked,
+    runDeleted: true,
+    linesDeleted: (deletedLines || []).length,
+  };
 }
 
 /**

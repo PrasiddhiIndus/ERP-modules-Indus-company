@@ -37,9 +37,11 @@ import {
 import { isPeopleSalaryKey } from "./salarySubject";
 import {
   ANNEXURE_STRUCTURE_VERSION,
+  CONSULTANT_FULL_PAY_MIN_DAYS,
   consultantEarnedAmount,
   consultantPayableDays,
 } from "./annexureCtcRecord";
+import { CATEGORY_CONSULTANT } from "./ctcEngine";
 import { maskAmountText } from "./salaryPrivacy";
 
 /** @deprecated Legacy browser key — kept only for one-time migration into admin_salary. */
@@ -1115,10 +1117,22 @@ function sheetProrate(amount, presentDays, totalDays = DEFAULT_MONTH_DAYS) {
   return round0((base * k) / td);
 }
 
-/** Working-day proration, or the consultant P. Days rule when that threshold is set. */
+function structureIsConsultant(structure) {
+  return (
+    structure?.employee_category === CATEGORY_CONSULTANT || consultantPayableDays(structure) > 0
+  );
+}
+
+/**
+ * Working-day proration, or consultant rule:
+ * ≥15 P.Days → full; below 15 → full × P.Days ÷ calendar month (totalDays).
+ */
 function earnMonth(amount, presentDays, totalDays, structure) {
-  const pDays = consultantPayableDays(structure);
-  if (pDays > 0) return round0(consultantEarnedAmount(amount, presentDays, pDays) ?? 0);
+  if (structureIsConsultant(structure)) {
+    return round0(
+      consultantEarnedAmount(amount, presentDays, totalDays, CONSULTANT_FULL_PAY_MIN_DAYS) ?? 0
+    );
+  }
   return sheetProrate(amount, presentDays, totalDays);
 }
 

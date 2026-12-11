@@ -59,13 +59,21 @@ export function isTakeHomeCategory(category) {
 export const MAX_CONSULTANT_P_DAYS = 31;
 
 /**
- * Consultant P. Days stored on the CTC. 0 when the rule does not apply.
- * Values above 31 are not a valid entry.
+ * Consultant full-pay threshold: present days at or above this get the full monthly amount.
+ * Below this, pay is cut on the pay month’s full calendar days (Dahej-style, Sundays included).
+ */
+export const CONSULTANT_FULL_PAY_MIN_DAYS = 15;
+
+/**
+ * Consultant P. Days stored on the CTC (legacy / display). 0 when not a consultant.
+ * Pay uses {@link CONSULTANT_FULL_PAY_MIN_DAYS} + calendar month — not this as the cut divisor.
  */
 export function consultantPayableDays(row) {
   if (!row || row.employee_category !== CATEGORY_CONSULTANT) return 0;
   const n = Number(row.consultant_p_days);
-  return Number.isFinite(n) && n > 0 ? n : 0;
+  if (Number.isFinite(n) && n > 0) return n;
+  // Consultant with no stored P. Days still uses the 15-day full-pay rule.
+  return CONSULTANT_FULL_PAY_MIN_DAYS;
 }
 
 /** First consultant P. Days found on the line, its computed copy, or its CTC snapshot. */
@@ -76,23 +84,33 @@ export function consultantPayableDaysFromSources(...sources) {
     const n = Number(source?.consultant_p_days);
     if (Number.isFinite(n) && n > 0) return n;
   }
-  return 0;
+  return CONSULTANT_FULL_PAY_MIN_DAYS;
 }
 
 /**
- * Earned amount before money rounding.
- * Null when P. Days is not set.
- * Full amount when paid days are at least P. Days; otherwise full × paid ÷ P. Days.
+ * Consultant earned amount (before money rounding).
+ * - Present ≥ 15 → full monthly amount
+ * - Present &lt; 15 → full × present ÷ calendarDays (complete month, Sundays included — same as Dahej)
+ * `monthDays` must be the pay month’s calendar length (e.g. Nov → 30, Dec → 31).
+ * Returns null when monthDays is missing/invalid.
  */
-export function consultantEarnedAmount(fullAmount, presentDays, pDays) {
-  const p = Number(pDays);
-  if (!Number.isFinite(p) || p <= 0) return null;
+export function consultantEarnedAmount(
+  fullAmount,
+  presentDays,
+  monthDays,
+  fullPayMinDays = CONSULTANT_FULL_PAY_MIN_DAYS
+) {
+  const month = Number(monthDays);
+  if (!Number.isFinite(month) || month <= 0) return null;
   const full = Number(fullAmount);
   if (!Number.isFinite(full) || full === 0) return 0;
   const k = Number(presentDays);
   if (!Number.isFinite(k) || k <= 0) return 0;
-  if (k + 1e-9 >= p) return full;
-  return (full / p) * k;
+  const minRaw = Number(fullPayMinDays);
+  const minDays =
+    Number.isFinite(minRaw) && minRaw > 0 ? minRaw : CONSULTANT_FULL_PAY_MIN_DAYS;
+  if (k + 1e-9 >= minDays) return full;
+  return (full / month) * k;
 }
 
 function consultantPDaysPayload(category, raw) {

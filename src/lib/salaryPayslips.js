@@ -578,6 +578,32 @@ export async function fetchPayslipsForMonthFromDb(monthKeyValue) {
   return (data || []).map(slipFromDbRow).filter(Boolean);
 }
 
+/** Delete all payslip rows for a pay month from the database. */
+export async function deletePayslipsForMonthFromDb(monthKeyValue) {
+  const mk = String(monthKeyValue || "").slice(0, 7);
+  if (!mk) return 0;
+  const { data, error } = await supabase
+    .from(PAYSLIPS_TABLE)
+    .delete()
+    .eq("month_key", mk)
+    .select("id");
+  if (error) {
+    console.warn("Salary slips: month delete skipped", error);
+    return 0;
+  }
+  return (data || []).length;
+}
+
+/** Drop cached payslips for one month from localStorage. */
+export function clearPayslipsLocalCacheForMonth(monthKeyValue) {
+  const mk = String(monthKeyValue || "").slice(0, 7);
+  if (!mk) return 0;
+  const all = readAll();
+  const next = all.filter((p) => String(p.month_key || "").slice(0, 7) !== mk);
+  writeAll(next);
+  return all.length - next.length;
+}
+
 export async function generateAndSavePayslipsForRun(run, lines, opts = {}) {
   const created = generatePayslipsForRun(run, lines, opts);
   if (created.length) {
@@ -806,7 +832,10 @@ export async function generatePayslipsPreservingHistory(run, lines, opts = {}) {
   return created;
 }
 
-/** Full slips built from this employee's lines on processed salary months (the saved salary sheet). */
+/**
+ * Slips rebuilt from month lines only when a slip was actually generated
+ * (Generate Payslip). Processed salary alone must not appear in Indus One.
+ */
 export async function fetchPayslipsFromMonthLines(employeeMasterId) {
   if (employeeMasterId == null || employeeMasterId === "") return [];
   const { data: lines, error } = await supabase
@@ -837,6 +866,10 @@ export async function fetchPayslipsFromMonthLines(employeeMasterId) {
       line.source_snapshot_json && typeof line.source_snapshot_json === "object"
         ? line.source_snapshot_json
         : {};
+    const slipGenerated = Boolean(
+      cj.slip_generated_on || snap.slip_generated_on || cj.payslip
+    );
+    if (!slipGenerated) continue;
     const slip = buildPayslipFromLine(run, line, {
       processedOn: String(
         cj.slip_generated_on || snap.slip_generated_on || run.summary_json?.processed_on || ""
@@ -966,6 +999,13 @@ export async function fetchSalaryHistoryForEmployee(employeeMasterId) {
     for (const { run, lines } of bundles || []) {
       const line = (lines || []).find((l) => String(l.employee_master_id) === String(id));
       if (!line) continue;
+      const cj =
+        line.computed_json && typeof line.computed_json === "object" ? line.computed_json : {};
+      const snap =
+        line.source_snapshot_json && typeof line.source_snapshot_json === "object"
+          ? line.source_snapshot_json
+          : {};
+      if (!cj.slip_generated_on && !snap.slip_generated_on && !cj.payslip) continue;
       rows.push({
         id: `${run.month_key}_${id}`,
         month_key: run.month_key,
