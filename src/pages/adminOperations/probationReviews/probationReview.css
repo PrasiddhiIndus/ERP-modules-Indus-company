@@ -384,7 +384,7 @@
 
 .pr-rem {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px 16px;
   margin-top: 16px;
 }
@@ -429,7 +429,7 @@
 
 .pr-sigs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-top: 12px;
 }
@@ -593,6 +593,13 @@
   }
 }
 
+@media (max-width: 960px) {
+  .pr-rem,
+  .pr-sigs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 720px) {
   .pr-fields,
   .pr-rem,
@@ -609,12 +616,15 @@
   }
 }
 
-/* Fixed columns for PDF capture. html2canvas mis-paints CSS grid. */
+/* Fixed columns for PDF capture. html2canvas mis-paints CSS grid.
+   Same values as the approved layout; .pr-rem is three columns now that HR remarks exist. */
 .pr-sheet.pr-pdf-mode {
   width: 794px;
   max-width: 794px;
   border-radius: 0;
   overflow: visible;
+  height: auto;
+  max-height: none;
 }
 
 .pr-sheet.pr-pdf-mode .pr-stripe {
@@ -633,8 +643,7 @@
   font-size: 0;
 }
 
-.pr-sheet.pr-pdf-mode .pr-fld,
-.pr-sheet.pr-pdf-mode .pr-rem > div {
+.pr-sheet.pr-pdf-mode .pr-fld {
   display: inline-block;
   width: 48%;
   margin: 0 2% 12px 0;
@@ -643,13 +652,123 @@
   box-sizing: border-box;
 }
 
-.pr-sheet.pr-pdf-mode .pr-sig {
+.pr-sheet.pr-pdf-mode .pr-rem > div {
   display: inline-block;
   width: 31%;
   margin: 0 2% 12px 0;
   vertical-align: top;
   font-size: 14px;
   box-sizing: border-box;
+}
+
+.pr-sheet.pr-pdf-mode .pr-rem .pr-filled-by {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* Signature cards as table cells: html2canvas does not paint the card header
+   (stage, signer, signed date) inside sibling inline-block cards. Same three
+   columns, 12px gutters, full content width; cards share one height. */
+.pr-sheet.pr-pdf-mode .pr-sigs {
+  display: table;
+  table-layout: fixed;
+  width: calc(100% + 24px);
+  margin-left: -12px;
+  border-spacing: 12px 0;
+  font-size: 14px;
+}
+
+.pr-sheet.pr-pdf-mode .pr-sig {
+  display: table-cell;
+  vertical-align: top;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+
+.pr-sheet.pr-pdf-mode .pr-sig .pr-hd {
+  margin-bottom: 8px;
+}
+
+/* PDF signature blocks (built by exportProbationPdf.js on the print copy only). */
+.pr-sheet.pr-pdf-mode .pr-sigpdf {
+  border: 1px solid var(--pr-line);
+  border-top: 3px solid var(--pr-or);
+  border-radius: 6px;
+  padding: 10px 14px 12px;
+  background: #fff;
+  color: var(--pr-ink);
+  line-height: 1.35;
+  box-shadow: none;
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-pending {
+  border-top-color: #bdbdc2;
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-stage {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pr-or-d);
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-pending .pr-sigpdf-stage {
+  color: var(--pr-mut);
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-title {
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-area {
+  height: 84px;
+  margin-top: 8px;
+  line-height: 84px;
+  text-align: center;
+  overflow: hidden;
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-await {
+  font-size: 11px;
+  font-style: italic;
+  color: #a1a1a6;
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-line {
+  height: 0;
+  margin: 2px 0 8px;
+  border-top: 1px solid #8e8e93;
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-pending .pr-sigpdf-line {
+  border-top: 1px dashed #c7c7cc;
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-name {
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-code {
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--pr-mut);
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-when {
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pr-mut);
+}
+
+.pr-sheet.pr-pdf-mode .pr-sigpdf-when-ok {
+  color: var(--pr-ok);
 }
 
 .pr-sheet.pr-pdf-mode .pr-recs label,

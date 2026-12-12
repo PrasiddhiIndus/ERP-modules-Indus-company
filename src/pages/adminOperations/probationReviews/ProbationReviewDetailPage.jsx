@@ -5,9 +5,8 @@
  * The ERP has no react-query, so loads/mutations use local state; behaviour is unchanged.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Download, Loader2 } from "lucide-react";
+import { ArrowLeft, Download, History, Loader2 } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
 import { toast } from "../../../lib/toast";
 import { scoresComplete } from "./probationReviewForm";
@@ -15,13 +14,15 @@ import {
   actOnProbationReview,
   empCodesMatch,
   fetchProbationReview,
-  fetchProbationSignerSignatureBlob,
+  fetchProbationStageSignatureDataUrl,
   saveProbationReviewDraft,
+  saveProbationReviewEdit,
   submitProbationReviewL1,
 } from "./probationReviewApi";
 import {
   appendProbationEditHistory,
   applyProbationFieldOverrides,
+  clearProbationFieldOverrides,
   diffProbationFormFields,
   loadProbationEditHistory,
   loadProbationFieldOverrides,
@@ -35,6 +36,8 @@ import {
   revokeSignaturePreview,
 } from "./probationSignatureApi";
 import ProbationAppraisalDocument from "./ProbationAppraisalDocument";
+import ProbationApprovalTimeline from "./ProbationApprovalTimeline";
+import ProbationAuditHistoryModal from "./ProbationAuditHistoryModal";
 import SignatureSection from "./SignatureSection";
 import { downloadBlob, exportNodeToPdfBlob } from "./exportProbationPdf";
 import { PROBATION_REVIEWS_PATH, useProbationReviewsAccess } from "./probationAccess";
@@ -95,29 +98,35 @@ export default function ProbationReviewDetailPage() {
     empCodesMatch(review.l1_code, myCode) &&
     l1EditableStatus;
 
-  /** Anyone on this review (L1 / L2 / HR) or probation HR may correct form fields from history. */
+  /** Anyone on this review (L1 / L2 / HR), probation HR, or View All may correct form fields. */
   const canStartEdit = useMemo(() => {
     if (!review || review.status === "cancelled") return false;
-    if (access.isProbationHr) return true;
+    if (access.isProbationHr || access.hasViewAll) return true;
     if (!myCode) return false;
     return (
       empCodesMatch(review.l1_code, myCode) ||
       empCodesMatch(review.l2_code, myCode) ||
       empCodesMatch(review.hr_code, myCode)
     );
-  }, [review, myCode, access.isProbationHr]);
+  }, [review, myCode, access.isProbationHr, access.hasViewAll]);
 
   const stageAction = useMemo(() => {
-    if (!review || !myCode) return null;
-    if (review.status === "awaiting_l2" && empCodesMatch(review.l2_code, myCode)) return "l2";
-    if (review.status === "awaiting_hr" && empCodesMatch(review.hr_code, myCode)) return "hr";
+    if (!review) return null;
+    if (review.status === "awaiting_l2" && myCode && empCodesMatch(review.l2_code, myCode)) return "l2";
+    if (
+      review.status === "awaiting_hr" &&
+      (access.hasViewAll || (myCode && empCodesMatch(review.hr_code, myCode)))
+    ) {
+      return "hr";
+    }
     return null;
-  }, [review, myCode]);
+  }, [review, myCode, access.hasViewAll]);
 
   const activeSigRole = useMemo(() => {
-    if (!review || !myCode) return null;
-    if (canEditL1) return "l1";
-    if (stageAction) return stageAction;
+    if (!review) return null;
+    if (canEditL1 && myCode) return "l1";
+    // HR stage (including View All) needs a caller code to attach a signature.
+    if (stageAction && myCode) return stageAction;
     return null;
   }, [review, myCode, canEditL1, stageAction]);
 
@@ -125,11 +134,14 @@ export default function ProbationReviewDetailPage() {
   const [recommendation, setRecommendation] = useState(null);
   const [l1Remarks, setL1Remarks] = useState("");
   const [l2Remarks, setL2Remarks] = useState("");
+  const [hrRemarks, setHrRemarks] = useState("");
   const [comments, setComments] = useState("");
   const [actionMessage, setActionMessage] = useState(null);
   const [sigUrls, setSigUrls] = useState({});
+  const [sigLoadState, setSigLoadState] = useState({});
   const [hasMySignature, setHasMySignature] = useState(false);
   const [mySignaturePreviewUrl, setMySignaturePreviewUrl] = useState(null);
+  const [showAuditModal, setShowAuditModal] = useState(false);
 
   useEffect(() => {
     if (!review) return;
@@ -137,6 +149,7 @@ export default function ProbationReviewDetailPage() {
     setRecommendation(review.draft_recommendation || review.recommendation || null);
     setL1Remarks(review.l1_remarks || "");
     setL2Remarks(review.l2_remarks || "");
+    setHrRemarks(review.hr_remarks || "");
     setActionMessage(null);
     setEditHistory(loadProbationEditHistory(id));
     if (!isEditing) setBaselineSnapshot(null);
@@ -152,6 +165,7 @@ export default function ProbationReviewDetailPage() {
       recommendation: review.draft_recommendation || review.recommendation || null,
       l1Remarks: review.l1_remarks || "",
       l2Remarks: review.l2_remarks || "",
+      hrRemarks: review.hr_remarks || "",
     });
     setBaselineSnapshot(snap);
     setIsEditing(true);
@@ -168,12 +182,42 @@ export default function ProbationReviewDetailPage() {
     };
   }, []);
 
-  const iAmSignedL1 = Boolean(myCode && review?.l1_submitted_at && empCodesMatch(review.l1_code, myCode));
-  const iAmSignedL2 = Boolean(
-    myCode && review?.l2_signed_at && review.l2_code && empCodesMatch(review.l2_code, myCode)
+  const iAmSignedL1 = Boolean(
+    myCode &&
+      review?.l1_submitted_at &&
+      (empCodesMatch(review.l1_code, myCode) || empCodesMatch(review.l1_signer_code, myCode))
   );
-  const iAmSignedHr = Boolean(myCode && review?.hr_signed_at && empCodesMatch(review.hr_code, myCode));
+  const iAmSignedL2 = Boolean(
+    myCode &&
+      review?.l2_signed_at &&
+      (empCodesMatch(review.l2_code, myCode) || empCodesMatch(review.l2_signer_code, myCode))
+  );
+  const iAmSignedHr = Boolean(
+    myCode &&
+      review?.hr_signed_at &&
+      (empCodesMatch(review.hr_code, myCode) || empCodesMatch(review.hr_signer_code, myCode))
+  );
   const needOwnSignatureImage = Boolean(activeSigRole || iAmSignedL1 || iAmSignedL2 || iAmSignedHr);
+
+  const signedRolePairs = useMemo(() => {
+    if (!review) return [];
+    return [
+      ["l1", [review.l1_signer_code, review.l1_code], Boolean(review.l1_submitted_at)],
+      ["l2", [review.l2_signer_code, review.l2_code], Boolean(review.l2_signed_at)],
+      ["hr", [review.hr_signer_code, review.hr_code], Boolean(review.hr_signed_at)],
+    ];
+  }, [
+    review?.id,
+    review?.l1_signer_code,
+    review?.l1_code,
+    review?.l1_submitted_at,
+    review?.l2_signer_code,
+    review?.l2_code,
+    review?.l2_signed_at,
+    review?.hr_signer_code,
+    review?.hr_code,
+    review?.hr_signed_at,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -223,99 +267,149 @@ export default function ProbationReviewDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSigRole, needOwnSignatureImage, review?.id, review?.updated_at]);
 
-  const ownedSigUrlsRef = useRef([]);
+  /**
+   * Load the persisted signature of whoever signed `role` on this review. The server
+   * resolves that stage's signer emp code from the review itself — the logged-in user's
+   * signature is never substituted for another stage.
+   * Returns null only when the signer has no saved signature; throws when it exists but
+   * could not be loaded. The caller's own Indus One signature is used only for their own
+   * stage, and only if the per-stage fetch failed.
+   */
+  async function resolveSignerDataUrl(reviewId, role, codes) {
+    try {
+      return await fetchProbationStageSignatureDataUrl(reviewId, role, codes);
+    } catch (err) {
+      const isOwnStage = codes.some((raw) => {
+        const code = raw != null ? String(raw).trim() : "";
+        return code && myCode && empCodesMatch(code, myCode);
+      });
+      if (!isOwnStage) throw err;
+      console.warn("[probation-reviews] stage signature fetch failed; using own signature", role, err?.message || err);
+      const blobUrl = await fetchMySignatureBlobUrlFresh();
+      if (!blobUrl) return null;
+      try {
+        const res = await fetch(blobUrl);
+        const blob = await res.blob();
+        if (!blob || !blob.size) return null;
+        return await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        });
+      } finally {
+        URL.revokeObjectURL(blobUrl);
+      }
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
-    const created = [];
-
-    async function resolveSignerUrl(...codes) {
-      const tried = new Set();
-      for (const raw of codes) {
-        const code = raw != null ? String(raw).trim() : "";
-        if (!code || tried.has(code.toLowerCase())) continue;
-        tried.add(code.toLowerCase());
-        try {
-          const url = await fetchProbationSignerSignatureBlob(review.id, code);
-          if (url) return url;
-        } catch {
-          /* try next code / fallback */
-        }
-      }
-      // Own signature: get-employee-signature works even when probation edge lookup misses.
-      for (const raw of codes) {
-        const code = raw != null ? String(raw).trim() : "";
-        if (!code || !myCode || !empCodesMatch(code, myCode)) continue;
-        try {
-          return await fetchMySignatureBlobUrlFresh();
-        } catch {
-          return null;
-        }
-      }
-      return null;
-    }
 
     async function loadSigs() {
-      if (!review) return;
-      const next = {};
-      const pairs = [
-        ["l1", [review.l1_signer_code, review.l1_code], Boolean(review.l1_submitted_at)],
-        ["l2", [review.l2_signer_code, review.l2_code], Boolean(review.l2_signed_at)],
-        ["hr", [review.hr_signer_code, review.hr_code], Boolean(review.hr_signed_at)],
-      ];
-      for (const [key, codes, signed] of pairs) {
-        if (!signed) continue;
-        const url = await resolveSignerUrl(...codes);
-        if (!url) continue;
-        created.push(url);
-        next[key] = url;
-      }
-      if (cancelled) {
-        created.forEach((u) => URL.revokeObjectURL(u));
+      if (!review?.id) {
+        setSigUrls({});
+        setSigLoadState({});
         return;
       }
-      // Replace previous owned URLs only after successful merge (never write null over a preview).
-      const prevOwned = ownedSigUrlsRef.current;
-      ownedSigUrlsRef.current = created;
-      setSigUrls((prev) => ({ ...prev, ...next }));
-      prevOwned.forEach((u) => {
-        if (!created.includes(u)) URL.revokeObjectURL(u);
+      const loading = {};
+      for (const [key, , signed] of signedRolePairs) {
+        if (signed) loading[key] = "loading";
+      }
+      setSigLoadState((prev) => ({ ...prev, ...loading }));
+
+      const next = {};
+      const states = {};
+      await Promise.all(
+        signedRolePairs.map(async ([key, codes, signed]) => {
+          if (!signed) {
+            states[key] = "idle";
+            return;
+          }
+          try {
+            const dataUrl = await resolveSignerDataUrl(review.id, key, codes);
+            if (cancelled) return;
+            if (dataUrl) {
+              next[key] = dataUrl;
+              states[key] = "ready";
+            } else {
+              states[key] = "missing";
+            }
+          } catch (err) {
+            console.warn("[probation-reviews] signature load", key, err?.message || err);
+            if (!cancelled) states[key] = "missing";
+          }
+        })
+      );
+      if (cancelled) return;
+      // Replace map for this review so stale roles never linger with a wrong image.
+      setSigUrls((prev) => {
+        const merged = { ...next };
+        // Keep a just-seeded preview if the server reload has not caught up yet.
+        for (const [key, , signed] of signedRolePairs) {
+          if (signed && !merged[key] && prev[key]) merged[key] = prev[key];
+        }
+        return merged;
+      });
+      setSigLoadState((prev) => {
+        const out = { ...states };
+        for (const [key, , signed] of signedRolePairs) {
+          if (signed && out[key] === "missing" && (next[key] || prev[key] === "ready")) {
+            out[key] = "ready";
+          }
+        }
+        return out;
       });
     }
+
     void loadSigs();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [review?.id, review?.status, review?.l1_submitted_at, review?.l2_signed_at, review?.hr_signed_at, myCode]);
+  }, [review?.id, review?.status, review?.updated_at, signedRolePairs, myCode]);
 
-  useEffect(() => {
-    return () => {
-      ownedSigUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
-      ownedSigUrlsRef.current = [];
-    };
-  }, []);
-
-  /** Keep signature image visible immediately after signing (before blob reload). */
+  /** Keep signature image visible immediately after signing (before server reload finishes). */
   const seedSignedPreview = (role) => {
     void (async () => {
-      let url = null;
+      let dataUrl = null;
       try {
-        url = await fetchMySignatureBlobUrlFresh();
+        const blobUrl = await fetchMySignatureBlobUrlFresh();
+        if (blobUrl) {
+          const res = await fetch(blobUrl);
+          const blob = await res.blob();
+          URL.revokeObjectURL(blobUrl);
+          dataUrl = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : null);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(blob);
+          });
+        }
       } catch {
         /* ignore */
       }
-      if (!url && mySignaturePreviewUrl) {
-        try {
-          const res = await fetch(mySignaturePreviewUrl);
-          url = URL.createObjectURL(await res.blob());
-        } catch {
-          url = mySignaturePreviewUrl;
+      if (!dataUrl && mySignaturePreviewUrl) {
+        if (String(mySignaturePreviewUrl).startsWith("data:")) {
+          dataUrl = mySignaturePreviewUrl;
+        } else {
+          try {
+            const res = await fetch(mySignaturePreviewUrl);
+            const blob = await res.blob();
+            dataUrl = await new Promise((resolve) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : null);
+              reader.onerror = () => resolve(null);
+              reader.readAsDataURL(blob);
+            });
+          } catch {
+            dataUrl = mySignaturePreviewUrl;
+          }
         }
       }
-      if (!url) return;
-      ownedSigUrlsRef.current.push(url);
-      setSigUrls((prev) => ({ ...prev, [role]: url }));
+      if (!dataUrl) return;
+      setSigUrls((prev) => ({ ...prev, [role]: dataUrl }));
+      setSigLoadState((prev) => ({ ...prev, [role]: "ready" }));
     })();
   };
 
@@ -349,7 +443,7 @@ export default function ProbationReviewDetailPage() {
   const startEdit = () => {
     if (!review || !canStartEdit) return;
     setBaselineSnapshot(
-      snapshotFromReviewAndForm(review, { scores, recommendation, l1Remarks, l2Remarks })
+      snapshotFromReviewAndForm(review, { scores, recommendation, l1Remarks, l2Remarks, hrRemarks })
     );
     setIsEditing(true);
     setActionMessage({ text: t("probation.editHint"), ok: true });
@@ -361,6 +455,7 @@ export default function ProbationReviewDetailPage() {
       setRecommendation(baselineSnapshot.recommendation || null);
       setL1Remarks(baselineSnapshot.l1Remarks || "");
       setL2Remarks(baselineSnapshot.l2Remarks || "");
+      setHrRemarks(baselineSnapshot.hrRemarks || "");
       setReview((prev) =>
         prev
           ? {
@@ -392,6 +487,7 @@ export default function ProbationReviewDetailPage() {
       recommendation,
       l1Remarks,
       l2Remarks,
+      hrRemarks,
     });
     const before = baselineSnapshot || after;
     const changes = diffProbationFormFields(before, after);
@@ -400,55 +496,103 @@ export default function ProbationReviewDetailPage() {
       return;
     }
 
-    const persistLocal = () => {
-      saveProbationFieldOverrides(id, {
-        employee_name: after.employee_name,
-        employee_code: after.employee_code,
-        designation: after.designation,
-        department: after.department,
-        date_of_joining: after.date_of_joining,
-        probation_completion_date: after.probation_completion_date,
-        deadline_date: after.deadline_date,
-        scores: after.scores,
-        recommendation: after.recommendation,
-        l1Remarks: after.l1Remarks,
-        l2Remarks: after.l2Remarks,
-      });
+    const finishEditUi = (serverReview, message) => {
       const nextHistory = appendProbationEditHistory(id, {
         actor_name: myName,
         actor_code: myCode,
         changes,
-        note: t("probation.changesSaved"),
+        note: message,
       });
       setEditHistory(nextHistory);
+      if (serverReview) {
+        clearProbationFieldOverrides(id);
+        setReview(serverReview);
+        // Clear stale signature previews when reapproval wiped later signatures.
+        setSigUrls({});
+        setSigLoadState({});
+      } else {
+        saveProbationFieldOverrides(id, {
+          employee_name: after.employee_name,
+          employee_code: after.employee_code,
+          designation: after.designation,
+          department: after.department,
+          date_of_joining: after.date_of_joining,
+          probation_completion_date: after.probation_completion_date,
+          deadline_date: after.deadline_date,
+          scores: after.scores,
+          recommendation: after.recommendation,
+          l1Remarks: after.l1Remarks,
+          l2Remarks: after.l2Remarks,
+          hrRemarks: after.hrRemarks,
+        });
+      }
       setIsEditing(false);
       setBaselineSnapshot(null);
-      setActionMessage({ text: t("probation.changesSaved"), ok: true });
-      toast.success(t("probation.changesSaved"));
+      setActionMessage({ text: message, ok: true });
+      toast.success(message);
       requestAnimationFrame(() => {
         editHistoryRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
     };
 
-    // L1 draft stage: also push scores/remarks to the server.
-    if (canEditL1) {
+    const reapprovalMessage = (saved) => {
+      if (!saved) return t("probation.changesSaved");
+      const restarted =
+        review.l1_submitted_at && !saved.l1_submitted_at
+          ? "l1"
+          : review.l2_signed_at && !saved.l2_signed_at
+            ? "l2"
+            : review.hr_signed_at && !saved.hr_signed_at
+              ? "hr"
+              : review.status !== saved.status &&
+                  ["in_progress_l1", "awaiting_l2", "awaiting_hr"].includes(saved.status)
+                ? saved.status === "in_progress_l1"
+                  ? "l1"
+                  : saved.status === "awaiting_l2"
+                    ? "l2"
+                    : "hr"
+                : null;
+      if (!restarted) return t("probation.changesSaved");
+      return t("probation.reapprovalRequired", {
+        stage: t(`probation.reapprovalStage.${restarted}`),
+      });
+    };
+
+    // L1 draft stage: push scores/remarks to the server draft RPC.
+    if (canEditL1 && !access.hasViewAll && !access.isProbationHr) {
       void runMutation(
         "edit",
         () => saveProbationReviewDraft(id, scores, recommendation, l1Remarks),
-        async () => {
-          persistLocal();
+        async (saved) => {
+          finishEditUi(saved || null, t("probation.changesSaved"));
         }
       );
       return;
     }
 
-    // Past L1 (or HR correction): keep display + history locally when draft RPC is not allowed.
-    setPending("edit");
-    try {
-      persistLocal();
-    } finally {
-      setPending(null);
-    }
+    // Submitted / approved (or View All / HR): server edit + possible reapproval restart.
+    void runMutation(
+      "edit",
+      () =>
+        saveProbationReviewEdit(id, {
+          scores,
+          recommendation,
+          l1Remarks,
+          l2Remarks,
+          hrRemarks,
+          employee_name: after.employee_name,
+          employee_code: after.employee_code,
+          designation: after.designation,
+          department: after.department,
+          date_of_joining: after.date_of_joining || null,
+          probation_completion_date: after.probation_completion_date || null,
+          deadline_date: after.deadline_date || null,
+          changes,
+        }),
+      async (saved) => {
+        finishEditUi(saved, reapprovalMessage(saved));
+      }
+    );
   };
 
   const submitL1 = () =>
@@ -482,7 +626,12 @@ export default function ProbationReviewDetailPage() {
           if (!meta.has_signature) throw new Error(t("probation.signatureRequired"));
           if (!(await confirmDialog({ title: "Approve review", message: t("probation.approveConfirm"), confirmLabel: "Approve" }))) throw new Error("cancelled");
         }
-        const note = action === "approve" && stageAction === "l2" ? l2Remarks : comments;
+        const note =
+          action === "approve" && stageAction === "l2"
+            ? l2Remarks
+            : action === "approve" && stageAction === "hr"
+              ? hrRemarks || comments
+              : comments;
         return actOnProbationReview(id, stageAction, action, note);
       },
       async () => {
@@ -494,63 +643,62 @@ export default function ProbationReviewDetailPage() {
       }
     );
 
-  /** Load every signed role's signature image into the DOM before PDF capture. */
+  /**
+   * Fetch every signed stage's persisted signature (by that stage's signer, resolved
+   * server-side from the review) as a data: URL for PDF embedding. Throws — naming
+   * each stage — when any signed stage's signature cannot be loaded, so the PDF is
+   * never produced with a silently missing signature.
+   */
   const ensureSignaturesForPdf = async () => {
-    if (!review) return;
-    const pairs = [
-      ["l1", [review.l1_signer_code, review.l1_code], Boolean(review.l1_submitted_at)],
-      ["l2", [review.l2_signer_code, review.l2_code], Boolean(review.l2_signed_at)],
-      ["hr", [review.hr_signer_code, review.hr_code], Boolean(review.hr_signed_at)],
-    ];
-    const next = { ...sigUrls };
-    for (const [role, codes, signed] of pairs) {
-      if (!signed || next[role]) continue;
-      const tried = new Set();
-      for (const raw of codes) {
-        const code = raw != null ? String(raw).trim() : "";
-        if (!code || tried.has(code.toLowerCase())) continue;
-        tried.add(code.toLowerCase());
-        try {
-          const url = await fetchProbationSignerSignatureBlob(review.id, code);
-          if (url) {
-            ownedSigUrlsRef.current.push(url);
-            next[role] = url;
-            break;
-          }
-        } catch {
-          /* try next */
-        }
-      }
-      if (!next[role] && myCode && codes.some((c) => c && empCodesMatch(String(c), myCode))) {
-        try {
-          const url = await fetchMySignatureBlobUrlFresh();
-          if (url) {
-            ownedSigUrlsRef.current.push(url);
-            next[role] = url;
-          }
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-    flushSync(() => {
-      setSigUrls(next);
-    });
-    const root = pdfRef.current;
-    if (!root) return;
+    /** @type {Record<string, string>} */
+    const next = {};
+    const states = {};
+    /** @type {string[]} */
+    const failures = [];
+    if (!review?.id) return { dataUrls: next, required: [] };
+
+    const stageLabel = { l1: "L1 (reporting manager)", l2: "L2 (reviewer)", hr: "HR" };
+    const nameFor = { l1: review.l1_name, l2: review.l2_name, hr: review.hr_name };
+    const required = signedRolePairs.filter(([, , signed]) => signed).map(([role]) => role);
+
     await Promise.all(
-      Array.from(root.querySelectorAll("img.pr-sigimg")).map((img) => {
-        if (img.complete && img.naturalWidth > 0) return Promise.resolve();
-        return img.decode().catch(() => undefined);
+      signedRolePairs.map(async ([role, codes, signed]) => {
+        if (!signed) return;
+        const who = [nameFor[role], codes.find(Boolean)].filter(Boolean).join(" · ");
+        try {
+          const dataUrl = await resolveSignerDataUrl(review.id, role, codes);
+          if (dataUrl && String(dataUrl).startsWith("data:image/")) {
+            next[role] = dataUrl;
+            states[role] = "ready";
+          } else {
+            states[role] = "missing";
+            failures.push(`${stageLabel[role] || role}${who ? ` — ${who}` : ""}: no saved signature found`);
+          }
+        } catch (err) {
+          console.warn("[probation-reviews] PDF signature fetch", role, err?.message || err);
+          states[role] = "missing";
+          failures.push(`${stageLabel[role] || role}${who ? ` — ${who}` : ""}: ${err?.message || "could not load"}`);
+        }
       })
     );
+
+    setSigUrls((prev) => ({ ...prev, ...next }));
+    setSigLoadState((prev) => ({ ...prev, ...states }));
+
+    if (failures.length) {
+      throw new Error(`PDF not created — signature could not be loaded for ${failures.join("; ")}.`);
+    }
+    return { dataUrls: next, required };
   };
 
   const exportPdf = async () => {
     if (!pdfRef.current || !review) return;
     try {
-      await ensureSignaturesForPdf();
-      const blob = await exportNodeToPdfBlob(pdfRef.current);
+      const { dataUrls, required } = await ensureSignaturesForPdf();
+      const blob = await exportNodeToPdfBlob(pdfRef.current, {
+        signatureDataUrls: dataUrls,
+        requiredSignatureRoles: required,
+      });
       downloadBlob(blob, `probation-review-${review.employee_code}-v${review.document_version}.pdf`);
       toast.success(t("probation.pdfReady"));
     } catch (err) {
@@ -643,6 +791,17 @@ export default function ProbationReviewDetailPage() {
       <div className="io-panel flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
         {backLink}
         <div className="flex flex-wrap items-center gap-2">
+          {access.hasViewAll ? (
+            <button
+              type="button"
+              onClick={() => setShowAuditModal(true)}
+              className="io-btn-secondary io-btn-sm inline-flex items-center gap-1.5"
+              title={t("probation.auditHistory")}
+            >
+              <History className="h-3.5 w-3.5" />
+              {t("probation.auditHistory")}
+            </button>
+          ) : null}
           {(review.status === "finalized" || review.l1_submitted_at || canEditL1) && (
             <button
               type="button"
@@ -663,6 +822,7 @@ export default function ProbationReviewDetailPage() {
         recommendation={recommendation}
         l1Remarks={l1Remarks}
         l2Remarks={l2Remarks}
+        hrRemarks={hrRemarks}
         returnComments={comments}
         canEditL1={canEditL1 || isEditing}
         canEditHeader={isEditing}
@@ -672,19 +832,13 @@ export default function ProbationReviewDetailPage() {
         onSaveEdit={() => void saveFormEdit()}
         onCancelEdit={cancelEdit}
         canEditL2Remarks={stageAction === "l2" || isEditing}
+        canEditHrRemarks={stageAction === "hr" || (isEditing && (access.hasViewAll || access.isProbationHr))}
         showReturnComments={Boolean(stageAction) && !isEditing}
         activeSigRole={isEditing ? null : activeSigRole}
         signatureUrls={sigUrls}
+        signatureLoadState={sigLoadState}
         mySignaturePreviewUrl={mySignaturePreviewUrl}
-        mySignatureIsForRole={
-          myCode && review.l1_submitted_at && empCodesMatch(review.l1_code, myCode)
-            ? "l1"
-            : myCode && review.l2_signed_at && review.l2_code && empCodesMatch(review.l2_code, myCode)
-              ? "l2"
-              : myCode && review.hr_signed_at && empCodesMatch(review.hr_code, myCode)
-                ? "hr"
-                : null
-        }
+        mySignatureIsForRole={iAmSignedL1 ? "l1" : iAmSignedL2 ? "l2" : iAmSignedHr ? "hr" : null}
         hasMySignature={hasMySignature}
         signFormLabel={signFormLabel}
         onSignForm={onSignForm}
@@ -697,6 +851,7 @@ export default function ProbationReviewDetailPage() {
         onRecommendationChange={setRecommendation}
         onL1RemarksChange={setL1Remarks}
         onL2RemarksChange={setL2Remarks}
+        onHrRemarksChange={setHrRemarks}
         onReturnCommentsChange={setComments}
       />
 
@@ -750,26 +905,10 @@ export default function ProbationReviewDetailPage() {
         </section>
       ) : null}
 
-      {review.history && review.history.length > 0 ? (
-        <section className="io-panel p-4 sm:p-5">
-          <h2 className="io-text mb-3 text-base font-semibold">{t("probation.timeline")}</h2>
-          <ol className="space-y-0">
-            {review.history.map((h) => (
-              <li
-                key={h.id}
-                className="io-row-divider flex flex-wrap items-baseline justify-between gap-2 py-2.5 text-sm last:border-0"
-              >
-                <div>
-                  <p className="io-text font-medium">{h.event_type}</p>
-                  <p className="io-text-muted text-xs">
-                    {[h.actor_name || h.actor_code, h.to_status ? `→ ${h.to_status}` : ""].filter(Boolean).join(" ")}
-                  </p>
-                </div>
-                <time className="io-text-muted shrink-0 text-xs">{new Date(h.created_at).toLocaleString()}</time>
-              </li>
-            ))}
-          </ol>
-        </section>
+      <ProbationApprovalTimeline history={review.history} />
+
+      {showAuditModal ? (
+        <ProbationAuditHistoryModal review={review} onClose={() => setShowAuditModal(false)} />
       ) : null}
     </div>
   );

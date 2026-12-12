@@ -9,10 +9,15 @@ import { empCodesMatch } from '../src/pages/adminOperations/probationReviews/pro
 import {
   getAccessibleModules,
   getAccessibleSubModulePaths,
+  hasProbationViewAll,
   isPathAllowed,
   isProbationReviewsAppPath,
+  NAV_MODULE_TREE,
+  PROBATION_REVIEWS_SUBMODULE_KEY,
+  PROBATION_VIEW_ALL_KEY,
   ROLES,
 } from '../src/config/roles.js';
+import { OPT_IN_SUB_MODULE_KEYS, buildAccessTree } from '../src/pages/userManagement/accessTree/accessModel.js';
 
 // Shape returned by get_manager_l1_team_roster(): caller row (is_self) + active L1 reportees.
 const roster = (selfCode, reporteeCodes = []) => [
@@ -33,6 +38,16 @@ describe('Probation Reviews access decision', () => {
   it('HR 10935 gets access without reportees, with code padding tolerated', () => {
     expect(decideProbationAccess(roster('10935'), null)).toMatchObject({ canAccess: true, isProbationHr: true });
     expect(decideProbationAccess([], '010935').canAccess).toBe(true);
+  });
+
+  it('View All Probation Reviews grant opens access without L1 or HR code', () => {
+    expect(decideProbationAccess(roster('2002'), null, { hasViewAll: true })).toMatchObject({
+      canAccess: true,
+      hasViewAll: true,
+      isL1WithReportees: false,
+      isProbationHr: false,
+    });
+    expect(decideProbationAccess([], null, { hasViewAll: true }).canAccess).toBe(true);
   });
 
   it('unknown caller / empty roster gets no access', () => {
@@ -70,6 +85,32 @@ describe('Probation Reviews route guard scope', () => {
     ]) {
       expect(isPathAllowed(p, mods, subs), p).toBe(false);
     }
+  });
+});
+
+describe('View All Probation Reviews in User Management', () => {
+  it('registers Probation Reviews page with opt-in View All master permission', () => {
+    const admin = NAV_MODULE_TREE.find((m) => m.value === 'admin');
+    const page = admin.subModules.find((s) => s.value === PROBATION_REVIEWS_SUBMODULE_KEY);
+    expect(page).toMatchObject({ label: 'Probation Reviews', optIn: true });
+    expect(page.tabModules).toEqual([
+      expect.objectContaining({
+        value: PROBATION_VIEW_ALL_KEY,
+        label: 'View All Probation Reviews',
+        optIn: true,
+        master: true,
+      }),
+    ]);
+    expect(OPT_IN_SUB_MODULE_KEYS.has(PROBATION_REVIEWS_SUBMODULE_KEY)).toBe(true);
+    expect(OPT_IN_SUB_MODULE_KEYS.has(PROBATION_VIEW_ALL_KEY)).toBe(true);
+    const treePage = buildAccessTree('').find((m) => m.key === 'admin').pages.find((p) => p.key === PROBATION_REVIEWS_SUBMODULE_KEY);
+    expect(treePage.infoNote).toMatch(/View All/);
+  });
+
+  it('detects the View All key on a profile without changing other grants', () => {
+    expect(hasProbationViewAll({ allowed_sub_modules: [PROBATION_VIEW_ALL_KEY] })).toBe(true);
+    expect(hasProbationViewAll({ allowed_sub_modules: ['admin.employee'] })).toBe(false);
+    expect(hasProbationViewAll({ allowed_sub_modules: [] })).toBe(false);
   });
 });
 

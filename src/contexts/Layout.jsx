@@ -417,7 +417,7 @@ const Layout = () => {
   const canSeeFinancePl =
     canSub("finance.pl") ||
     (anySub(["finance.pl.fire", "finance.pl.safety"]) && canOpenPath("/app/accounts-finance"));
-  // Probation Reviews: L1 managers with reportees + HR 10935 only (not implied by Admin access).
+  // Probation Reviews: L1 with reportees, HR 10935, or View All grant (not implied by Admin).
   const { canAccess: canSeeProbationReviews } = useProbationReviewsAccess();
   const { isConsoleVisible } = useAuditConsole();
   const navigate = useNavigate();

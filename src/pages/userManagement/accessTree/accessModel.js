@@ -128,6 +128,10 @@ export function buildAccessTree(team) {
         page.infoNote =
           "Project Dashboard access also opens Task Allotment. Master Access (Employee Workload Master) is separate: it is never included by page or module access, and takes effect together with page access. Tab access and L1 approvers are set in Task Allotment → Access.";
       }
+      if (sub.value === "admin.probation-reviews") {
+        page.infoNote =
+          "L1 managers with reportees already open Probation Reviews without this tick. View All Probation Reviews is separate: see every review, edit and add remarks, sign at HR stage, and open the audit trail. It is never implied by the Admin module or the Probation Reviews page.";
+      }
       if (sub.value === "itIs.subscriptions") {
         page.label = "Software Subscriptions";
         page.fixedLevels = ["View", "Update", "Delete"];
