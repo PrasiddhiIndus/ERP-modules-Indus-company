@@ -2226,6 +2226,113 @@ app.post('/api/po-at-glance/signature-file', requireAuth, async (req, res) => {
   }
 });
 
+/**
+ * Probation Reviews: persisted signature of the person who signed one approval stage.
+ * Authorization: indus_one.get_probation_review runs as the caller and only returns reviews they may
+ * view. The signer's employee code is taken from that review row for the requested stage (never from
+ * the request body), so a viewer can only open signatures of that review's actual signers. The image is
+ * the Indus One signature (indus_one.employee_signatures → R2 signature/{employee code}/…).
+ * Body: { reviewId, role: 'l1' | 'l2' | 'hr' | 'md' }. Returns { contentType, base64, employeeCode }.
+ */
+const PROBATION_SIGNATURE_STAGES = {
+  l1: { signedAt: 'l1_submitted_at', codes: ['l1_signer_code', 'l1_code'] },
+  l2: { signedAt: 'l2_signed_at', codes: ['l2_signer_code', 'l2_code'] },
+  hr: { signedAt: 'hr_signed_at', codes: ['hr_signer_code', 'hr_code'] },
+  md: { signedAt: 'md_signed_at', codes: ['md_signer_code', 'md_code'] },
+};
+
+/** Padded / unpadded variants of a numeric employee code (same rule as public.emp_codes_match). */
+function probationCodeVariants(raw) {
+  const code = String(raw || '').trim();
+  if (!code) return [];
+  const out = new Set([code]);
+  if (/^\d+$/.test(code)) {
+    const stripped = code.replace(/^0+/, '') || '0';
+    out.add(stripped);
+    for (let len = stripped.length + 1; len <= 8; len += 1) out.add(stripped.padStart(len, '0'));
+  }
+  return [...out];
+}
+
+app.post('/api/probation-reviews/signature-file', requireAuth, async (req, res) => {
+  try {
+    const reviewId = String(req.body?.reviewId || '').trim();
+    const role = String(req.body?.role || '').trim().toLowerCase();
+    const stage = PROBATION_SIGNATURE_STAGES[role];
+    if (!reviewId || !stage) return res.status(400).json({ error: 'Choose the review and approval stage.' });
+
+    const jwt = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    const userDb = createClient(getSupabaseUrlForServer(), getSupabaseAnonKeyForServer(), {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: jwt ? { headers: { Authorization: `Bearer ${jwt}` } } : undefined,
+    });
+    const { data: review, error: reviewError } = await userDb
+      .schema('indus_one')
+      .rpc('get_probation_review', { p_id: reviewId });
+    if (reviewError || !review?.id) {
+      return res.status(403).json({ error: 'Not authorized to view this review.', code: 'NOT_AUTHORIZED' });
+    }
+    if (!review[stage.signedAt]) {
+      return res.status(404).json({ error: 'This stage has not been signed yet.', code: 'NOT_SIGNED' });
+    }
+
+    const signerCodes = [];
+    for (const field of stage.codes) {
+      const code = String(review[field] || '').trim();
+      if (code && !signerCodes.includes(code)) signerCodes.push(code);
+    }
+    if (role === 'hr' && !signerCodes.length) signerCodes.push('10935');
+
+    const admin = crmInHouseServiceClient();
+    let row = null;
+    let signerCode = '';
+    for (const code of signerCodes) {
+      const { data: rows, error } = await admin
+        .schema('indus_one')
+        .from('employee_signatures')
+        .select('employee_code, object_key, content_type, updated_at')
+        .in('employee_code', probationCodeVariants(code))
+        .order('updated_at', { ascending: false, nullsFirst: false })
+        .limit(5);
+      if (error) {
+        console.error('[probation-reviews/signature-file] lookup', error.message || error);
+        return res.status(500).json({
+          error: 'Could not look up the signature. Grant SELECT on indus_one.employee_signatures to service_role.',
+        });
+      }
+      row = (rows || []).find((r) => {
+        const owner = String(r.employee_code || '').trim();
+        const key = String(r.object_key || '').trim();
+        return owner && key.startsWith(`signature/${owner}/`) && !key.includes('..');
+      });
+      if (row) {
+        signerCode = code;
+        break;
+      }
+    }
+    if (!row) {
+      return res.status(404).json({
+        error: `No saved signature found for employee ${signerCodes.join(' / ') || '—'}.`,
+        code: 'NO_SIGNATURE',
+      });
+    }
+
+    const obj = await getR2S3Client().send(new GetObjectCommand({ Bucket: getR2BucketName(), Key: row.object_key }));
+    const raw = obj?.Body ? await obj.Body.transformToByteArray() : null;
+    if (!raw?.length) {
+      return res.status(404).json({ error: `Signature file for employee ${signerCode} is empty.`, code: 'NO_SIGNATURE' });
+    }
+    return res.json({
+      contentType: String(row.content_type || obj.ContentType || 'image/png'),
+      employeeCode: String(row.employee_code || signerCode).trim(),
+      base64: Buffer.from(raw).toString('base64'),
+    });
+  } catch (err) {
+    console.error('[probation-reviews/signature-file]', err?.message || err);
+    return res.status(500).json({ error: 'Could not open the signature.' });
+  }
+});
+
 function sendExitEmailError(res, err, fallback) {
   const status = Number(err?.status) || 500;
   if (status >= 500) console.error('[employee-exit/email]', err?.message || err);
