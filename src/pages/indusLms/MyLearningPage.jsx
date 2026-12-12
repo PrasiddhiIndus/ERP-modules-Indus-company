@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Check, Lock } from 'lucide-react';
 import {
   EmptyState,
   InlineAlert,
@@ -9,7 +10,12 @@ import {
 } from '../../components/erpUi';
 import { lmsLearner } from './lmsApi';
 import { MY_LEARNING } from './lmsAccess';
-import { learningSteps, useStudioSnapshot } from './lmsStudioStore';
+import {
+  courseModules,
+  learningSteps,
+  modulePhaseLabel,
+  useStudioSnapshot,
+} from './lmsStudioStore';
 
 function formatDay(value) {
   if (!value) return '';
@@ -21,6 +27,7 @@ function formatDay(value) {
 function studioCard(course, progress) {
   const steps = learningSteps(course);
   const index = progress?.stepIndex || 0;
+  const max = progress?.maxStepIndex || 0;
   let label = 'Not started';
   let severity = 'neutral';
   if (progress?.certificate) {
@@ -29,7 +36,7 @@ function studioCard(course, progress) {
   } else if (progress?.examResult && !progress.examResult.passed) {
     label = 'Exam not passed';
     severity = 'warning';
-  } else if (progress?.examPhase === 'running' || index > 0) {
+  } else if (progress?.examPhase === 'running' || index > 0 || max > 0) {
     label = steps[index]?.label || 'In progress';
     severity = 'warning';
   }
@@ -42,6 +49,9 @@ function studioCard(course, progress) {
     schedule: start || end ? `${start || '—'} – ${end || '—'}` : course.modules?.length ? `${course.modules.length} modules` : 'Course',
     label,
     severity,
+    studio: true,
+    course,
+    progress: progress || {},
   };
 }
 
@@ -72,6 +82,7 @@ export default function MyLearningPage() {
     schedule: row.due_date ? `Due ${row.due_date}` : 'Assigned',
     label: row.certificate ? 'Certified' : row.best_exam?.passed ? 'Passed' : `${row.progress_percent || 0}%`,
     severity: row.certificate || row.best_exam?.passed ? 'info' : 'neutral',
+    studio: false,
   }));
   const cards = [...studioCards, ...assignedCards];
   const certified = cards.filter((card) => card.label === 'Certified' || card.label === 'Passed').length;
@@ -81,7 +92,7 @@ export default function MyLearningPage() {
       <div className="mb-4">
         <h1 className="type-page-title text-ink">My Learning</h1>
         <p className="type-meta text-ink-secondary mt-1">
-          Open a course, read each module, answer its questions, then sit the certification exam.
+          Open a course and finish each module in order. View the lesson images, read the notes and PDF to the end, then take the module test. You can go back. The next step stays locked until this one is complete.
         </p>
       </div>
 
@@ -94,7 +105,7 @@ export default function MyLearningPage() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
         <KpiTile label="Courses" value={String(cards.length)} />
         <KpiTile label="Certified" value={String(certified)} />
-        <KpiTile label="Assigned from the server" value={loading ? '…' : String(assignedCards.length)} />
+        <KpiTile label="In progress" value={String(cards.filter((c) => c.severity === 'warning').length)} />
       </div>
 
       {cards.length === 0 && !loading ? (
@@ -112,13 +123,51 @@ export default function MyLearningPage() {
               {card.description ? (
                 <p className="mt-1 text-sm text-ink-secondary line-clamp-3">{card.description}</p>
               ) : null}
-              <div className="mt-3">
+              {card.studio ? <ModulePreview course={card.course} progress={card.progress} /> : null}
+              <div className="mt-3 flex items-center justify-between gap-2">
                 <StatusChip label={card.label} severity={card.severity} />
+                <span className="text-xs font-medium text-accent">
+                  {card.label === 'Not started' ? 'Start' : card.label === 'Certified' ? 'Open' : 'Continue'}
+                </span>
               </div>
             </Link>
           ))}
         </div>
       )}
     </PageShell>
+  );
+}
+
+function ModulePreview({ course, progress }) {
+  const modules = courseModules(course);
+  const steps = learningSteps(course);
+  const max = progress?.maxStepIndex || 0;
+  if (!modules.length) return null;
+  return (
+    <ol className="mt-3 space-y-1.5">
+      {modules.map((mod, index) => {
+        const learnIndex = steps.findIndex((s) => s.kind === 'learn' && s.module?.id === mod.id);
+        const quizIndex = steps.findIndex((s) => s.kind === 'quiz' && s.module?.id === mod.id);
+        const unlocked = learnIndex >= 0 && learnIndex <= max;
+        const done =
+          Boolean(progress?.quizSubmitted?.[mod.id]) ||
+          (quizIndex >= 0 && quizIndex < max) ||
+          (quizIndex < 0 && learnIndex >= 0 && learnIndex < max);
+        return (
+          <li
+            key={mod.id}
+            className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs"
+          >
+            <span className="min-w-0 truncate text-ink">
+              {index + 1}. {mod.title || `Module ${index + 1}`}
+            </span>
+            <span className="inline-flex items-center gap-1 shrink-0 text-ink-muted">
+              {done ? <Check className="h-3.5 w-3.5 text-accent" /> : unlocked ? null : <Lock className="h-3.5 w-3.5" />}
+              {done ? 'Completed' : unlocked ? modulePhaseLabel(mod, progress) : 'Locked'}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
   );
 }

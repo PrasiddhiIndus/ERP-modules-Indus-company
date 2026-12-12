@@ -24,19 +24,28 @@ async function readMaterial(file) {
   if (file.size > MAX_FILE_BYTES) {
     throw new Error(`${file.name} is over 2.5 MB. Use a smaller file for this demo.`);
   }
-  const type = file.type.startsWith('image/') ? 'image' : file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : '';
-  if (!type) throw new Error('Upload a PDF or an image.');
+  const lower = file.name.toLowerCase();
+  const type = file.type.startsWith('image/')
+    ? 'image'
+    : file.type === 'application/pdf' || lower.endsWith('.pdf')
+      ? 'pdf'
+      : file.type.startsWith('text/') || lower.endsWith('.txt')
+        ? 'text'
+        : '';
+  if (!type) throw new Error('Upload a PDF, an image, or a text file.');
   const dataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
     reader.onerror = () => reject(new Error('Could not read that file.'));
-    reader.readAsDataURL(file);
+    if (type === 'text') reader.readAsText(file);
+    else reader.readAsDataURL(file);
   });
   return {
     id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `file-${Date.now()}`,
     name: file.name,
     type,
     dataUrl,
+    text: type === 'text' ? dataUrl : undefined,
   };
 }
 
@@ -294,10 +303,10 @@ function MaterialUploader({ materials, onFiles, onRemove }) {
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <p className="text-sm font-medium text-ink">Lesson files</p>
         <label className="inline-flex h-8 cursor-pointer items-center rounded-md border border-border bg-surface px-3 text-xs font-medium text-ink-secondary hover:bg-surface-sunken">
-          Upload PDF or image
+          Upload PDF, image, or text
           <input
             type="file"
-            accept="application/pdf,image/*"
+            accept="application/pdf,image/*,.txt,text/plain"
             multiple
             className="hidden"
             onChange={(e) => {
@@ -318,7 +327,7 @@ function MaterialUploader({ materials, onFiles, onRemove }) {
                 <img src={file.dataUrl} alt="" className="h-14 w-20 rounded object-cover border border-border" />
               ) : (
                 <span className="inline-flex h-14 w-20 items-center justify-center rounded bg-surface-sunken text-[10px] font-semibold text-ink-secondary">
-                  PDF
+                  {file.type === 'text' ? 'TEXT' : 'PDF'}
                 </span>
               )}
               <span className="min-w-0 flex-1 truncate text-xs text-ink">{file.name}</span>
