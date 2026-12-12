@@ -11,11 +11,16 @@ export const POST_SAVE_EDITABLE_KEYS = ['target_date', 'completed_on', 'current_
 export const DATE_APPROVAL_KEYS = ['target_date', 'completed_on'];
 
 const POST_SAVE_EDITABLE = new Set(POST_SAVE_EDITABLE_KEYS);
-const COMPLETION_TOUCH_KEYS = new Set(['completed_on', 'target_date', 'current_status']);
+const DATE_APPROVAL_KEY_SET = new Set(DATE_APPROVAL_KEYS);
 
 function hasDateApprovalValue(value) {
   if (value == null) return false;
   return String(value).trim() !== '';
+}
+
+/** True when the edit diffs include Target Date and/or Completed Date. */
+export function changesTouchDateApprovalKeys(changes = []) {
+  return (changes || []).some((c) => DATE_APPROVAL_KEY_SET.has(c.field_key));
 }
 
 /** True when proposed enquiry data includes a Target Date and/or Completed Date. */
@@ -131,10 +136,6 @@ function statusFromData(data = {}) {
   return String(data?.current_status || '').trim().toLowerCase();
 }
 
-function touchesCompletionFields(changes = []) {
-  return (changes || []).some((c) => COMPLETION_TOUCH_KEYS.has(c.field_key));
-}
-
 /** Completed Date value is strictly before today (local). */
 export function isPastCompletedOnValue(value) {
   const d = toLocalDate(value);
@@ -175,13 +176,11 @@ export function isCompletedDateOnOrBeforeTargetDate(completedOn, targetDate) {
 }
 
 /**
- * L1 for dates: only when final Completed Date > final Target Date
- * and the edit touches status / Completed Date / Target Date.
- * Target Date-only changes never require L1.
+ * L1 for dates: any Target Date or Completed Date change in the edit diff.
+ * `data` kept for call-site compatibility (unused).
  */
-export function isDateApprovalChange(changes = [], data = {}) {
-  if (!touchesCompletionFields(changes)) return false;
-  return isCompletedDateAfterTargetDate(data?.completed_on, data?.target_date);
+export function isDateApprovalChange(changes = [], _data = {}) {
+  return changesTouchDateApprovalKeys(changes);
 }
 
 /** True when the only edits are Completed status and/or Completed Date. */
@@ -197,9 +196,11 @@ export function isCompletedOnlyChange(changes = []) {
 }
 
 /**
- * Status → Completed with Completed Date on or before Target Date: save directly (no L1).
+ * Status → Completed without changing Target/Completed Date may still apply directly.
+ * Any Target Date or Completed Date change requires L1 (never "early completed" direct).
  */
 export function isEarlyCompletedDirectChange(changes = [], data = {}) {
+  if (changesTouchDateApprovalKeys(changes)) return false;
   if (statusFromData(data) !== 'completed') return false;
   if (statusFromChanges(changes) !== 'completed') return false;
 
@@ -214,9 +215,8 @@ export function isEarlyCompletedDirectChange(changes = [], data = {}) {
 }
 
 /**
- * Progress status (Not Started / Work in Progress) with only post-save fields —
- * applies immediately without L1. Target Date may change freely.
- * On-time Completed Date is handled as `completed` by enquiryEditSaveMode (not here).
+ * Progress status (Not Started / Work in Progress) with only status/remarks —
+ * applies immediately without L1. Target Date and Completed Date always need L1.
  */
 export function isProgressDirectChange(changes = [], data = {}) {
   const status = statusFromData(data);
@@ -225,8 +225,7 @@ export function isProgressDirectChange(changes = [], data = {}) {
   if (!keys.size) return false;
   for (const key of keys) {
     if (!POST_SAVE_EDITABLE.has(key)) return false;
-    // Late Completed Date is never a progress save; on-time is routed to `completed` first.
-    if (key === 'completed_on') return false;
+    if (DATE_APPROVAL_KEY_SET.has(key)) return false;
   }
   return true;
 }
@@ -242,9 +241,8 @@ export function isOrderLostStatusChange(changes = []) {
 }
 
 /**
- * Exact date rule for L1 (final values):
- *   Completed Date > Target Date → needs L1
- *   Completed Date ≤ Target Date (or not comparable as late) → no date L1
+ * Exact late-completion helper (create / labels):
+ *   Completed Date > Target Date → late
  */
 export function needsLateCompletionL1(data = {}) {
   return isCompletedDateAfterTargetDate(data?.completed_on, data?.target_date);
@@ -256,17 +254,13 @@ export function isOnTimeOrEarlyCompletion(data = {}) {
   return !isCompletedDateAfterTargetDate(data?.completed_on, data?.target_date);
 }
 
-function changesTouchKey(changes = [], key) {
-  return (changes || []).some((c) => c.field_key === key);
-}
-
 /**
  * How a non-manager save should be treated:
  *   none | progress | completed | regret | l1
  *
- * Date L1 ONLY when this edit makes/keeps Completed Date > Target Date
- * (via status / Completed Date / Target Date). Target Date alone never L1.
- * Completed Date ≤ Target Date never returns `l1` for that reason.
+ * Any Target Date or Completed Date change → L1 (including on-time Completed Date).
+ * Status/remarks on Not Started / WIP → progress.
+ * Status → Completed with unchanged dates → completed (direct notify path).
  * Regret and Order Lost always use L1.
  */
 export function enquiryEditSaveMode(changes = [], data = {}) {
@@ -276,30 +270,20 @@ export function enquiryEditSaveMode(changes = [], data = {}) {
   if (isRegretStatusChange(changes) || status === 'regret') return 'regret';
   if (isOrderLostStatusChange(changes) || isOrderLostStatus(status)) return 'l1';
 
-  // 1) Late completion L1 when this edit touches status / dates, or the live
-  //    Completed row is already late (direct apply_enquiry_completed would reject).
+  // Date fields never apply live for non-managers — pending request until L1.
   if (isDateApprovalChange(changes, data)) return 'l1';
-  if (needsLateCompletionL1(data) && status === 'completed') return 'l1';
 
-  // 2) Completed status with Completed Date ≤ Target Date → submit directly.
+  // Completed status without date changes (e.g. status/remarks only).
   if (status === 'completed') return 'completed';
 
-  // 3) User entered/changed Completed Date on/before Target while status is still open
-  //    → submit as Completed. Do not promote on Target-only edits when a stale
-  //    completed_on already sits on a WIP row.
-  if (
-    isOnTimeOrEarlyCompletion(data) &&
-    changesTouchKey(changes, 'completed_on')
-  ) {
-    return 'completed';
-  }
-
-  // 4) Open statuses without a late/on-time completed_on conflict.
   if (isProgressDirectChange(changes, data)) return 'progress';
 
   if (status === 'not started' || status === 'work in progress') {
     const keys = new Set((changes || []).map((c) => c.field_key));
-    if (keys.size && [...keys].every((key) => POST_SAVE_EDITABLE.has(key))) {
+    if (
+      keys.size &&
+      [...keys].every((key) => POST_SAVE_EDITABLE.has(key) && !DATE_APPROVAL_KEY_SET.has(key))
+    ) {
       return 'progress';
     }
   }
@@ -310,7 +294,7 @@ export function enquiryEditSaveMode(changes = [], data = {}) {
 
 /**
  * Primary action label for Add/Edit Enquiry.
- * Completed Date > Target Date → Send for L1 Approval; Completed Date ≤ Target Date → Submit.
+ * Any Target/Completed Date change → Send for L1 Approval.
  * Regret keeps its own L1 label. Label stays aligned with enquiryEditSaveMode.
  */
 export function enquiryPrimaryActionLabel(saveMode, { saving = false, canApprove = false } = {}) {

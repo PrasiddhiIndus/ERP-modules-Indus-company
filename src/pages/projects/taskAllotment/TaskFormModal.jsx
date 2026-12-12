@@ -91,14 +91,15 @@ export default function TaskFormModal({ open, task, employees, lookups, busy, on
     if (enq?.location) clearErr("site");
   };
 
-  // People already on the task stay listed even if they left the Projects list.
+  // Assignable people come only from the Employee Workload Master; people already on the task
+  // stay listed (and allowed by the database) even if they left it.
   const people = useMemo(() => {
     const list = [...employees];
     (task?.assignees || []).forEach((a) => {
       if (!list.some((e) => e.code === a.code)) list.push({ code: a.code, name: a.name, designation: a.designation });
     });
     const q = empQuery.trim().toLowerCase();
-    return q ? list.filter((e) => `${e.name} ${e.designation} ${e.code}`.toLowerCase().includes(q)) : list;
+    return q ? list.filter((e) => `${e.name} ${e.designation || ""}`.toLowerCase().includes(q)) : list;
   }, [employees, task, empQuery]);
 
   const typeOptions = useMemo(() => (TASK_TYPES.includes(form.type) || !form.type ? TASK_TYPES : [form.type, ...TASK_TYPES]), [form.type]);
@@ -201,13 +202,13 @@ export default function TaskFormModal({ open, task, employees, lookups, busy, on
         <fieldset className="rounded-card border border-border p-3">
           <legend className="px-1 text-[11px] font-medium text-ink-secondary">
             Assigned To<span className="text-critical ml-0.5">*</span>
-            <span className="text-ink-muted font-normal"> · {form.empCodes.length} selected</span>
+            <span className="text-ink-muted font-normal"> · {form.empCodes.length} selected · from Employee Workload Master</span>
           </legend>
           <TinyInput
             type="search"
             value={empQuery}
             onChange={(e) => setEmpQuery(e.target.value)}
-            placeholder="Search Projects employees"
+            placeholder="Search Workload Master employees by name"
             className="w-full mb-2"
           />
           {people.length ? (
@@ -224,9 +225,7 @@ export default function TaskFormModal({ open, task, employees, lookups, busy, on
                     <input type="checkbox" checked={on} onChange={() => toggleEmp(e.code)} className="accent-[var(--accent)]" />
                     <span className="min-w-0">
                       <span className="block text-xs text-ink-strong font-medium truncate">{e.name}</span>
-                      <span className="block type-meta text-ink-muted truncate">
-                        {e.designation || "—"} · <span className="type-code-meta">{e.code}</span>
-                      </span>
+                      <span className="block type-meta text-ink-muted truncate">{e.designation || "—"}</span>
                     </span>
                   </label>
                 );
@@ -234,7 +233,9 @@ export default function TaskFormModal({ open, task, employees, lookups, busy, on
             </div>
           ) : (
             <p className="type-meta text-ink-muted py-2">
-              {employees.length ? "No employee matches this search." : "No active Projects-department employees found in Employee Master."}
+              {employees.length
+                ? "No employee matches this search."
+                : "The Employee Workload Master has no active employees. An L1 user can add them in the Workload Master tab."}
             </p>
           )}
           {errors.empCodes ? <p className="text-[10px] text-critical mt-1">{errors.empCodes}</p> : null}

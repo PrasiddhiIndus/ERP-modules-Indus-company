@@ -31,6 +31,8 @@ import {
   IEV_COSTING_PAGES,
   FLEET_MODULE_KEY,
   FLEET_SUBMODULE_KEY,
+  TASK_ALLOTMENT_SUBMODULE_KEY,
+  TASK_ALLOTMENT_MASTER_KEY,
 } from "../../../config/roles";
 import { EMPLOYEE_MASTER_SUBMODULE_KEY } from "../../adminOperations/salaryAdmin/salaryAccess";
 import { CALLING_SITE_TYPE_KEYS } from "../../hr/callingMaster/callingSiteTypeAccess";
@@ -63,6 +65,10 @@ export const OPT_IN_SUB_MODULE_KEYS = new Set([
   // Net Total Access is independent of full IEV — keep when full IEV is (re)ticked so a prior
   // revoke is not wiped unless we explicitly default it back on for a fresh IEV grant.
   IEV_COSTING_NET_TOTAL_KEY,
+  // Master Access tabs are explicit grants — ticking the full module must never drop them.
+  ...NAV_MODULE_TREE.flatMap((m) =>
+    (m.subModules || []).flatMap((s) => (s.tabModules || []).filter((t) => t.master).map((t) => t.value))
+  ),
 ]);
 
 /** Keys outside the "<module>." family that still belong to a module in the editor. */
@@ -108,6 +114,8 @@ export function buildAccessTree(team) {
           label: t.label,
           optIn: Boolean(t.optIn),
           badge: t.badge || null,
+          // Master Access: a separate permission for the page's master data.
+          master: Boolean(t.master),
           extras: Array.isArray(t.extras)
             ? t.extras.map((e) => ({ key: e.value || e.key, label: e.label, hint: e.hint || "" }))
             : [],
@@ -116,6 +124,10 @@ export function buildAccessTree(team) {
       };
       if (sub.value === "projects.enquiry") page.accessLevels = PROJECTS_ENQUIRY_ACCESS_LEVELS;
       if (sub.value === "maintenance.enquiry-master") page.accessLevels = MAINTENANCE_ENQUIRY_ACCESS_LEVELS;
+      if (sub.value === TASK_ALLOTMENT_SUBMODULE_KEY) {
+        page.infoNote =
+          "Project Dashboard access also opens Task Allotment. Master Access (Employee Workload Master) is separate: it is never included by page or module access, and takes effect together with page access. Tab access and L1 approvers are set in Task Allotment → Access.";
+      }
       if (sub.value === "itIs.subscriptions") {
         page.label = "Software Subscriptions";
         page.fixedLevels = ["View", "Update", "Delete"];
@@ -404,7 +416,8 @@ export function selectAllTabs(form, page) {
 /** Remove the page key and all of its tab keys (Enquiry View / Edit are access levels, kept). */
 export function clearTabs(form, page) {
   const subs = list(form?.allowed_sub_modules);
-  const drop = new Set([page.key, ...(page.tabs || []).map((t) => t.key)]);
+  // Task Allotment Master Access is independent of the page: only its own tick changes it.
+  const drop = new Set([page.key, ...(page.tabs || []).filter((t) => t.key !== TASK_ALLOTMENT_MASTER_KEY).map((t) => t.key)]);
   for (const tab of page.tabs || []) {
     for (const extra of tab.extras || []) drop.add(extra.key);
   }

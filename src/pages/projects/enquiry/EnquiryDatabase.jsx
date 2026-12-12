@@ -341,8 +341,8 @@ export default function EnquiryDatabase() {
         return;
       }
 
-      // Non-managers: WIP / Not Started and Completed Date ≤ Target Date apply now.
-      // Completed Date > Target Date, Regret, and other edits go to that employee's L1.
+      // Non-managers: status/remarks on open enquiries apply now.
+      // Any Target Date / Completed Date change, Regret, Order Lost → L1 (live row unchanged).
       const mode = enquiryEditSaveMode(changes, data);
       if (mode === 'progress') {
         await applyEnquiryProgress(editDraft.id, data);
@@ -368,7 +368,7 @@ export default function EnquiryDatabase() {
           : isOrderLostStatus(data.current_status)
             ? `Order Lost for enquiry #${editDraft.serial_number} sent for L1 approval.`
             : mode === 'l1'
-              ? `Completed Date after Target Date for enquiry #${editDraft.serial_number} sent for L1 approval. Existing values stay until approved.`
+              ? `Date changes for enquiry #${editDraft.serial_number} sent for L1 approval. Existing values stay until approved.`
               : `Changes to enquiry #${editDraft.serial_number} sent for L1 approval.`
       );
       await fetchEditRequests();
@@ -694,14 +694,14 @@ export default function EnquiryDatabase() {
               {!canApproveEdits && draftSaveMode !== 'none' && (
                 <p className="mt-0.5 text-[11px] text-amber-800">
                   {draftSaveMode === 'progress'
-                    ? 'Not Started and Work in Progress (status, remarks, Target Date) save immediately (no L1 approval).'
+                    ? 'Not Started and Work in Progress (status and remarks) save immediately. Target Date and Completed Date changes need L1 approval.'
                     : draftSaveMode === 'completed'
-                      ? 'Completed Date on or before Target Date submits now (no L1). Projects team will be notified.'
+                      ? 'Completed status without date changes submits now (no L1). Projects team will be notified.'
                       : draftSaveMode === 'regret'
                         ? 'Regret is sent to your L1 manager for approval before it applies.'
                         : isOrderLostStatus(editDraft.current_status)
                           ? 'Order Lost is sent to your L1 manager for approval before it applies.'
-                          : 'Completed Date after Target Date is sent to your L1 manager for approval before it applies'}
+                          : 'Target Date and Completed Date changes are sent to your L1 manager for approval before they apply'}
                   {draftSaveMode !== 'progress' &&
                   draftSaveMode !== 'completed' &&
                   pendingEditByEnquiryId.has(editingId)
@@ -755,9 +755,14 @@ export default function EnquiryDatabase() {
                       {postSaveEditable.has(field.field_key) ? 'Locked after it was saved' : 'View only'}
                     </p>
                   )}
+                  {!locked && field.field_key === 'target_date' && !canApproveEdits && (
+                    <p className="mt-0.5 text-[10px] text-amber-800">
+                      Changing Target Date sends it for L1 approval — the live enquiry keeps the current date until approved.
+                    </p>
+                  )}
                   {!locked && field.field_key === 'completed_on' && !canApproveEdits && (
                     <p className="mt-0.5 text-[10px] text-amber-800">
-                      Completed Date ≤ Target Date → Submit now. Completed Date &gt; Target Date → Send for L1 Approval.
+                      Any Completed Date change needs L1 approval (including on-time dates) before it applies.
                     </p>
                   )}
                 </label>
@@ -773,7 +778,7 @@ export default function EnquiryDatabase() {
                 editSendsForL1 && draftSaveMode === 'l1'
                   ? isOrderLostStatus(editDraft.current_status)
                     ? 'Order Lost — sent to your L1 manager for approval'
-                    : 'Completed Date is after Target Date — sent to your L1 manager for approval'
+                    : 'Target Date / Completed Date changes — sent to your L1 manager for approval'
                   : undefined
               }
               className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white rounded-lg disabled:opacity-60 ${
