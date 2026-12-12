@@ -161,18 +161,19 @@ export function unpaidKindLabel(kind) {
  */
 export function unpaidSignedAmountForMonth(record, monthKey) {
   if (!record) return 0;
-  if (!feedsSalaryProcessing(record.status)) return 0;
+  const restored = recordBeforeSalaryMonthCut(record, monthKey, "monthly_amount");
+  if (!feedsSalaryProcessing(restored.status)) return 0;
   const monthly =
-    Number(record.monthly_amount) ||
-    Number(record.installment_amount) ||
+    Number(restored.monthly_amount) ||
+    Number(restored.installment_amount) ||
     0;
   if (monthly <= 0) return 0;
   const proxy = {
-    ...record,
+    ...restored,
     status: "active",
     monthly_amount: monthly,
     installment_amount: monthly,
-    start_month: record.start_month || record.month || "",
+    start_month: restored.start_month || restored.month || "",
   };
   const hit = deductionAmountForMonth(proxy, monthKey, { amountKey: "monthly_amount" });
   if (!hit) return 0;
@@ -224,6 +225,49 @@ export function deductionAmountForMonth(record, monthKey, { amountKey = "install
   return emi;
 }
 
+function salarySheetCutForMonth(record, monthKey) {
+  const mk = String(monthKey || "").slice(0, 7);
+  if (!record || !mk) return null;
+  const rows = [...(record.recoveries || []), ...(record.settlements || [])];
+  return (
+    rows.find((row) => {
+      if (!row) return false;
+      const source = String(row.source || "salary_sheet");
+      if (source !== "salary_sheet") return false;
+      return String(row.month_key || row.month || "").slice(0, 7) === mk;
+    }) || null
+  );
+}
+
+/**
+ * Loan / advance state before this pay month's salary cut.
+ * A salary undo that left the cut in place must not shrink the next sheet amount.
+ */
+export function recordBeforeSalaryMonthCut(record, monthKey, amountKey = "installment_amount") {
+  const hit = salarySheetCutForMonth(record, monthKey);
+  if (!hit) return record;
+  const amount = round2(hit.amount);
+  if (!(amount > 0)) return record;
+  const next = { ...record };
+  const bal = Number(record.balance_outstanding);
+  if (Number.isFinite(bal)) next.balance_outstanding = round2(bal + amount);
+  const rem = record.months_remaining != null ? Number(record.months_remaining) : null;
+  if (rem != null && Number.isFinite(rem)) next.months_remaining = rem + 1;
+  if (String(record.status || "") === "closed" && Number(next.balance_outstanding) > 0) {
+    next.status = record.kind != null || record.monthly_amount != null ? "open" : "active";
+    next.closed_at = null;
+  }
+  if (!(Number(next[amountKey]) > 0) && amount > 0) next[amountKey] = amount;
+  return next;
+}
+
+/** This month's salary cut only. Uses the balance before a cut already posted for the same month. */
+export function salaryDeductionAmountForMonth(record, monthKey, { amountKey = "installment_amount" } = {}) {
+  return deductionAmountForMonth(recordBeforeSalaryMonthCut(record, monthKey, amountKey), monthKey, {
+    amountKey,
+  });
+}
+
 /**
  * Sum loan EMI + salary-advance recovery for one employee in a pay month.
  * Used by Salary Processing when building / processing the sheet.
@@ -234,12 +278,12 @@ export function seedSalaryDeductionsForMonth(employeeMasterId, monthKey) {
 
   let loan = 0;
   for (const l of d.loans || []) {
-    loan += deductionAmountForMonth(l, mk, { amountKey: "installment_amount" });
+    loan += salaryDeductionAmountForMonth(l, mk, { amountKey: "installment_amount" });
   }
 
   let salAdv = 0;
   for (const a of d.salaryAdvances || []) {
-    salAdv += deductionAmountForMonth(a, mk, { amountKey: "recovery_amount" });
+    salAdv += salaryDeductionAmountForMonth(a, mk, { amountKey: "recovery_amount" });
   }
 
   let unpaidPaid = 0;
