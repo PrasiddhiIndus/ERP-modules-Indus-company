@@ -69,6 +69,17 @@ export function saveProbationFieldOverrides(reviewId, payload) {
   }
 }
 
+/** Drop local overrides after a server save that owns the canonical form state. */
+export function clearProbationFieldOverrides(reviewId) {
+  const id = String(reviewId || "").trim();
+  if (!id) return;
+  try {
+    localStorage.removeItem(overrideKey(id));
+  } catch {
+    /* ignore */
+  }
+}
+
 function scoreMap(scores) {
   const out = {};
   if (!scores || typeof scores !== "object") return out;
@@ -149,6 +160,17 @@ export function diffProbationFormFields(before, after) {
     });
   }
 
+  const hrA = String(a.hrRemarks || "").trim();
+  const hrB = String(b.hrRemarks || "").trim();
+  if (hrA !== hrB) {
+    changes.push({
+      field: "hr_remarks",
+      label: "HR remarks",
+      from: hrA || "—",
+      to: hrB || "—",
+    });
+  }
+
   return changes;
 }
 
@@ -190,6 +212,7 @@ export function applyProbationFieldOverrides(review, overrides) {
     draft_recommendation: overrides.recommendation ?? review.draft_recommendation,
     l1_remarks: overrides.l1Remarks ?? review.l1_remarks,
     l2_remarks: overrides.l2Remarks ?? review.l2_remarks,
+    hr_remarks: overrides.hrRemarks ?? review.hr_remarks,
   };
 }
 
@@ -206,5 +229,6 @@ export function snapshotFromReviewAndForm(review, form) {
     recommendation: form?.recommendation || null,
     l1Remarks: form?.l1Remarks || "",
     l2Remarks: form?.l2Remarks || "",
+    hrRemarks: form?.hrRemarks || "",
   };
 }

@@ -7,6 +7,7 @@
  */
 import { supabase } from "../../../lib/supabase";
 import { getSupabaseAnonKey, getSupabaseUrl } from "../../../lib/supabaseConfig";
+import { fetchApiWithAuth } from "../../../lib/apiBase";
 
 export const INDUS_ONE_SCHEMA = "indus_one";
 
@@ -70,6 +71,7 @@ function mapReview(row) {
     draft_recommendation: r.draft_recommendation || null,
     l1_remarks: str(r.l1_remarks),
     l2_remarks: str(r.l2_remarks),
+    hr_remarks: str(r.hr_remarks),
     document_version: Number(r.document_version || 1),
     l1_submitted_at: str(r.l1_submitted_at),
     l1_signer_code: str(r.l1_signer_code),
@@ -232,24 +234,115 @@ export async function actOnProbationReview(id, stage, action, comments) {
   return mapped;
 }
 
-/** Blob URL for a participant signature (caller must be authorized for the review). */
-export async function fetchProbationSignerSignatureBlob(reviewId, signerCode) {
+/**
+ * Persist form edits for View All / HR (and participants past L1 draft).
+ * Writes server audit history. L1 draft stage should keep using saveProbationReviewDraft.
+ */
+export async function saveProbationReviewEdit(id, patch = {}) {
+  const { data, error } = await indusOneDb().rpc("save_probation_review_edit", {
+    p_id: id,
+    p_scores: patch.scores ?? null,
+    p_recommendation: patch.recommendation ?? null,
+    p_l1_remarks: patch.l1Remarks ?? null,
+    p_l2_remarks: patch.l2Remarks ?? null,
+    p_hr_remarks: patch.hrRemarks ?? null,
+    p_employee_name: patch.employee_name ?? null,
+    p_employee_code: patch.employee_code ?? null,
+    p_designation: patch.designation ?? null,
+    p_department: patch.department ?? null,
+    p_date_of_joining: patch.date_of_joining ?? null,
+    p_probation_completion_date: patch.probation_completion_date ?? null,
+    p_deadline_date: patch.deadline_date ?? null,
+    p_changes: Array.isArray(patch.changes) ? patch.changes : null,
+  });
+  if (error) throw error;
+  const mapped = mapReview(data);
+  if (!mapped) throw new Error("Invalid edit response");
+  return mapped;
+}
+
+/** Full audit trail for View All users (newest first). */
+export async function fetchProbationReviewAuditHistory(id) {
+  const { data, error } = await indusOneDb().rpc("list_probation_review_history", { p_id: id });
+  if (error) throw error;
+  return Array.isArray(data) ? data : [];
+}
+
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function isImageBytes(buf) {
+  if (!buf || buf.byteLength < 3) return false;
+  const h = new Uint8Array(buf.slice(0, 8));
+  if (h.length >= 8 && PNG_MAGIC.every((b, i) => h[i] === b)) return true;
+  // JPEG SOI
+  if (h[0] === 0xff && h[1] === 0xd8 && h[2] === 0xff) return true;
+  return false;
+}
+
+function bufferToDataUrl(buf, mime = "image/png") {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(typeof reader.result === "string" ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(new Blob([buf], { type: mime || "image/png" }));
+  });
+}
+
+/** Expand numeric employee codes so padded / unpadded variants are tried. */
+function signerCodeVariants(signerCode) {
+  const code = String(signerCode || "").trim();
+  if (!code) return [];
+  const out = [code];
+  if (/^\d+$/.test(code)) {
+    const stripped = code.replace(/^0+/, "") || "0";
+    if (stripped !== code) out.push(stripped);
+    const padded = stripped.padStart(Math.max(code.length, 5), "0");
+    if (!out.includes(padded)) out.push(padded);
+  }
+  return out;
+}
+
+/** Fetch raw image bytes for a probation participant signature (authorized viewers only). */
+async function fetchProbationSignerSignatureBytesOnce(reviewId, code) {
   const {
     data: { session },
   } = await supabase.auth.getSession();
   if (!session?.access_token) throw new Error("Not signed in");
 
-  const res = await fetch(`${getSupabaseUrl()}/functions/v1/get-probation-review-signature`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${session.access_token}`,
-      apikey: getSupabaseAnonKey(),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ review_id: reviewId, signer_code: signerCode, disposition: "inline" }),
-  });
+  let res;
+  try {
+    res = await fetch(`${getSupabaseUrl()}/functions/v1/get-probation-review-signature`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+        apikey: getSupabaseAnonKey(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ review_id: reviewId, signer_code: code, disposition: "inline" }),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/Failed to fetch|NetworkError|CORS|Load failed/i.test(msg)) {
+      throw new Error(
+        "Could not reach the signature service. Ask an admin to deploy get-probation-review-signature and include this app URL in ALLOWED_ORIGIN."
+      );
+    }
+    throw err instanceof Error ? err : new Error(msg);
+  }
+
+  const contentType = (res.headers.get("content-type") || "").toLowerCase();
 
   if (res.status === 404) return null;
+
+  if (contentType.includes("application/json")) {
+    const data = await res.json().catch(() => ({}));
+    if (data && data.has_signature === false) return null;
+    if (!res.ok || data?.error) {
+      throw new Error(data?.error || `Could not load signature (${res.status})`);
+    }
+    return null;
+  }
+
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     let msg = `Could not load signature (${res.status})`;
@@ -262,6 +355,107 @@ export async function fetchProbationSignerSignatureBlob(reviewId, signerCode) {
     throw new Error(msg);
   }
 
-  const blob = await res.blob();
-  return URL.createObjectURL(blob);
+  const buf = await res.arrayBuffer();
+  // Prefer magic-byte check; if Content-Type is image/* still accept (some gateways strip magic).
+  const mime = contentType.startsWith("image/")
+    ? contentType.split(";")[0].trim()
+    : "image/png";
+  if (!isImageBytes(buf) && !contentType.startsWith("image/")) return null;
+  if (!buf.byteLength) return null;
+  return { buf, mime };
+}
+
+async function fetchProbationSignerSignatureBytes(reviewId, signerCode) {
+  if (!reviewId) return null;
+  const variants = signerCodeVariants(signerCode);
+  let lastErr = null;
+  for (const code of variants) {
+    try {
+      const got = await fetchProbationSignerSignatureBytesOnce(reviewId, code);
+      if (got) return got;
+    } catch (err) {
+      lastErr = err;
+      // Authorization / origin errors won't change with padding — stop early.
+      const msg = String(err?.message || "");
+      if (/Not authorized|Origin not allowed|ALLOWED_ORIGIN|Not signed in/i.test(msg)) {
+        throw err;
+      }
+    }
+  }
+  if (lastErr) throw lastErr;
+  return null;
+}
+
+/** Blob URL for a participant signature (caller must be authorized for the review). */
+export async function fetchProbationSignerSignatureBlob(reviewId, signerCode) {
+  const got = await fetchProbationSignerSignatureBytes(reviewId, signerCode);
+  if (!got) return null;
+  return URL.createObjectURL(new Blob([got.buf], { type: got.mime }));
+}
+
+/**
+ * Data URL for a participant signature — preferred for on-screen display and PDF capture
+ * (survives refresh of other blob URLs and works with html2canvas without CORS taint).
+ */
+export async function fetchProbationSignerSignatureDataUrl(reviewId, signerCode) {
+  const got = await fetchProbationSignerSignatureBytes(reviewId, signerCode);
+  if (!got) return null;
+  return await bufferToDataUrl(got.buf, got.mime);
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/**
+ * Persisted signature of whoever signed `role` on this review, as a data: URL.
+ * The ERP server resolves the signer's employee code from the review itself (as the caller,
+ * so only reviews they can view) and returns the Indus One signature bytes — the logged-in
+ * user's own signature is never substituted for another stage.
+ *
+ * Falls back to the get-probation-review-signature edge function (by `fallbackCodes`)
+ * only when the server route is not deployed yet.
+ *
+ * @returns {Promise<string|null>} null when the signer has no saved signature
+ * @throws when the signature exists but cannot be loaded (auth, network, storage)
+ */
+export async function fetchProbationStageSignatureDataUrl(reviewId, role, fallbackCodes = []) {
+  if (!reviewId || !role) return null;
+  const res = await fetchApiWithAuth("/api/probation-reviews/signature-file", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reviewId, role }),
+  });
+  if (res.ok) {
+    const b64 = String(res.data?.base64 || "");
+    if (!b64) return null;
+    const bytes = base64ToBytes(b64);
+    if (!isImageBytes(bytes.buffer)) {
+      throw new Error("Saved signature is not a PNG/JPEG image.");
+    }
+    const mime = String(res.data?.contentType || "image/png").split(";")[0].trim() || "image/png";
+    return await bufferToDataUrl(bytes, mime.startsWith("image/") ? mime : "image/png");
+  }
+  const code = String(res.data?.code || "");
+  if (res.status === 404 && (code === "NO_SIGNATURE" || code === "NOT_SIGNED")) return null;
+  // Route missing (server not redeployed) — try the legacy edge function by signer code.
+  if (res.status === 404 && !code) {
+    let lastErr = null;
+    for (const raw of fallbackCodes) {
+      const c = raw != null ? String(raw).trim() : "";
+      if (!c) continue;
+      try {
+        const dataUrl = await fetchProbationSignerSignatureDataUrl(reviewId, c);
+        if (dataUrl) return dataUrl;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (lastErr) throw lastErr;
+    return null;
+  }
+  throw new Error(res.error || `Could not load signature (${res.status})`);
 }

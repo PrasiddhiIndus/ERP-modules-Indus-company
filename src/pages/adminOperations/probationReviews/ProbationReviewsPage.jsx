@@ -5,12 +5,13 @@
  */
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, CalendarClock, Hash, Pencil, SquarePen } from "lucide-react";
+import { ArrowRight, CalendarClock, Hash, History, Pencil, SquarePen } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
 import { empCodesMatch, fetchMyProbationReviews } from "./probationReviewApi";
 import { needsMyProbationAction } from "./probationReviewForm";
 import { getLatestProbationEdit } from "./probationEditHistory";
 import { PROBATION_REVIEWS_PATH, useProbationReviewsAccess } from "./probationAccess";
+import ProbationAuditHistoryModal from "./ProbationAuditHistoryModal";
 import { t } from "./probationStrings";
 import "./probationIoTheme.css";
 
@@ -103,6 +104,9 @@ export default function ProbationReviewsPage() {
     [rows, myCode]
   );
 
+  const [auditReview, setAuditReview] = useState(null);
+  const showAudit = Boolean(access.hasViewAll);
+
   return (
     <div className="probation-io space-y-8 p-4 sm:p-6">
       <ProbationPageHeader />
@@ -124,20 +128,32 @@ export default function ProbationReviewsPage() {
         </div>
       ) : (
         <>
-          <Section title={t("probation.pendingSection")} items={pending} showEditMeta={false} />
+          <Section
+            title={t("probation.pendingSection")}
+            items={pending}
+            showEditMeta={false}
+            showAudit={showAudit}
+            onOpenAudit={setAuditReview}
+          />
           <Section
             title={t("probation.historySection")}
             items={history}
             showEditMeta
             editMetaTick={editMetaTick}
+            showAudit={showAudit}
+            onOpenAudit={setAuditReview}
           />
         </>
       )}
+
+      {auditReview ? (
+        <ProbationAuditHistoryModal review={auditReview} onClose={() => setAuditReview(null)} />
+      ) : null}
     </div>
   );
 }
 
-function Section({ title, items, showEditMeta = false, editMetaTick = 0 }) {
+function Section({ title, items, showEditMeta = false, editMetaTick = 0, showAudit = false, onOpenAudit }) {
   return (
     <section className="space-y-3">
       <div className="flex items-baseline justify-between gap-2">
@@ -203,16 +219,29 @@ function Section({ title, items, showEditMeta = false, editMetaTick = 0 }) {
                   </div>
                   <ArrowRight className="io-text-muted h-4 w-4 shrink-0 transition group-hover:translate-x-0.5 group-hover:text-[var(--accent-primary)]" />
                 </Link>
-                {showEditMeta ? (
-                  <div className="flex shrink-0 items-center border-l border-[var(--border-subtle)] px-2 sm:px-3">
-                    <Link
-                      to={`${detailBase}?edit=1`}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--card-muted)] text-[var(--accent-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/10"
-                      title={t("probation.openEdit")}
-                      aria-label={t("probation.openEdit")}
-                    >
-                      <SquarePen className="h-4 w-4" strokeWidth={2.25} aria-hidden />
-                    </Link>
+                {showEditMeta || showAudit ? (
+                  <div className="flex shrink-0 items-center gap-1 border-l border-[var(--border-subtle)] px-2 sm:px-3">
+                    {showAudit ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAudit?.(r)}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--card-muted)] text-[var(--accent-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/10"
+                        title={t("probation.auditHistory")}
+                        aria-label={t("probation.auditHistory")}
+                      >
+                        <History className="h-4 w-4" strokeWidth={2.25} aria-hidden />
+                      </button>
+                    ) : null}
+                    {showEditMeta ? (
+                      <Link
+                        to={`${detailBase}?edit=1`}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--card-muted)] text-[var(--accent-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/10"
+                        title={t("probation.openEdit")}
+                        aria-label={t("probation.openEdit")}
+                      >
+                        <SquarePen className="h-4 w-4" strokeWidth={2.25} aria-hidden />
+                      </Link>
+                    ) : null}
                   </div>
                 ) : null}
               </li>

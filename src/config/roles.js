@@ -189,6 +189,9 @@ function collectSubModulePaths(profile, userMetadata = null) {
     // Task Allotment Master Access opens no route by itself (independent of page access).
     if (subKey === TASK_ALLOTMENT_MASTER_KEY) continue;
 
+    // Probation View All opens no route by itself — ProbationReviewsGuard / RPC decide access.
+    if (subKey === PROBATION_VIEW_ALL_KEY) continue;
+
     // Master PO At Glance is opt-in — expand even when the user already has full Finance.
     if (subKey === FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY) {
       paths.add(FINANCE_MASTER_PO_AT_GLANCE_PATH);
@@ -460,10 +463,23 @@ export function getNavVisibleModuleKeys(profile, accessibleModules, userMetadata
 
 /** Corporate HR/Admin → Probation Reviews (list + /:id). Access is decided by probationAccess.js. */
 export const PROBATION_REVIEWS_APP_PATH = "/app/admin/probation-reviews";
+/** Opt-in page key in User Management (never implied by full Admin). */
+export const PROBATION_REVIEWS_SUBMODULE_KEY = "admin.probation-reviews";
+/**
+ * Opt-in View All: see every probation review, edit/remarks/signature, audit history.
+ * Never implied by Admin module, the Probation Reviews page key, or any role.
+ * Database mirror: public.current_user_has_probation_view_all().
+ */
+export const PROBATION_VIEW_ALL_KEY = "admin.probation-reviews.view-all";
 
 export function isProbationReviewsAppPath(pathname) {
   const p = normalizeAppPath(pathname);
   return p === PROBATION_REVIEWS_APP_PATH || p.startsWith(`${PROBATION_REVIEWS_APP_PATH}/`);
+}
+
+/** True when profiles.allowed_sub_modules includes View All Probation Reviews. */
+export function hasProbationViewAll(profile) {
+  return parseAllowedSubModules(profile?.allowed_sub_modules).includes(PROBATION_VIEW_ALL_KEY);
 }
 
 /** Rules Console: granted only by its own key — a full Admin module does not imply it. */
@@ -1286,6 +1302,22 @@ export const NAV_MODULE_TREE = [
       },
       { value: EMPLOYEE_MASTER_SUBMODULE_KEY, label: "Employee Master",        pathPrefix: EMPLOYEE_MASTER_PATH_PREFIX },
       { value: "admin.employee",         label: "Employee Administration",     pathPrefix: "/app/admin/employee" },
+      {
+        value: PROBATION_REVIEWS_SUBMODULE_KEY,
+        label: "Probation Reviews",
+        pathPrefix: PROBATION_REVIEWS_APP_PATH,
+        // Explicit-only: never implied by the Admin module. L1 managers still open via roster.
+        optIn: true,
+        tabModules: [
+          {
+            value: PROBATION_VIEW_ALL_KEY,
+            label: "View All Probation Reviews",
+            optIn: true,
+            badge: "master",
+            master: true,
+          },
+        ],
+      },
       { value: "admin.salary-admin",     label: "Salary Admin",               pathPrefix: "/app/admin/salary-admin" },
       { value: RULES_CONSOLE_SUBMODULE_KEY, label: "Rules Console",          pathPrefix: "/app/admin/rules-console", optIn: true },
       {

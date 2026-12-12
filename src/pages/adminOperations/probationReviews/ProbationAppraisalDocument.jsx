@@ -72,6 +72,7 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
     recommendation,
     l1Remarks,
     l2Remarks,
+    hrRemarks = "",
     returnComments,
     canEditL1,
     canEditHeader = false,
@@ -81,9 +82,11 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
     onSaveEdit,
     onCancelEdit,
     canEditL2Remarks,
+    canEditHrRemarks = false,
     showReturnComments,
     activeSigRole,
     signatureUrls,
+    signatureLoadState = {},
     mySignaturePreviewUrl,
     mySignatureIsForRole,
     hasMySignature,
@@ -98,6 +101,7 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
     onRecommendationChange,
     onL1RemarksChange,
     onL2RemarksChange,
+    onHrRemarksChange,
     onReturnCommentsChange,
   },
   ref
@@ -135,7 +139,7 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
 
   return (
     <div className="pr-sheet erp-paper" ref={ref}>
-      <header className="pr-doc-head">
+      <header className="pr-doc-head" data-pdf-block>
         <div className="pr-doc-title-row">
           <h1>PERFORMANCE APPRAISAL FORM [PROBATION REVIEW]</h1>
           <div className="pr-doc-actions pr-no-print">
@@ -280,7 +284,7 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
         ) : null}
       </header>
 
-      <section className="pr-section">
+      <section className="pr-section" data-pdf-block>
         <div className="pr-stage">
           {PROBATION_WORKFLOW_STEPS.map((s, i) => {
             let cls = "pr-step";
@@ -304,7 +308,7 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
       </section>
 
       <section className="pr-section">
-        <div className="pr-summary">
+        <div className="pr-summary" data-pdf-block>
           <span>
             Competencies scored:{" "}
             <b>
@@ -320,18 +324,20 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
         </div>
 
         {comps.map((cp) => (
-          <div key={cp.key}>
-            <h2 className="pr-comp">
-              COMPETENCY {cp.n}: {cp.title.toUpperCase()}
-            </h2>
-            <div className="pr-comp-sub">({cp.subtitle})</div>
+          <div key={cp.key} className="pr-comp-block" data-pdf-block>
+            <div className="pr-comp-head" data-pdf-keep>
+              <h2 className="pr-comp">
+                COMPETENCY {cp.n}: {cp.title.toUpperCase()}
+              </h2>
+              <div className="pr-comp-sub">({cp.subtitle})</div>
+            </div>
             <table className="pr-rub">
               <tbody>
                 {cp.levels.map((level, i) => {
                   const n = i + 1;
                   const sel = scores[cp.key] === n;
                   return (
-                    <tr key={n} className={sel ? "pr-sel" : undefined}>
+                    <tr key={n} className={sel ? "pr-sel" : undefined} data-pdf-row>
                       <td className="pr-sc">
                         <label className={canEditL1 ? undefined : "pr-ro"}>
                           <input
@@ -365,32 +371,34 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
         ))}
       </section>
 
-      <section className="pr-section">
-        <h2 className="pr-comp">RECOMMENDATION</h2>
-        <div className="pr-recs">
-          {PROBATION_RECOMMENDATIONS.map((opt) => {
-            const checked = recommendation === opt.value;
-            return (
-              <label
-                key={opt.value}
-                className={[checked ? "pr-checked" : "", canEditL1 ? "" : "pr-ro"].filter(Boolean).join(" ")}
-              >
-                <input
-                  type="radio"
-                  name="recommendation"
-                  value={opt.value}
-                  checked={checked}
-                  disabled={!canEditL1 || busy}
-                  onChange={() => onRecommendationChange(opt.value)}
-                />
-                <span>{opt.label}</span>
-              </label>
-            );
-          })}
+      <section className="pr-section" data-pdf-block>
+        <div className="pr-comp-head" data-pdf-keep>
+          <h2 className="pr-comp">RECOMMENDATION</h2>
+          <div className="pr-recs" data-pdf-row>
+            {PROBATION_RECOMMENDATIONS.map((opt) => {
+              const checked = recommendation === opt.value;
+              return (
+                <label
+                  key={opt.value}
+                  className={[checked ? "pr-checked" : "", canEditL1 ? "" : "pr-ro"].filter(Boolean).join(" ")}
+                >
+                  <input
+                    type="radio"
+                    name="recommendation"
+                    value={opt.value}
+                    checked={checked}
+                    disabled={!canEditL1 || busy}
+                    onChange={() => onRecommendationChange(opt.value)}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              );
+            })}
+          </div>
         </div>
 
         <div className="pr-rem">
-          <div>
+          <div data-pdf-row>
             <label>L1 Remarks</label>
             <span className="pr-filled-by">
               {t("probation.remarksFilledBy", {
@@ -404,7 +412,7 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
               placeholder="Remarks by reporting manager"
             />
           </div>
-          <div>
+          <div data-pdf-row>
             <label>L2 Remarks</label>
             <span className="pr-filled-by">
               {t("probation.remarksFilledBy", {
@@ -416,6 +424,20 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
               disabled={!canEditL2Remarks || busy}
               onChange={(e) => onL2RemarksChange(e.target.value)}
               placeholder={canEditL2Remarks ? "Remarks at approval" : t("probation.l2RemarksPending")}
+            />
+          </div>
+          <div data-pdf-row>
+            <label>{t("probation.hrRemarks")}</label>
+            <span className="pr-filled-by">
+              {t("probation.remarksFilledBy", {
+                name: [review.hr_name, review.hr_code].filter(Boolean).join(" · ") || "—",
+              })}
+            </span>
+            <textarea
+              value={hrRemarks}
+              disabled={!canEditHrRemarks || busy}
+              onChange={(e) => onHrRemarksChange?.(e.target.value)}
+              placeholder={canEditHrRemarks ? "Remarks by HR" : t("probation.hrRemarksPending")}
             />
           </div>
         </div>
@@ -434,8 +456,10 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
         ) : null}
       </section>
 
-      <section className="pr-section">
-        <h2 className="pr-comp">APPROVAL &amp; SIGNATURES</h2>
+      <section className="pr-section" data-pdf-block>
+        <div className="pr-comp-head" data-pdf-keep>
+          <h2 className="pr-comp">APPROVAL &amp; SIGNATURES</h2>
+        </div>
         <p className="pr-comp-sub pr-no-print" style={{ marginTop: 8 }}>
           {t("probation.signHint")} {signatureLink(t("probation.mySignature"), "io-link font-medium")}
         </p>
@@ -443,13 +467,33 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
           {sigMeta.map(({ role, name, code, at }) => {
             const active = activeSigRole === role;
             const signed = Boolean(at);
-            // Prefer stored signer blob; fall back to caller's own preview for their signed role.
+            const loadState = signatureLoadState[role] || (signed ? "loading" : "idle");
+            // Prefer the persisted image for this stage's signer. Own preview is only a
+            // stand-in for the caller's role (active unsigned slot or just-signed own stage).
             const imgUrl =
               signatureUrls[role] ||
-              ((active || mySignatureIsForRole === role) && mySignaturePreviewUrl ? mySignaturePreviewUrl : null) ||
+              ((active || mySignatureIsForRole === role) && mySignaturePreviewUrl
+                ? mySignaturePreviewUrl
+                : null) ||
               null;
             return (
-              <div key={role} className={`pr-sig ${active ? "pr-sig-active" : ""}`}>
+              <div
+                key={role}
+                className={`pr-sig ${active ? "pr-sig-active" : ""}`}
+                data-pdf-row
+                data-sig-role={role}
+                data-sig-name={[name, code].filter(Boolean).join(" · ")}
+                data-sig-label={ROLE_LABEL[role]}
+                data-sig-signer={name || ""}
+                data-sig-code={code || ""}
+                data-sig-signed-at={signed ? formatDateTime(at) : ""}
+                data-sig-status={
+                  signed ? `Signed ${formatDateTime(at)}` : active ? "Awaiting your signature" : "Pending"
+                }
+                {...(imgUrl && String(imgUrl).startsWith("data:")
+                  ? { "data-sig-image": imgUrl }
+                  : {})}
+              >
                 <div className="pr-hd">
                   <b>
                     {ROLE_LABEL[role]}
@@ -467,27 +511,25 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
                     <span className="pr-st pr-st-p">Pending</span>
                   )}
                 </div>
-                <div className="pr-box">
-                  {imgUrl ? (
-                    <img className="pr-sigimg" src={imgUrl} alt={`${ROLE_LABEL[role]} signature`} />
-                  ) : signed ? (
-                    <span className="pr-st pr-st-ok">Signed {formatDateTime(at)}</span>
-                  ) : (
-                    <span>Signature will appear here</span>
-                  )}
-                </div>
                 {active && !signed ? (
                   hasMySignature && mySignaturePreviewUrl ? (
-                    <div className="pr-sign-tools pr-no-print">
-                      <button
-                        type="button"
-                        className="pr-btn pr-btn-pri"
-                        disabled={busy || !onSignForm}
-                        onClick={() => onSignForm?.()}
-                      >
-                        {signFormLabel || t("probation.signForm")}
-                      </button>
-                      {signatureLink(t("probation.changeSignature"), "io-link text-xs font-medium")}
+                    <div className="pr-box pr-box-sign pr-no-print">
+                      <img
+                        className="pr-sigimg"
+                        src={mySignaturePreviewUrl}
+                        alt={t("probation.mySignature")}
+                      />
+                      <div className="pr-sign-tools">
+                        <button
+                          type="button"
+                          className="pr-btn pr-btn-pri"
+                          disabled={busy || !onSignForm}
+                          onClick={() => onSignForm?.()}
+                        >
+                          {signFormLabel || t("probation.signForm")}
+                        </button>
+                        {signatureLink(t("probation.changeSignature"), "io-link text-xs font-medium")}
+                      </div>
                     </div>
                   ) : (
                     <div className="pr-box pr-box-missing pr-no-print">
@@ -503,7 +545,26 @@ const ProbationAppraisalDocument = forwardRef(function ProbationAppraisalDocumen
                       </button>
                     </div>
                   )
-                ) : null}
+                ) : (
+                  <div className="pr-box">
+                    {imgUrl ? (
+                      <img
+                        className="pr-sigimg"
+                        src={imgUrl}
+                        alt={`${ROLE_LABEL[role]} signature`}
+                      />
+                    ) : signed && loadState === "loading" ? (
+                      <span className="pr-st pr-st-p inline-flex items-center gap-1.5">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                        {t("probation.signatureLoading")}
+                      </span>
+                    ) : signed ? (
+                      <span className="pr-st pr-st-p">{t("probation.signatureUnavailable")}</span>
+                    ) : (
+                      <span>Signature will appear here</span>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
