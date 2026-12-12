@@ -459,7 +459,7 @@ function presentDaysBasisTitle(line, lineWorking, { consultantDays = 0, blankIsF
     return `Consultant: full salary when P.Days are ${CONSULTANT_FULL_PAY_MIN_DAYS} or more. Below ${CONSULTANT_FULL_PAY_MIN_DAYS}, amount = full × P.Days ÷ ${lineWorking} calendar days (Sundays included, same as Dahej). Enter P.Days manually.${lwpNote}`;
   }
   if (usesFullCalendarSalaryBasis(line)) {
-    return `Present days for salary. Basis ${lineWorking} calendar days this month (Dahej / full-month staff — no Sunday or Saturday lock; amount = full × P.Days ÷ ${lineWorking}).${blankIsFull ? " Blank = full month." : ""}${lwpNote}`;
+    return `Present days for salary. Basis ${lineWorking} calendar days this month (Dahej site / full-month staff — no Sunday or Saturday lock; amount = full × P.Days ÷ ${lineWorking}).${blankIsFull ? " Blank = full month." : ""}${lwpNote}`;
   }
   return `Present days for salary. Basis ${lineWorking} working days (Sundays off; 3rd Saturday paid; amount = full × P.Days ÷ ${lineWorking}).${blankIsFull ? " Blank = full month." : ""}${lwpNote}`;
 }

@@ -319,14 +319,28 @@ export function usesSalaryDay31Basis(empOrLineOrCode) {
   return SALARY_DAY31_BASIS_CODE_SET.has(normalizeSalaryEmpCode(code));
 }
 
-/** Dahej department (any spelling) — works calendar days; no Sunday / 3rd Sat lock. */
-export function isDahejSalaryDepartment(department) {
-  const d = String(department || "")
+function salaryDepartmentKey(department) {
+  return String(department || "")
     .toLowerCase()
     .replace(/[\s_/.-]+/g, " ")
     .trim();
+}
+
+/** Dahej department (any spelling), including Dahej-HR. */
+export function isDahejSalaryDepartment(department) {
+  const d = salaryDepartmentKey(department);
   if (!d) return false;
   return d === "dahej" || d.startsWith("dahej ") || d.includes(" dahej");
+}
+
+/**
+ * Dahej-HR office staff. Weekly offs stay out of Total present, so a full month
+ * is the working-day count (Nov 2026 → 25), same as other office departments.
+ * Legacy Dahej codes in this department still use the calendar basis.
+ */
+export function isDahejHrSalaryDepartment(department) {
+  const d = salaryDepartmentKey(department);
+  return d === "dahej hr" || d.startsWith("dahej hr ");
 }
 
 /** Consultant department (any spelling) — same full-calendar basis as Dahej. */
@@ -362,8 +376,9 @@ export function isConsultantSalaryLine(empOrLineOrCode) {
 }
 
 /**
- * Full calendar day basis (30/31 for Nov/Dec): Dahej department, consultants,
+ * Full calendar day basis (30/31 for Nov/Dec): Dahej site staff, consultants,
  * and the legacy Dahej codes. No Sunday / Saturday lock — they work almost every day.
+ * Dahej-HR office staff use the working-day month unless they are a legacy Dahej code.
  */
 export function usesFullCalendarSalaryBasis(empOrLineOrCode) {
   if (usesSalaryDay31Basis(empOrLineOrCode)) return true;
@@ -372,7 +387,7 @@ export function usesFullCalendarSalaryBasis(empOrLineOrCode) {
     empOrLineOrCode.department ??
     empOrLineOrCode.source_snapshot_json?.department ??
     empOrLineOrCode.computed_json?.department;
-  if (isDahejSalaryDepartment(dept)) return true;
+  if (isDahejSalaryDepartment(dept) && !isDahejHrSalaryDepartment(dept)) return true;
   if (isConsultantSalaryDepartment(dept)) return true;
   if (isConsultantSalaryLine(empOrLineOrCode)) return true;
   return false;
@@ -406,10 +421,11 @@ export function resolvePayYearMonth(empOrLineOrCode, payYear, payMonth) {
 
 /**
  * Effective day basis for one salary line.
- * Consultant + Dahej (and legacy Dahej codes): calendar days of that month
+ * Consultant + Dahej site staff (and legacy Dahej codes): calendar days of that month
  * (Nov → 30, Dec → 31). Never trust monthDays as calendar length — that arg is
  * the sheet’s payable working-day count (Mon–Sat), not 30/31.
- * Everyone else: month payable working days (Sundays off; 3rd Saturday paid).
+ * Dahej-HR office staff and everyone else: month payable working days
+ * (Sundays off; 3rd Saturday paid).
  */
 export function resolveLineWorkingDays(empOrLineOrCode, monthDays, payYear, payMonth) {
   if (usesFullCalendarSalaryBasis(empOrLineOrCode)) {
