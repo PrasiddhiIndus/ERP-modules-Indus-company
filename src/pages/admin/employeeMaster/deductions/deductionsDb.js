@@ -8,10 +8,10 @@ import { supabase } from "../../../../lib/supabase";
 import {
   addMonthsYm,
   currentYm,
-  deductionAmountForMonth,
   getEmployeeDeductions,
   normalizeUnpaidKind,
   round2,
+  salaryDeductionAmountForMonth,
   unpaidSignedAmountForMonth,
 } from "./deductionsStore";
 
@@ -201,25 +201,64 @@ export async function fetchLoansAndAdvancesForEmployees(employeeMasterIds = []) 
     advancesByEmployee.set(String(id), []);
     unpaidByEmployee.set(String(id), []);
   }
+
+  const loanIds = (loanRes.data || []).map((row) => row.id).filter(Boolean);
+  const advIds = (advRes.data || []).map((row) => row.id).filter(Boolean);
+  const upsIds = (upsRes.data || []).map((row) => row.id).filter(Boolean);
+  const [loanRecRes, advRecRes, upsSetRes] = await Promise.all([
+    loanIds.length
+      ? supabase.from(LOAN_RECOVERIES_TABLE).select("*").in("loan_id", loanIds)
+      : Promise.resolve({ data: [], error: null }),
+    advIds.length
+      ? supabase.from(ADVANCE_RECOVERIES_TABLE).select("*").in("advance_id", advIds)
+      : Promise.resolve({ data: [], error: null }),
+    upsIds.length
+      ? supabase.from(UNPAID_PAID_SETTLEMENTS_TABLE).select("*").in("unpaid_paid_id", upsIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (loanRecRes.error) throw loanRecRes.error;
+  if (advRecRes.error) throw advRecRes.error;
+  if (
+    upsSetRes.error &&
+    !/does not exist|Could not find the table/i.test(`${upsSetRes.error.message || ""}`)
+  ) {
+    throw upsSetRes.error;
+  }
+
+  const loanRecs = groupBy(loanRecRes.data || [], "loan_id");
+  const advRecs = groupBy(advRecRes.data || [], "advance_id");
+  const upsSets = groupBy(upsSetRes.data || [], "unpaid_paid_id");
+
   for (const row of loanRes.data || []) {
     const key = String(row.employee_master_id);
     const list = loansByEmployee.get(key) || [];
-    list.push(mapLoanRow(row, []));
+    list.push(mapLoanRow(row, loanRecs.get(String(row.id)) || []));
     loansByEmployee.set(key, list);
   }
   for (const row of advRes.data || []) {
     const key = String(row.employee_master_id);
     const list = advancesByEmployee.get(key) || [];
-    list.push(mapAdvanceRow(row, []));
+    list.push(mapAdvanceRow(row, advRecs.get(String(row.id)) || []));
     advancesByEmployee.set(key, list);
   }
   for (const row of upsRes.data || []) {
     const key = String(row.employee_master_id);
     const list = unpaidByEmployee.get(key) || [];
-    list.push(mapUnpaidPaidRow(row, []));
+    list.push(mapUnpaidPaidRow(row, upsSets.get(String(row.id)) || []));
     unpaidByEmployee.set(key, list);
   }
   return { loansByEmployee, advancesByEmployee, unpaidByEmployee };
+}
+
+function groupBy(rows, key) {
+  const map = new Map();
+  for (const row of rows || []) {
+    const id = String(row?.[key] || "");
+    if (!id) continue;
+    if (!map.has(id)) map.set(id, []);
+    map.get(id).push(row);
+  }
+  return map;
 }
 
 export function mapUnpaidPaidRow(row, settlements = []) {
@@ -698,6 +737,215 @@ export async function addSalaryAdvanceRecovery(
   return mapRecovery(rec);
 }
 
+function latestRecoveryMonth(rows) {
+  const months = (rows || [])
+    .map((row) => String(row.month_key || row.month || "").slice(0, 7))
+    .filter((mk) => /^\d{4}-\d{2}$/.test(mk))
+    .sort();
+  return months.length ? months[months.length - 1] : null;
+}
+
+function restoredInstallment(current, fallbackAmount, balance) {
+  const emi = round2(current);
+  if (emi > 0) return emi;
+  const fallback = round2(fallbackAmount);
+  if (fallback > 0 && balance > 0) return round2(Math.min(fallback, balance));
+  return 0;
+}
+
+async function rebuildLoanAfterSalaryReverse(loan, reversedAmount) {
+  const { data: recs, error } = await supabase
+    .from(LOAN_RECOVERIES_TABLE)
+    .select("amount, month_key, source")
+    .eq("loan_id", loan.id);
+  if (error) throw error;
+  const recovered = (recs || []).reduce((sum, row) => sum + round2(row.amount), 0);
+  const balance = Math.max(0, round2(Number(loan.principal) - recovered));
+  const sheetMonths = (recs || []).filter((row) => row.source === "salary_sheet").length;
+  const months = Number(loan.months);
+  const monthsRemaining = Number.isFinite(months)
+    ? Math.max(0, months - sheetMonths)
+    : Number(loan.months_remaining) || 0;
+  const patch = {
+    balance_outstanding: balance,
+    months_remaining: balance <= 0 ? 0 : monthsRemaining,
+    last_salary_month: latestRecoveryMonth(recs),
+    installment_amount: balance <= 0 ? 0 : restoredInstallment(loan.installment_amount, reversedAmount, balance),
+  };
+  if (balance <= 0) {
+    patch.status = "closed";
+    patch.closed_at = loan.closed_at || new Date().toISOString();
+  } else if (loan.status === "closed") {
+    patch.status = "active";
+    patch.closed_at = null;
+  }
+  const { error: updErr } = await supabase.from(LOANS_TABLE).update(patch).eq("id", loan.id);
+  if (updErr) throw updErr;
+}
+
+async function rebuildAdvanceAfterSalaryReverse(adv, reversedAmount) {
+  const { data: recs, error } = await supabase
+    .from(ADVANCE_RECOVERIES_TABLE)
+    .select("amount, month_key, source")
+    .eq("advance_id", adv.id);
+  if (error) throw error;
+  const recovered = (recs || []).reduce((sum, row) => sum + round2(row.amount), 0);
+  const balance = Math.max(0, round2(Number(adv.amount) - recovered));
+  const sheetMonths = (recs || []).filter((row) => row.source === "salary_sheet").length;
+  const months = Number(adv.months);
+  const monthsRemaining = Number.isFinite(months)
+    ? Math.max(0, months - sheetMonths)
+    : Number(adv.months_remaining) || 0;
+  const patch = {
+    balance_outstanding: balance,
+    months_remaining: balance <= 0 ? 0 : monthsRemaining,
+    last_salary_month: latestRecoveryMonth(recs),
+    recovery_amount: balance <= 0 ? 0 : restoredInstallment(adv.recovery_amount, reversedAmount, balance),
+  };
+  if (balance <= 0) {
+    patch.status = "closed";
+    patch.closed_at = adv.closed_at || new Date().toISOString();
+  } else if (adv.status === "closed") {
+    patch.status = "active";
+    patch.closed_at = null;
+  }
+  const { error: updErr } = await supabase.from(ADVANCES_TABLE).update(patch).eq("id", adv.id);
+  if (updErr) throw updErr;
+}
+
+async function rebuildUnpaidAfterSalaryReverse(row) {
+  const { data: sets, error } = await supabase
+    .from(UNPAID_PAID_SETTLEMENTS_TABLE)
+    .select("amount, month_key, source")
+    .eq("unpaid_paid_id", row.id);
+  if (error) throw error;
+  const settled = (sets || []).reduce((sum, item) => sum + round2(item.amount), 0);
+  const balance = Math.max(0, round2(Number(row.amount) - settled));
+  const sheetMonths = (sets || []).filter((item) => item.source === "salary_sheet").length;
+  const months = Number(row.months);
+  const monthsRemaining = Number.isFinite(months)
+    ? Math.max(0, months - sheetMonths)
+    : Number(row.months_remaining) || 0;
+  const patch = {
+    balance_outstanding: balance,
+    months_remaining: balance <= 0 ? 0 : monthsRemaining,
+    last_salary_month: latestRecoveryMonth(sets),
+  };
+  if (balance <= 0) {
+    patch.status = "closed";
+    patch.closed_at = row.closed_at || new Date().toISOString();
+  } else if (row.status === "closed") {
+    patch.status = "open";
+    patch.closed_at = null;
+  }
+  const { error: updErr } = await supabase.from(UNPAID_PAID_TABLE).update(patch).eq("id", row.id);
+  if (updErr) throw updErr;
+}
+
+/**
+ * Undo salary-sheet loan, advance, and unpaid cuts for one pay month.
+ * Used when a processed month is removed, and to rebuild cuts from the sheet that remains.
+ */
+export async function reverseSalarySheetDeductionsForMonth(monthKey, employeeMasterIds = null) {
+  const mk = String(monthKey || "").slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(mk)) return { loans: 0, advances: 0, unpaid: 0 };
+  const idFilter = Array.isArray(employeeMasterIds)
+    ? [...new Set(employeeMasterIds.map((id) => Number(id) || id).filter((id) => id != null))]
+    : null;
+
+  let loanQuery = supabase
+    .from(LOAN_RECOVERIES_TABLE)
+    .select("*")
+    .eq("source", "salary_sheet")
+    .eq("month_key", mk);
+  if (idFilter?.length) loanQuery = loanQuery.in("employee_master_id", idFilter);
+  const { data: loanRecs, error: loanErr } = await loanQuery;
+  if (loanErr) throw loanErr;
+
+  const loanIds = [...new Set((loanRecs || []).map((row) => row.loan_id).filter(Boolean))];
+  if (loanIds.length) {
+    const { error: delErr } = await supabase
+      .from(LOAN_RECOVERIES_TABLE)
+      .delete()
+      .in(
+        "id",
+        (loanRecs || []).map((row) => row.id)
+      );
+    if (delErr) throw delErr;
+    const { data: loans, error: loadErr } = await supabase.from(LOANS_TABLE).select("*").in("id", loanIds);
+    if (loadErr) throw loadErr;
+    const reversedByLoan = new Map();
+    for (const rec of loanRecs || []) {
+      reversedByLoan.set(String(rec.loan_id), round2(rec.amount));
+    }
+    for (const loan of loans || []) {
+      await rebuildLoanAfterSalaryReverse(loan, reversedByLoan.get(String(loan.id)) || 0);
+    }
+  }
+
+  let advQuery = supabase
+    .from(ADVANCE_RECOVERIES_TABLE)
+    .select("*")
+    .eq("source", "salary_sheet")
+    .eq("month_key", mk);
+  if (idFilter?.length) advQuery = advQuery.in("employee_master_id", idFilter);
+  const { data: advRecs, error: advErr } = await advQuery;
+  if (advErr) throw advErr;
+  const advIds = [...new Set((advRecs || []).map((row) => row.advance_id).filter(Boolean))];
+  if (advIds.length) {
+    const { error: delErr } = await supabase
+      .from(ADVANCE_RECOVERIES_TABLE)
+      .delete()
+      .in(
+        "id",
+        (advRecs || []).map((row) => row.id)
+      );
+    if (delErr) throw delErr;
+    const { data: advances, error: loadErr } = await supabase.from(ADVANCES_TABLE).select("*").in("id", advIds);
+    if (loadErr) throw loadErr;
+    const reversedByAdv = new Map();
+    for (const rec of advRecs || []) {
+      reversedByAdv.set(String(rec.advance_id), round2(rec.amount));
+    }
+    for (const adv of advances || []) {
+      await rebuildAdvanceAfterSalaryReverse(adv, reversedByAdv.get(String(adv.id)) || 0);
+    }
+  }
+
+  let unpaidCount = 0;
+  let upsQuery = supabase
+    .from(UNPAID_PAID_SETTLEMENTS_TABLE)
+    .select("*")
+    .eq("source", "salary_sheet")
+    .eq("month_key", mk);
+  if (idFilter?.length) upsQuery = upsQuery.in("employee_master_id", idFilter);
+  const { data: upsSets, error: upsErr } = await upsQuery;
+  if (upsErr && !/does not exist|Could not find the table/i.test(`${upsErr.message || ""}`)) throw upsErr;
+  const upsIds = [...new Set((upsSets || []).map((row) => row.unpaid_paid_id).filter(Boolean))];
+  if (upsIds.length) {
+    const { error: delErr } = await supabase
+      .from(UNPAID_PAID_SETTLEMENTS_TABLE)
+      .delete()
+      .in(
+        "id",
+        (upsSets || []).map((row) => row.id)
+      );
+    if (delErr) throw delErr;
+    const { data: unpaidRows, error: loadErr } = await supabase.from(UNPAID_PAID_TABLE).select("*").in("id", upsIds);
+    if (loadErr) throw loadErr;
+    for (const row of unpaidRows || []) {
+      await rebuildUnpaidAfterSalaryReverse(row);
+      unpaidCount += 1;
+    }
+  }
+
+  return {
+    loans: loanIds.length,
+    advances: advIds.length,
+    unpaid: unpaidCount,
+  };
+}
+
 /**
  * Apply one salary-sheet line recovery onto DB loan / advance (idempotent per month).
  */
@@ -762,6 +1010,18 @@ export async function applySalarySheetLineToDb(employeeMasterId, line, monthKey 
         patch.months_remaining = 0;
       }
       await supabase.from(LOANS_TABLE).update(patch).eq("id", loan.id);
+    }
+  } else {
+    const { data: existingLoanRecs } = await supabase
+      .from(LOAN_RECOVERIES_TABLE)
+      .select("id, loan_id, amount")
+      .eq("employee_master_id", employeeMasterId)
+      .eq("source", "salary_sheet")
+      .eq("month_key", mk);
+    for (const rec of existingLoanRecs || []) {
+      const { data: loan } = await supabase.from(LOANS_TABLE).select("*").eq("id", rec.loan_id).maybeSingle();
+      await supabase.from(LOAN_RECOVERIES_TABLE).delete().eq("id", rec.id);
+      if (loan) await rebuildLoanAfterSalaryReverse(loan, rec.amount);
     }
   }
 
@@ -918,11 +1178,11 @@ export async function seedSalaryDeductionsForMonthFromDb(employeeMasterId, month
 
   let loan = 0;
   for (const l of loans) {
-    loan += deductionAmountForMonth(l, mk, { amountKey: "installment_amount" });
+    loan += salaryDeductionAmountForMonth(l, mk, { amountKey: "installment_amount" });
   }
   let salAdv = 0;
   for (const a of advances) {
-    salAdv += deductionAmountForMonth(a, mk, { amountKey: "recovery_amount" });
+    salAdv += salaryDeductionAmountForMonth(a, mk, { amountKey: "recovery_amount" });
   }
   let unpaidPaid = 0;
   for (const u of unpaidRows) {
@@ -970,9 +1230,9 @@ export async function seedSalaryDeductionsMapFromDb(employeeMasterIds, monthKey)
     const unpaidRows =
       unpaidByEmployee.get(key) || getEmployeeDeductions(id).unpaidPaid || [];
     let loan = 0;
-    for (const l of loans) loan += deductionAmountForMonth(l, mk, { amountKey: "installment_amount" });
+    for (const l of loans) loan += salaryDeductionAmountForMonth(l, mk, { amountKey: "installment_amount" });
     let salAdv = 0;
-    for (const a of advances) salAdv += deductionAmountForMonth(a, mk, { amountKey: "recovery_amount" });
+    for (const a of advances) salAdv += salaryDeductionAmountForMonth(a, mk, { amountKey: "recovery_amount" });
     let unpaidPaid = 0;
     for (const u of unpaidRows) unpaidPaid += unpaidSignedAmountForMonth(u, mk);
 

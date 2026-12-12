@@ -20,6 +20,7 @@ import {
 } from "../../admin/employeeMaster/deductions/deductionsStore";
 import {
   applySalarySheetLinesToDb,
+  reverseSalarySheetDeductionsForMonth,
   seedSalaryDeductionsMapFromDb,
 } from "../../admin/employeeMaster/deductions/deductionsDb";
 import { resolvePersonComponentsForPayroll } from "./salaryComponentsCatalog";
@@ -3600,6 +3601,7 @@ export async function purgeProcessedSalaryMonth({ year, month, unlockReason } = 
     throw new Error("Select a valid month and year.");
   }
   const key = monthKey(y, m);
+  await reverseSalarySheetDeductionsForMonth(key);
   const revoked = await revokePayslipsForMonth({ year: y, month: m });
   const existing = await getMonthRunByKey(key);
   if (!existing?.id) {
