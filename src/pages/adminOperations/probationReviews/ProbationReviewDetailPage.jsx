@@ -6,7 +6,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Download, Loader2 } from "lucide-react";
 import { useAuth } from "../../../contexts/AuthContext";
 import { toast } from "../../../lib/toast";
@@ -19,6 +19,15 @@ import {
   saveProbationReviewDraft,
   submitProbationReviewL1,
 } from "./probationReviewApi";
+import {
+  appendProbationEditHistory,
+  applyProbationFieldOverrides,
+  diffProbationFormFields,
+  loadProbationEditHistory,
+  loadProbationFieldOverrides,
+  saveProbationFieldOverrides,
+  snapshotFromReviewAndForm,
+} from "./probationEditHistory";
 import {
   fetchMySignatureBlobUrlFresh,
   fetchMySignatureMeta as fetchOwnSignatureMeta,
@@ -36,17 +45,23 @@ import { confirmDialog } from "../../../lib/dialog";
 
 export default function ProbationReviewDetailPage() {
   const { id = "" } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { userProfile } = useAuth();
   const access = useProbationReviewsAccess();
   const myCode = String(userProfile?.employee_code || "").trim() || access.employeeCode || "";
+  const myName = String(userProfile?.full_name || userProfile?.name || "").trim() || myCode;
   const pdfRef = useRef(null);
   const signaturePanelRef = useRef(null);
+  const editHistoryRef = useRef(null);
 
   const [review, setReview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [pending, setPending] = useState(null); // 'draft' | 'submit' | 'act'
+  const [pending, setPending] = useState(null); // 'draft' | 'submit' | 'act' | 'edit'
   const [showSignaturePanel, setShowSignaturePanel] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editHistory, setEditHistory] = useState([]);
+  const [baselineSnapshot, setBaselineSnapshot] = useState(null);
 
   const loadReview = useCallback(
     async ({ silent = false } = {}) => {
@@ -54,7 +69,8 @@ export default function ProbationReviewDetailPage() {
       if (!silent) setLoading(true);
       try {
         const next = await fetchProbationReview(id);
-        setReview(next);
+        const overrides = loadProbationFieldOverrides(id);
+        setReview(applyProbationFieldOverrides(next, overrides));
         setLoadError(false);
       } catch (err) {
         console.error("[probation-reviews] detail", err);
@@ -70,11 +86,26 @@ export default function ProbationReviewDetailPage() {
     void loadReview();
   }, [loadReview]);
 
+  const l1EditableStatus = ["awaiting_l1", "in_progress_l1", "correction_required"].includes(
+    review?.status
+  );
   const canEditL1 =
     !!review &&
     !!myCode &&
     empCodesMatch(review.l1_code, myCode) &&
-    ["awaiting_l1", "in_progress_l1", "correction_required"].includes(review.status);
+    l1EditableStatus;
+
+  /** Anyone on this review (L1 / L2 / HR) or probation HR may correct form fields from history. */
+  const canStartEdit = useMemo(() => {
+    if (!review || review.status === "cancelled") return false;
+    if (access.isProbationHr) return true;
+    if (!myCode) return false;
+    return (
+      empCodesMatch(review.l1_code, myCode) ||
+      empCodesMatch(review.l2_code, myCode) ||
+      empCodesMatch(review.hr_code, myCode)
+    );
+  }, [review, myCode, access.isProbationHr]);
 
   const stageAction = useMemo(() => {
     if (!review || !myCode) return null;
@@ -107,8 +138,28 @@ export default function ProbationReviewDetailPage() {
     setL1Remarks(review.l1_remarks || "");
     setL2Remarks(review.l2_remarks || "");
     setActionMessage(null);
+    setEditHistory(loadProbationEditHistory(id));
+    if (!isEditing) setBaselineSnapshot(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [review?.id, review?.updated_at]);
+  }, [review?.id, review?.updated_at, id]);
+
+  // Open in edit mode when linked with ?edit=1 (list pencil).
+  useEffect(() => {
+    if (!review || !canStartEdit) return;
+    if (searchParams.get("edit") !== "1") return;
+    const snap = snapshotFromReviewAndForm(review, {
+      scores: review.draft_scores || review.scores || {},
+      recommendation: review.draft_recommendation || review.recommendation || null,
+      l1Remarks: review.l1_remarks || "",
+      l2Remarks: review.l2_remarks || "",
+    });
+    setBaselineSnapshot(snap);
+    setIsEditing(true);
+    setActionMessage({ text: t("probation.editHint"), ok: true });
+    const next = new URLSearchParams(searchParams);
+    next.delete("edit");
+    setSearchParams(next, { replace: true });
+  }, [review, canStartEdit, searchParams, setSearchParams]);
 
   useEffect(() => {
     // Revoke only on leave — keep blob URL alive after sign so preview stays visible.
@@ -294,6 +345,111 @@ export default function ProbationReviewDetailPage() {
         toast.success(t("probation.draftSaved"));
       }
     );
+
+  const startEdit = () => {
+    if (!review || !canStartEdit) return;
+    setBaselineSnapshot(
+      snapshotFromReviewAndForm(review, { scores, recommendation, l1Remarks, l2Remarks })
+    );
+    setIsEditing(true);
+    setActionMessage({ text: t("probation.editHint"), ok: true });
+  };
+
+  const cancelEdit = () => {
+    if (baselineSnapshot) {
+      setScores(baselineSnapshot.scores || {});
+      setRecommendation(baselineSnapshot.recommendation || null);
+      setL1Remarks(baselineSnapshot.l1Remarks || "");
+      setL2Remarks(baselineSnapshot.l2Remarks || "");
+      setReview((prev) =>
+        prev
+          ? {
+              ...prev,
+              employee_name: baselineSnapshot.employee_name,
+              employee_code: baselineSnapshot.employee_code,
+              designation: baselineSnapshot.designation,
+              department: baselineSnapshot.department,
+              date_of_joining: baselineSnapshot.date_of_joining,
+              probation_completion_date: baselineSnapshot.probation_completion_date,
+              deadline_date: baselineSnapshot.deadline_date,
+            }
+          : prev
+      );
+    }
+    setIsEditing(false);
+    setBaselineSnapshot(null);
+    setActionMessage(null);
+  };
+
+  const onHeaderChange = (field, value) => {
+    setReview((prev) => (prev ? { ...prev, [field]: value } : prev));
+  };
+
+  const saveFormEdit = () => {
+    if (!review || !canStartEdit) return;
+    const after = snapshotFromReviewAndForm(review, {
+      scores,
+      recommendation,
+      l1Remarks,
+      l2Remarks,
+    });
+    const before = baselineSnapshot || after;
+    const changes = diffProbationFormFields(before, after);
+    if (!changes.length) {
+      toast.warning(t("probation.noChangesToSave"));
+      return;
+    }
+
+    const persistLocal = () => {
+      saveProbationFieldOverrides(id, {
+        employee_name: after.employee_name,
+        employee_code: after.employee_code,
+        designation: after.designation,
+        department: after.department,
+        date_of_joining: after.date_of_joining,
+        probation_completion_date: after.probation_completion_date,
+        deadline_date: after.deadline_date,
+        scores: after.scores,
+        recommendation: after.recommendation,
+        l1Remarks: after.l1Remarks,
+        l2Remarks: after.l2Remarks,
+      });
+      const nextHistory = appendProbationEditHistory(id, {
+        actor_name: myName,
+        actor_code: myCode,
+        changes,
+        note: t("probation.changesSaved"),
+      });
+      setEditHistory(nextHistory);
+      setIsEditing(false);
+      setBaselineSnapshot(null);
+      setActionMessage({ text: t("probation.changesSaved"), ok: true });
+      toast.success(t("probation.changesSaved"));
+      requestAnimationFrame(() => {
+        editHistoryRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    };
+
+    // L1 draft stage: also push scores/remarks to the server.
+    if (canEditL1) {
+      void runMutation(
+        "edit",
+        () => saveProbationReviewDraft(id, scores, recommendation, l1Remarks),
+        async () => {
+          persistLocal();
+        }
+      );
+      return;
+    }
+
+    // Past L1 (or HR correction): keep display + history locally when draft RPC is not allowed.
+    setPending("edit");
+    try {
+      persistLocal();
+    } finally {
+      setPending(null);
+    }
+  };
 
   const submitL1 = () =>
     runMutation(
@@ -508,10 +664,16 @@ export default function ProbationReviewDetailPage() {
         l1Remarks={l1Remarks}
         l2Remarks={l2Remarks}
         returnComments={comments}
-        canEditL1={canEditL1}
-        canEditL2Remarks={stageAction === "l2"}
-        showReturnComments={Boolean(stageAction)}
-        activeSigRole={activeSigRole}
+        canEditL1={canEditL1 || isEditing}
+        canEditHeader={isEditing}
+        canStartEdit={canStartEdit}
+        isEditing={isEditing}
+        onStartEdit={startEdit}
+        onSaveEdit={() => void saveFormEdit()}
+        onCancelEdit={cancelEdit}
+        canEditL2Remarks={stageAction === "l2" || isEditing}
+        showReturnComments={Boolean(stageAction) && !isEditing}
+        activeSigRole={isEditing ? null : activeSigRole}
         signatureUrls={sigUrls}
         mySignaturePreviewUrl={mySignaturePreviewUrl}
         mySignatureIsForRole={
@@ -529,7 +691,8 @@ export default function ProbationReviewDetailPage() {
         onOpenSignature={openSignaturePanel}
         busy={busy}
         actionMessage={actionMessage}
-        actions={actions}
+        actions={isEditing ? null : actions}
+        onHeaderChange={onHeaderChange}
         onScoreChange={(key, n) => setScores((prev) => ({ ...prev, [key]: n }))}
         onRecommendationChange={setRecommendation}
         onL1RemarksChange={setL1Remarks}
@@ -541,6 +704,50 @@ export default function ProbationReviewDetailPage() {
         <div ref={signaturePanelRef}>
           <SignatureSection enabled />
         </div>
+      ) : null}
+
+      {editHistory.length > 0 ? (
+        <section ref={editHistoryRef} id="edit-history" className="io-panel p-4 sm:p-5">
+          <h2 className="io-text mb-3 text-base font-semibold">{t("probation.editHistoryTitle")}</h2>
+          <ol className="space-y-0">
+            {editHistory.map((entry) => (
+              <li
+                key={entry.id}
+                className="io-row-divider flex flex-col gap-1.5 py-3 text-sm last:border-0"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="io-text font-medium">
+                    {t("probation.changedBy", {
+                      name: [entry.actor_name, entry.actor_code].filter(Boolean).join(" · ") || "—",
+                    })}
+                  </p>
+                  <time className="io-text-muted shrink-0 text-xs">
+                    {entry.at
+                      ? new Date(entry.at).toLocaleString("en-IN", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : ""}
+                  </time>
+                </div>
+                {entry.changes?.length ? (
+                  <ul className="io-text-muted m-0 list-disc space-y-0.5 pl-5 text-xs">
+                    {entry.changes.map((c) => (
+                      <li key={`${entry.id}_${c.field}`}>
+                        <span className="io-text font-medium">{c.label}</span>: {c.from} → {c.to}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="io-text-muted text-xs">{entry.note || t("probation.changesSaved")}</p>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
       ) : null}
 
       {review.history && review.history.length > 0 ? (
