@@ -109,34 +109,84 @@ export function lessonCount(course) {
   return course.materials?.length || 0;
 }
 
+export function courseModules(course) {
+  if (!course) return [];
+  if (course.modules?.length) return course.modules;
+  return [
+    {
+      id: 'course',
+      title: course.title,
+      description: course.description || '',
+      materials: course.materials || [],
+      questions: course.questions || [],
+      courseLevel: true,
+    },
+  ];
+}
+
+export function moduleLessonPack(mod) {
+  const materials = mod?.materials || [];
+  const images = [];
+  const texts = [];
+  const pdfs = [];
+  materials.forEach((file) => {
+    const name = String(file?.name || '').toLowerCase();
+    if (file?.type === 'image') images.push(file);
+    else if (file?.type === 'text' || name.endsWith('.txt')) texts.push(file);
+    else if (file?.type === 'pdf' || name.endsWith('.pdf')) pdfs.push(file);
+  });
+  return { images, texts, pdfs };
+}
+
+export function moduleLearnState(progress, moduleId) {
+  return progress?.learnProgress?.[moduleId] || {};
+}
+
+export function isModuleLearnComplete(mod, progress) {
+  const pack = moduleLessonPack(mod);
+  const state = moduleLearnState(progress, mod?.id);
+  if (pack.images.length && !state.imagesComplete) return false;
+  if (pack.texts.length && !state.textsComplete) return false;
+  if (pack.pdfs.length && !state.pdfComplete) return false;
+  return true;
+}
+
+export function modulePhaseLabel(mod, progress) {
+  const pack = moduleLessonPack(mod);
+  const state = moduleLearnState(progress, mod?.id);
+  if (pack.images.length && !state.imagesComplete) {
+    const index = Math.min(Number(state.imageIndex) || 0, pack.images.length - 1);
+    return `Lesson image ${index + 1} of ${pack.images.length}`;
+  }
+  if (pack.texts.length && !state.textsComplete) {
+    const index = Math.min(Number(state.textIndex) || 0, pack.texts.length - 1);
+    return `Notes ${index + 1} of ${pack.texts.length}`;
+  }
+  if (pack.pdfs.length && !state.pdfComplete) {
+    const index = Math.min(Number(state.pdfIndex) || 0, pack.pdfs.length - 1);
+    return `Lesson PDF ${index + 1} of ${pack.pdfs.length}`;
+  }
+  if (usableQuestions(mod?.questions).length && !progress?.quizSubmitted?.[mod.id]) return 'Module test';
+  return 'Completed';
+}
+
 export function learningSteps(course) {
   if (!course) return [];
-  const modules = course.modules?.length
-    ? course.modules
-    : [
-        {
-          id: 'course',
-          title: course.title,
-          description: course.description || '',
-          materials: course.materials || [],
-          questions: course.questions || [],
-          courseLevel: true,
-        },
-      ];
+  const modules = courseModules(course);
   const steps = [];
   modules.forEach((mod, index) => {
     steps.push({
       key: `learn-${mod.id}`,
       kind: 'learn',
       module: mod,
-      label: `${mod.title || `Module ${index + 1}`} · Read`,
+      label: `${mod.title || `Module ${index + 1}`} · Lesson`,
     });
     if (usableQuestions(mod.questions).length) {
       steps.push({
         key: `quiz-${mod.id}`,
         kind: 'quiz',
         module: mod,
-        label: `${mod.title || `Module ${index + 1}`} · Questions`,
+        label: `${mod.title || `Module ${index + 1}`} · Test`,
       });
     }
   });
@@ -542,63 +592,94 @@ function buildDemoCourse() {
   };
 }
 
-export function downloadCertificatePng(info) {
+function loadCertificateLogo() {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    const base = typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL ? import.meta.env.BASE_URL : '/';
+    img.src = `${base.endsWith('/') ? base : `${base}/`}indus-logo.png`;
+  });
+}
+
+export async function downloadCertificatePng(info) {
   const canvas = document.createElement('canvas');
-  canvas.width = 1400;
-  canvas.height = 990;
+  canvas.width = 1600;
+  canvas.height = 1130;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#f7fbfa';
+  const logo = await loadCertificateLogo();
+
+  ctx.fillStyle = '#fffaf6';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = '#0f766e';
-  ctx.lineWidth = 18;
-  ctx.strokeRect(36, 36, canvas.width - 72, canvas.height - 72);
-  ctx.strokeStyle = '#134e4a';
+
+  ctx.strokeStyle = '#8f1016';
+  ctx.lineWidth = 22;
+  ctx.strokeRect(28, 28, canvas.width - 56, canvas.height - 56);
+  ctx.strokeStyle = '#d4a017';
   ctx.lineWidth = 3;
-  ctx.strokeRect(58, 58, canvas.width - 116, canvas.height - 116);
+  ctx.strokeRect(52, 52, canvas.width - 104, canvas.height - 104);
 
-  ctx.fillStyle = '#0f766e';
-  ctx.font = '600 22px Georgia, serif';
+  if (logo) {
+    ctx.save();
+    ctx.globalAlpha = 0.08;
+    const mark = 520;
+    ctx.drawImage(logo, (canvas.width - mark) / 2, (canvas.height - mark) / 2 + 20, mark, mark);
+    ctx.restore();
+    const size = 148;
+    ctx.drawImage(logo, (canvas.width - size) / 2, 78, size, size);
+  }
+
   ctx.textAlign = 'center';
-  ctx.fillText('INDUS LMS', 700, 160);
+  ctx.fillStyle = '#8f1016';
+  ctx.font = '700 22px Georgia, serif';
+  ctx.fillText('INDUS FIRE SAFETY PVT. LTD.', 800, 258);
 
-  ctx.fillStyle = '#134e4a';
-  ctx.font = '700 54px Georgia, serif';
-  ctx.fillText('Certificate of Completion', 700, 250);
+  ctx.fillStyle = '#6b5a3e';
+  ctx.font = '16px Georgia, serif';
+  ctx.fillText('SINCE 1993   ·   LEARNING & CERTIFICATION', 800, 286);
 
-  ctx.fillStyle = '#64748b';
-  ctx.font = '24px Georgia, serif';
-  ctx.fillText('This is to certify that', 700, 330);
-
-  ctx.fillStyle = '#0f172a';
-  ctx.font = 'italic 56px Georgia, serif';
-  ctx.fillText(info.learnerName || 'Learner', 700, 420);
-
-  ctx.strokeStyle = '#0f766e';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#d4a017';
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(420, 445);
-  ctx.lineTo(980, 445);
+  ctx.moveTo(560, 308);
+  ctx.lineTo(1040, 308);
   ctx.stroke();
 
-  ctx.fillStyle = '#475569';
-  ctx.font = '24px Georgia, serif';
-  ctx.fillText('has successfully completed', 700, 510);
+  ctx.fillStyle = '#1f2933';
+  ctx.font = '700 48px Georgia, serif';
+  ctx.fillText('Certificate of Completion', 800, 372);
 
-  ctx.fillStyle = '#0f766e';
-  ctx.font = '700 36px Georgia, serif';
-  wrapText(ctx, info.courseTitle || 'Course', 700, 570, 900, 44);
+  ctx.fillStyle = '#6b7280';
+  ctx.font = '20px Georgia, serif';
+  ctx.fillText('THIS IS TO CERTIFY THAT', 800, 430);
 
-  ctx.fillStyle = '#334155';
+  ctx.fillStyle = '#8f1016';
+  ctx.font = 'italic 58px Georgia, serif';
+  ctx.fillText(info.learnerName || 'Learner', 800, 510);
+
+  ctx.fillStyle = '#374151';
   ctx.font = '22px Georgia, serif';
-  ctx.fillText(`Score ${info.percent}%   ·   Issued ${info.issuedLabel}`, 700, 720);
-  ctx.fillStyle = '#64748b';
-  ctx.font = '18px Georgia, serif';
-  ctx.fillText(info.number, 700, 770);
-  ctx.fillText('Indus LMS  ·  Learning and certification', 700, 860);
+  ctx.fillText('has successfully qualified and completed', 800, 568);
+
+  ctx.fillStyle = '#6b7280';
+  ctx.font = '16px Georgia, serif';
+  ctx.fillText('COURSE', 800, 612);
+
+  ctx.fillStyle = '#1f7a3a';
+  ctx.font = '700 40px Georgia, serif';
+  wrapText(ctx, info.courseTitle || 'Course', 800, 662, 980, 48);
+
+  ctx.fillStyle = '#4b5563';
+  ctx.font = '20px Georgia, serif';
+  ctx.fillText(`Issued on ${info.issuedLabel || ''}`, 800, 780);
+  ctx.fillStyle = '#6b7280';
+  ctx.font = '16px Georgia, serif';
+  ctx.fillText('Indus Fire Safety Pvt. Ltd.  ·  Vadodara', 800, 980);
 
   const a = document.createElement('a');
   a.href = canvas.toDataURL('image/png');
-  a.download = `${info.number || 'certificate'}.png`;
+  const fileCourse = String(info.courseTitle || 'certificate').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '');
+  a.download = `${fileCourse || 'certificate'}.png`;
   a.click();
 }
 
