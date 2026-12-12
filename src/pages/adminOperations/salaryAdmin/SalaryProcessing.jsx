@@ -1638,7 +1638,7 @@ export default function SalaryProcessing() {
   const [exporting, setExporting] = useState(false);
   const [viewTab, setViewTab] = useState("all");
   const [listView, setListView] = useState("sheet"); // sheet | overview
-  const [filterCtc, setFilterCtc] = useState("all"); // all | ready | missing
+  const [filterCtc, setFilterCtc] = useState("all"); // all | ready | missing | processed | unprocessed
   const [processMode, setProcessMode] = useState(PROCESS_MODES.BULK);
   const [selectedDepartments, setSelectedDepartments] = useState([]);
   const [holdIds, setHoldIds] = useState([]);
@@ -1914,9 +1914,11 @@ export default function SalaryProcessing() {
         return false;
       }
       // All Employees always lists everyone (with or without CTC).
-      // CTC Saved / Missing is only an optional extra filter on that tab.
+      // CTC status is an optional extra filter on that tab, after department.
       if (viewTab === "all" && filterCtc === "ready" && !e.hasCtc) return false;
       if (viewTab === "all" && filterCtc === "missing" && e.hasCtc) return false;
+      if (viewTab === "all" && filterCtc === "processed" && !e.alreadyProcessed) return false;
+      if (viewTab === "all" && filterCtc === "unprocessed" && e.alreadyProcessed) return false;
 
       return true;
     });
@@ -3477,13 +3479,15 @@ export default function SalaryProcessing() {
             <label className="text-[10px] uppercase tracking-wide text-slate-500 space-y-0.5">
               <span className="block">CTC status</span>
               <select
-                className={`${selectIn} min-w-[8rem]`}
+                className={`${selectIn} min-w-[9.5rem]`}
                 value={filterCtc}
                 onChange={(e) => setFilterCtc(e.target.value)}
               >
                 <option value="all">All</option>
                 <option value="ready">Saved</option>
                 <option value="missing">Missing</option>
+                <option value="processed">Processed</option>
+                <option value="unprocessed">Unprocessed</option>
               </select>
             </label>
             <label className="text-[10px] uppercase tracking-wide text-slate-500 space-y-0.5">
