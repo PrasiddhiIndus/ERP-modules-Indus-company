@@ -14,10 +14,27 @@ import {
 export const REGISTER_MARK_FROM_PUNCH = 'P';
 export const HALF_DAY_CUTOFF = '13:00';
 
+/**
+ * Punch-based HD rules v2 (late in / early out) start this month.
+ * Earlier months keep the legacy half-day cutoff (default out ≤ 13:00 → HD).
+ */
+export const HALF_DAY_RULES_V2_START_MONTH = '2026-12';
+/** V2: first punch strictly after this time → HD. */
+export const HALF_DAY_LATE_IN_AFTER = '10:30';
+/** V2: last punch strictly before this time → HD. */
+export const HALF_DAY_EARLY_OUT_BEFORE = '15:00';
+
 /** Purple Present: first punch in this window (inclusive), or last punch before noon. */
 export const PURPLE_PRESENT_FIRST_PUNCH_START = '12:00';
 export const PURPLE_PRESENT_FIRST_PUNCH_END = '15:00';
 export const PURPLE_PRESENT_LAST_PUNCH_BEFORE = '12:00';
+
+/** True when register_date month uses late-in / early-out HD rules. */
+export function isHalfDayRulesV2Month(isoDate) {
+  const d = normalizeDbDate(isoDate);
+  if (!d) return false;
+  return d.slice(0, 7) >= HALF_DAY_RULES_V2_START_MONTH;
+}
 
 /** Marks written solely from biometric punch sync (may update P ↔ HD on re-sync). */
 export const PUNCH_DERIVED_REGISTER_MARKS = new Set(['P', 'HD']);
@@ -104,26 +121,50 @@ function derivePunchInOut(sortedPunches) {
 
 /**
  * Register mark from first/last punch of the day.
+ *
+ * From HALF_DAY_RULES_V2_START_MONTH (2026-12) onward:
+ * - First punch (IN) strictly after 10:30 → HD
+ * - Last punch (OUT) strictly before 15:00 → HD
+ * - Either condition → HD; otherwise Present
+ * - Single punch still evaluates late-in; missing out skips early-out
+ *
+ * Before that month (legacy / Rules Console cutoff):
  * - Last punch before 12:00 → Present (purple P in register + admin alert)
  * - Last punch on/before 13:00 → Half Day
  * - Otherwise → Present
- * Single punch with no out yet stays Present.
+ * - Single punch with no out stays Present
  */
 export function registerMarkFromPunchWindow({
   punchIn,
   punchOut,
   cutoff = HALF_DAY_CUTOFF,
   lastBefore = PURPLE_PRESENT_LAST_PUNCH_BEFORE,
+  onDate = null,
+  lateInAfter = HALF_DAY_LATE_IN_AFTER,
+  earlyOutBefore = HALF_DAY_EARLY_OUT_BEFORE,
 }) {
   if (!punchIn) return null;
-  const cutoffMin = timeToMinutes(cutoff);
   const inMin = timeToMinutes(punchIn);
-  if (inMin == null || cutoffMin == null) return null;
+  if (inMin == null) return null;
+
+  if (isHalfDayRulesV2Month(onDate)) {
+    const lateAfterMin = timeToMinutes(lateInAfter);
+    const earlyBeforeMin = timeToMinutes(earlyOutBefore);
+    if (lateAfterMin != null && inMin > lateAfterMin) return 'HD';
+    if (punchOut) {
+      const outMin = timeToMinutes(punchOut);
+      if (outMin != null && earlyBeforeMin != null && outMin < earlyBeforeMin) return 'HD';
+    }
+    return 'P';
+  }
+
+  const cutoffMin = timeToMinutes(cutoff);
+  if (cutoffMin == null) return null;
 
   if (punchOut) {
     const outMin = timeToMinutes(punchOut);
-    const earlyOutBefore = timeToMinutes(lastBefore);
-    if (outMin != null && earlyOutBefore != null && outMin < earlyOutBefore) {
+    const earlyOutLegacy = timeToMinutes(lastBefore);
+    if (outMin != null && earlyOutLegacy != null && outMin < earlyOutLegacy) {
       return 'P';
     }
     if (outMin != null && outMin <= cutoffMin) return 'HD';
@@ -175,7 +216,8 @@ export function dayOfMonthFromIsoDate(isoDate) {
 
 /**
  * One register row per employee per calendar day that has at least one punch.
- * `timesFor(employeeCode, isoDate)` may return { halfDayCutoff, purpleLastBefore } for that employee.
+ * `timesFor(employeeCode, isoDate)` may return { halfDayCutoff, purpleLastBefore } for that employee
+ * (legacy months only; from 2026-12 HD uses fixed late-in / early-out windows).
  */
 export function punchesToPresentRegisterRows(punches, { timesFor = null } = {}) {
   const groups = new Map();
@@ -203,6 +245,7 @@ export function punchesToPresentRegisterRows(punches, { timesFor = null } = {}) 
         punchOut,
         cutoff: times.halfDayCutoff || HALF_DAY_CUTOFF,
         lastBefore: times.purpleLastBefore || PURPLE_PRESENT_LAST_PUNCH_BEFORE,
+        onDate: g.register_date,
       }) ?? 'P';
     rows.push({
       employee_code: g.employee_code,

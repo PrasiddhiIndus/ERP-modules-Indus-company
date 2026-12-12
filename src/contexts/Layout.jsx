@@ -3,7 +3,7 @@ import PageLoader from "../components/PageLoader";
 import { Outlet, NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { useAuditConsole } from "../contexts/AuditConsoleContext";
-import { ROLES, getLandingPathForUser, isPathAllowed, canSeeSubModule, isRecruitmentIndexPath, isAdminRecruitmentIndexPath, hasAnyRecruitmentTabAccess, getRecruitmentLandingPath, getOpenableIevCostingTabs, getOpenableProjectsEnquiryTabs, getOpenableProjectsContractTabs, FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY, getNavPageKeyForPath } from "../config/roles";
+import { ROLES, getLandingPathForUser, isPathAllowed, canSeeSubModule, isRecruitmentIndexPath, isAdminRecruitmentIndexPath, hasAnyRecruitmentTabAccess, getRecruitmentLandingPath, getOpenableIevCostingTabs, getOpenableProjectsEnquiryTabs, getOpenableProjectsContractTabs, FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY, getNavPageKeyForPath, TASK_ALLOTMENT_SUBMODULE_KEY } from "../config/roles";
 import {
   canAccessSalaryAdmin,
   EMPLOYEE_MASTER_SUBMODULE_KEY,
@@ -823,7 +823,7 @@ const Layout = () => {
     projects:
       enquiryTabs.length > 0 ||
       contractTabs.length > 0 ||
-      anySub(["projects.dashboard", "projects.quotation-master", "projects.po-at-glance", "projects.management", "projects.billing", "projects.reports"]),
+      anySub(["projects.dashboard", TASK_ALLOTMENT_SUBMODULE_KEY, "projects.quotation-master", "projects.po-at-glance", "projects.management", "projects.billing", "projects.reports"]),
     maintenance: anySub([
       "maintenance.dashboard",
       "maintenance.enquiry-master",
@@ -1657,7 +1657,7 @@ const Layout = () => {
                     <span className="type-meta type-truncate min-w-0 flex-1 text-left">Project Dashboard</span>
                   </NavLink>
                   )}
-                  {canSub("projects.dashboard") && (
+                  {(canSub("projects.dashboard") || canSub(TASK_ALLOTMENT_SUBMODULE_KEY)) && (
                   <NavLink to="projects/dashboard/task-allotment" className={subNavClass}>
                     <FileSignature className="w-4 h-4 shrink-0 text-sidebar-accent" />
                     <span className="type-meta type-truncate min-w-0 flex-1 text-left">Task Allotment</span>

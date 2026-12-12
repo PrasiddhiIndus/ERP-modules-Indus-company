@@ -13,6 +13,8 @@ export function useTaskAllotment() {
   const [employees, setEmployees] = useState([]);
   const [lookups, setLookups] = useState(EMPTY_LOOKUPS);
   const [tasks, setTasks] = useState([]);
+  // Pending change requests (status change of a Completed task / deletion), one per task at most.
+  const [requests, setRequests] = useState([]);
   // null = Workload Master not set up yet (falls back to all Projects employees)
   const [workloadMembers, setWorkloadMembers] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -38,10 +40,14 @@ export function useTaskAllotment() {
         setTasks([]);
         return;
       }
-      const [emps, look, list, members] = await Promise.all([
+      const [emps, look, list, reqs, members] = await Promise.all([
         api.fetchEmployees(),
         api.fetchLookups(),
         api.fetchTasks(),
+        api.fetchPendingRequests().catch((err) => {
+          toast.error("Approval requests", err.message);
+          return [];
+        }),
         api.fetchWorkloadMembers().catch((err) => {
           toast.error("Workload Master", err.message);
           return null;
@@ -52,6 +58,7 @@ export function useTaskAllotment() {
       setEmployees(emps);
       setLookups(look);
       setTasks(list);
+      setRequests(reqs);
     } catch (err) {
       if (alive.current) setError(err.message);
     } finally {
@@ -62,8 +69,11 @@ export function useTaskAllotment() {
   const refreshTasks = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setRefreshing(true);
     try {
-      const list = await api.fetchTasks();
-      if (alive.current) setTasks(list);
+      const [list, reqs] = await Promise.all([api.fetchTasks(), api.fetchPendingRequests().catch(() => null)]);
+      if (alive.current) {
+        setTasks(list);
+        if (reqs) setRequests(reqs);
+      }
     } catch (err) {
       if (!silent) toast.error("Could not refresh", err.message);
     } finally {
@@ -157,14 +167,30 @@ export function useTaskAllotment() {
     acknowledge: (id, code) => run(() => api.acknowledgeTask(id, code), { success: "Acknowledgement recorded" }),
     decide: (id, approve, note) =>
       run(() => api.decideCompletion(id, approve, note), { success: approve ? "Completion approved" : "Returned to assignee" }),
-    remove: (id, reason) => run(() => api.deleteTask(id, reason), { success: "Task deleted" }),
+    requestStatus: (id, status, reason, expectedUpdatedAt) =>
+      run(() => api.requestStatusChange(id, status, reason, expectedUpdatedAt), {
+        success: "Sent for L1 approval",
+        successMsg: `The task stays Completed until an L1 approves the change to ${status}.`,
+      }),
+    requestDeletion: (id, reason, expectedUpdatedAt) =>
+      run(() => api.requestDeletion(id, reason, expectedUpdatedAt), {
+        success: "Deletion sent for L1 approval",
+        successMsg: "The task stays in the register until an L1 approves.",
+      }),
+    decideRequest: (requestId, approve, note) =>
+      run(() => api.decideRequest(requestId, approve, note), {
+        success: approve ? "Request approved" : "Request rejected",
+        successMsg: (res) =>
+          res === "superseded" ? "The task changed after the request, so nothing was applied." : approve ? "The change is now effective." : "The task is unchanged.",
+      }),
+    cancelRequest: (requestId) => run(() => api.cancelRequest(requestId), { success: "Request withdrawn" }),
     addWorkload: (codes) =>
       runWorkload(() => api.addWorkloadMembers(codes), "Employees added", (n) =>
         n ? `${n} employee${n === 1 ? "" : "s"} now shown in Employee Workload.` : "They were already in the list."
       ),
     removeWorkload: (code, name) =>
-      runWorkload(() => api.removeWorkloadMember(code), "Employee removed", `${name || code} is hidden from Employee Workload. Their tasks are unchanged.`),
+      runWorkload(() => api.removeWorkloadMember(code), "Employee removed", `${name || "The employee"} is removed from the Workload Master. Their existing tasks are unchanged.`),
   };
 
-  return { ctx, employees, lookups, tasks, workloadMembers, loading, refreshing, error, busy, reload: loadAll, refreshTasks, actions };
+  return { ctx, employees, lookups, tasks, requests, workloadMembers, loading, refreshing, error, busy, reload: loadAll, refreshTasks, actions };
 }

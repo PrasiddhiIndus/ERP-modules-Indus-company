@@ -186,6 +186,9 @@ function collectSubModulePaths(profile, userMetadata = null) {
       continue;
     }
 
+    // Task Allotment Master Access opens no route by itself (independent of page access).
+    if (subKey === TASK_ALLOTMENT_MASTER_KEY) continue;
+
     // Master PO At Glance is opt-in — expand even when the user already has full Finance.
     if (subKey === FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY) {
       paths.add(FINANCE_MASTER_PO_AT_GLANCE_PATH);
@@ -479,6 +482,28 @@ export function isPettyCashKey(key) {
   const k = String(key || "");
   return k === PETTY_CASH_SUBMODULE_KEY || k.startsWith(`${PETTY_CASH_SUBMODULE_KEY}.`);
 }
+
+/**
+ * Projects → Task Allotment. Its own page key, so it can be granted without Project Dashboard.
+ * Existing `projects.dashboard` grants keep opening it (the dashboard prefix covers its route),
+ * so no stored permission changes. Database mirror: projects.task_allotment_base_access_for().
+ */
+export const TASK_ALLOTMENT_SUBMODULE_KEY = "projects.task-allotment";
+export const TASK_ALLOTMENT_APP_PATH = "/app/projects/dashboard/task-allotment";
+/**
+ * Opt-in Master Access: manage the Employee Workload Master. Never implied by page access,
+ * the Projects module or any role; works together with Task Allotment page access.
+ * Database mirror: projects.task_allotment_can_manage_master().
+ */
+export const TASK_ALLOTMENT_MASTER_KEY = "projects.task-allotment.master";
+
+/**
+ * Navigation pages that an older page key also opens, so grants made before the page had its
+ * own key keep working. Read by canSeeNavPath; never changes stored permissions.
+ */
+export const NAV_PAGE_ALSO_OPENED_BY = Object.freeze({
+  [TASK_ALLOTMENT_SUBMODULE_KEY]: Object.freeze(["projects.dashboard"]),
+});
 
 /** Internal Utilities → Conference Rooms. */
 export const CONFERENCE_ROOMS_MODULE_KEY = "conferenceRooms";
@@ -1270,7 +1295,7 @@ export const NAV_MODULE_TREE = [
         // Explicit-only: never implied by the Admin module or any role; tick it in User Management.
         optIn: true,
         tabModules: [
-          { value: PETTY_CASH_MANAGE_MASTERS_KEY, label: "Manage Overhead & Vendor Masters", optIn: true },
+          { value: PETTY_CASH_MANAGE_MASTERS_KEY, label: "Manage Overhead & Vendor Masters", optIn: true, badge: "master", master: true },
         ],
       },
       { value: "admin.store",            label: "Store & Issue Control",       pathPrefix: "/app/admin/store" },
@@ -1389,6 +1414,16 @@ export const NAV_MODULE_TREE = [
     // Sidebar order: Dashboard → Enquiry → Quotation → PO at Glance → Contract → Management → Billing → Reports
     subModules: [
       { value: "projects.dashboard", label: "Project Dashboard", pathPrefix: "/app/projects/dashboard" },
+      {
+        value: TASK_ALLOTMENT_SUBMODULE_KEY,
+        label: "Task Allotment",
+        pathPrefix: TASK_ALLOTMENT_APP_PATH,
+        // Project Dashboard access also opens Task Allotment (as before). Tab access (Dashboard /
+        // Task Register / Employee View) and L1 approvers are set in Task Allotment → Access.
+        tabModules: [
+          { value: TASK_ALLOTMENT_MASTER_KEY, label: "Master Access — Employee Workload Master", optIn: true, badge: "master", master: true },
+        ],
+      },
       {
         value: "projects.enquiry",
         label: "Enquiry Master",
@@ -2305,6 +2340,10 @@ export function canSeeNavPath(pathname, { profile, accessibleModules, subModuleP
   return keys.some((key) => {
     if (key === HR_RECRUITMENT_FAMILY.parentKey) return hasAnyRecruitmentTabAccess(profile, mods, meta, "hr");
     if (key === ADMIN_RECRUITMENT_FAMILY.parentKey) return hasAnyRecruitmentTabAccess(profile, mods, meta, "admin");
+    // Task Allotment still opens for Project Dashboard holders (its original access rule).
+    if (NAV_PAGE_ALSO_OPENED_BY[key]) {
+      return [key, ...NAV_PAGE_ALSO_OPENED_BY[key]].some((k) => canSeeSubModule(profile, mods, k, meta));
+    }
     // Same rule as canAccessRulesConsole (rulesConsoleAccess.js), which the sidebar uses.
     if (key === RULES_CONSOLE_SUBMODULE_KEY) {
       const role = normalizeAppRole(profile?.role);

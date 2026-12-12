@@ -607,7 +607,13 @@ function PageRow({ mod, page, moduleFull, form, subs, q, isOpen, onToggleExpand,
                     <TriCheckbox checked={subs.includes(tab.key)} onChange={() => emit(applySubToggle(form, tab.key))} />
                   )}
                   <span className="text-xs">{tab.label}</span>
-                  {tab.optIn ? <Badge tone="violet">{tab.badge || "opt-in"}</Badge> : null}
+                  {tab.master ? (
+                    <Badge tone="amber" title="Master Access — a separate permission for this page's master data; grant it explicitly">
+                      Master Access
+                    </Badge>
+                  ) : tab.optIn ? (
+                    <Badge tone="violet">{tab.badge || "opt-in"}</Badge>
+                  ) : null}
                   {tabIncluded ? <span className="text-[10px]">included</span> : null}
                 </label>
                 {extras.map((extra) => {

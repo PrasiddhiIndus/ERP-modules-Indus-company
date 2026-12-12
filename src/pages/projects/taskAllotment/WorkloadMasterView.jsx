@@ -3,7 +3,9 @@
  * Chooses which Employee Master employees appear in Employee Workload (dashboard chart and
  * Employee View). Display list only: tasks, assignees and history are never changed, and
  * who can be assigned to a task is unchanged.
- * Managers edit; everyone else does not see this tab.
+ * It is also the only source of people who can be assigned in Task Register (migration 20261211200000).
+ * Users with Master Access edit (L1, or the User Management key projects.task-allotment.master);
+ * everyone else does not see this tab. Employee codes are never displayed.
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Search, Trash2, UserPlus } from "lucide-react";
@@ -31,9 +33,7 @@ function PersonCell({ r }) {
       <Avatar name={r.name} />
       <span className="min-w-0">
         <span className="block text-xs text-ink-strong font-medium truncate">{r.name}</span>
-        <span className="block type-meta text-ink-muted truncate">
-          {r.designation || "—"} · <span className="type-code-meta">{r.code}</span>
-        </span>
+        <span className="block type-meta text-ink-muted truncate">{r.designation || "—"}</span>
       </span>
     </span>
   );
@@ -122,7 +122,7 @@ function AddEmployeesModal({ open, busy, onClose, onAdd }) {
               autoFocus
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search Projects employees — name, code, designation"
+              placeholder="Search Projects employees by name or designation"
               className="w-full pl-8"
             />
           </div>
@@ -172,12 +172,12 @@ function AddEmployeesModal({ open, busy, onClose, onAdd }) {
         ) : (
           <EmptyState
             title="No matching employees"
-            message="Only Projects-department employees from Employee Master are listed. Try another name or code, or include inactive."
+            message="Only Projects-department employees from Employee Master are listed. Try another name, or include inactive."
           />
         )}
         <p className="type-meta text-ink-muted">
-          Showing up to 100 Projects-department matches from Employee Master. Adding someone here does not change Employee Master
-          or who can be assigned tasks.
+          Showing up to 100 Projects-department matches from Employee Master. People added here appear in Employee Workload and can
+          be assigned tasks. Employee Master is not changed.
         </p>
       </div>
     </Modal>
@@ -192,7 +192,7 @@ export default function WorkloadMasterView({ members, canEdit, busy, onAdd, onRe
   const rows = useMemo(() => {
     const list = members || [];
     const s = norm(q);
-    return s ? list.filter((r) => norm(`${r.name} ${r.code} ${r.designation} ${r.department}`).includes(s)) : list;
+    return s ? list.filter((r) => norm(`${r.name} ${r.designation} ${r.department}`).includes(s)) : list;
   }, [members, q]);
 
   if (members === null) {
@@ -262,14 +262,14 @@ export default function WorkloadMasterView({ members, canEdit, busy, onAdd, onRe
         }
       >
         <p className="type-meta text-ink-muted mb-3">
-          Employees listed here are the only ones shown in Employee Workload. Removing someone hides them from that view only —
-          their tasks, letters, approvals and history stay as they are, and they can still be assigned work.
+          Employees listed here are the only ones shown in Employee Workload and the only ones who can be assigned new tasks.
+          Removing someone does not touch their existing tasks, letters, approvals or history; they stay on tasks they already hold.
         </p>
         {flagged ? (
           <div className="mb-3">
             <InlineAlert tone="warning">
-              {flagged} employee{flagged === 1 ? " is" : "s are"} inactive or missing from Employee Master. Remove them if they should no
-              longer appear in Employee Workload.
+              {flagged} employee{flagged === 1 ? " is" : "s are"} inactive or missing from Employee Master. They cannot be assigned new
+              tasks; remove them if they should no longer appear in Employee Workload.
             </InlineAlert>
           </div>
         ) : null}
@@ -278,7 +278,7 @@ export default function WorkloadMasterView({ members, canEdit, busy, onAdd, onRe
         ) : (
           <EmptyState
             title={members.length ? "No employees match" : "No employees selected"}
-            message={members.length ? "Try another name or code." : "Employee Workload is empty until employees are added here."}
+            message={members.length ? "Try another name." : "Nobody can be assigned tasks until employees are added here."}
           />
         )}
       </SectionCard>
@@ -288,7 +288,7 @@ export default function WorkloadMasterView({ members, canEdit, busy, onAdd, onRe
       <Modal
         open={Boolean(confirm)}
         onClose={busy ? () => {} : () => setConfirm(null)}
-        title="Remove from Employee Workload"
+        title="Remove from Workload Master"
         footer={
           <div className="flex justify-end gap-2 w-full">
             <SecondaryButton onClick={() => setConfirm(null)} disabled={busy}>Cancel</SecondaryButton>
@@ -307,8 +307,9 @@ export default function WorkloadMasterView({ members, canEdit, busy, onAdd, onRe
       >
         {confirm ? (
           <p className="text-xs text-ink-secondary">
-            Hide <span className="font-medium text-ink-strong">{confirm.name}</span> ({confirm.code}) from Employee Workload? Their
-            tasks and history are not changed, and you can add them back at any time.
+            Remove <span className="font-medium text-ink-strong">{confirm.name}</span> from the Workload Master? They will no longer
+            appear in Employee Workload or be offered for new tasks. Existing tasks and history are not changed, and you can add them
+            back at any time.
           </p>
         ) : null}
       </Modal>
