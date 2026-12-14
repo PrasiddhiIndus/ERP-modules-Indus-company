@@ -672,8 +672,16 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
             resolvePersist(result);
             return result;
           })
-          .catch((e) => {
+          .catch(async (e) => {
             console.warn('Billing DB save POs failed:', e);
+            // The PO row is in the database (only documents failed), or nothing was written
+            // because the session expired: stay on the database, do not switch to local data.
+            if (e?.code === 'PO_SAVE_INCOMPLETE' || e?.code === 'AUTH_SESSION_EXPIRED') {
+              setBillingError(e.message);
+              if (e.code === 'PO_SAVE_INCOMPLETE') await loadFromDb().catch(() => false);
+              rejectPersist(e);
+              return;
+            }
             setBillingError(e?.message || 'Could not save to database. Data saved locally.');
             setUseDb(false);
             saveCommercialPOsLocal(next);

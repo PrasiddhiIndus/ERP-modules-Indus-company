@@ -110,14 +110,68 @@ export async function directSignInWithPassword(email, password) {
   }
 }
 
+/** Web Locks name shared by every tab of this origin for refresh-token rotation. */
+const AUTH_REFRESH_LOCK_NAME = 'erp-supabase-auth-refresh';
+
+let refreshInFlight = null;
+
+/**
+ * Run fn while holding a lock shared by all tabs. Refresh tokens are single-use: when two
+ * tabs (or two code paths) post the same refresh token, GoTrue answers the late one with
+ * 400 "Invalid Refresh Token: Already Used" and may revoke the whole session.
+ * fn must not throw.
+ */
+function withCrossTabRefreshLock(fn) {
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    return navigator.locks.request(AUTH_REFRESH_LOCK_NAME, { mode: 'exclusive' }, fn);
+  }
+  return fn();
+}
+
+/** Last refresh failure, for diagnostics in save errors. */
+let lastRefreshFailure = null;
+
+export function getLastAuthRefreshFailure() {
+  return lastRefreshFailure;
+}
+
 /**
  * Refresh access token via GoTrue REST (works when supabase-js session is not hydrated).
+ * Single-flight in this tab and serialized across tabs; when another tab has already
+ * rotated the token, its session is reused instead of posting a spent refresh token.
  * @returns {Promise<object|null>} Updated session or null
  */
-export async function refreshCachedAccessToken() {
+export function refreshCachedAccessToken() {
+  if (refreshInFlight) return refreshInFlight;
+  const startingRefreshToken = readCachedRefreshToken();
+  refreshInFlight = Promise.resolve()
+    .then(() => withCrossTabRefreshLock(() => refreshCachedAccessTokenLocked(startingRefreshToken)))
+    .catch(() => null)
+    .finally(() => {
+      refreshInFlight = null;
+    });
+  return refreshInFlight;
+}
+
+/** Session stored by someone else after we started, if it is usable. */
+function rotatedSessionSince(refreshToken, minValiditySeconds = 0) {
+  const latest = readCachedAuthSession();
+  const latestToken = String(latest?.refresh_token || '').trim();
+  if (!latestToken || latestToken === refreshToken) return null;
+  if (!latest?.access_token || isCachedAccessTokenExpired(minValiditySeconds)) return null;
+  return latest;
+}
+
+async function refreshCachedAccessTokenLocked(startingRefreshToken) {
   const session = readCachedAuthSession();
   const refreshToken = String(session?.refresh_token || '').trim();
   if (!refreshToken) return null;
+
+  // Another tab refreshed while this one waited for the lock: reuse its tokens.
+  if (startingRefreshToken && refreshToken !== startingRefreshToken) {
+    const rotated = rotatedSessionSince(startingRefreshToken, 60);
+    if (rotated) return rotated;
+  }
 
   const supabaseUrl = getSupabaseUrl();
   const anonKey = getSupabaseAnonKey();
@@ -142,14 +196,21 @@ export async function refreshCachedAccessToken() {
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       const errMsg = body?.msg || body?.error_description || body?.error || `HTTP ${res.status}`;
+      lastRefreshFailure = { status: res.status, message: String(errMsg), at: Date.now() };
+      // Rotated by another tab or by supabase-js meanwhile: never wipe that newer session.
+      const rotated = rotatedSessionSince(refreshToken, 0);
+      if (rotated) return rotated;
       // Dead refresh token in localStorage — clear so supabase-js stops retrying.
       if (res.status === 400 && isInvalidRefreshTokenError(errMsg)) {
+        console.warn(`[auth] Session refresh rejected (${res.status}): ${errMsg}. Signing out locally.`);
         clearSupabaseAuthStorage();
       }
       return null;
     }
+    lastRefreshFailure = null;
     return persistAuthSession(body);
-  } catch {
+  } catch (err) {
+    lastRefreshFailure = { status: 0, message: err?.name === 'AbortError' ? 'Session refresh timed out' : String(err?.message || err), at: Date.now() };
     return null;
   } finally {
     clearTimeout(tid);
@@ -221,6 +282,29 @@ export async function ensureFreshCachedSession(options = {}) {
   })();
 
   return ensureFreshInFlight;
+}
+
+/** Thrown before a multi-step save starts when there is no usable sign-in session. */
+export class AuthSessionExpiredError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'AuthSessionExpiredError';
+    this.code = 'AUTH_SESSION_EXPIRED';
+  }
+}
+
+/**
+ * Call before a save that writes several rows/files. Refreshes the JWT when it has less than
+ * minValiditySeconds left so the whole save runs on one valid token, and throws (before any
+ * write) when the session cannot be renewed — instead of sending the first writes as anon.
+ */
+export async function requireFreshSessionForWrite(minValiditySeconds = 600) {
+  const session = await ensureFreshCachedSession({ refreshIfWithinSeconds: minValiditySeconds });
+  if (session?.access_token && !isCachedAccessTokenExpired(60)) return session;
+  const why = lastRefreshFailure?.message ? ` (${lastRefreshFailure.message})` : '';
+  throw new AuthSessionExpiredError(
+    `Your sign-in session has expired${why}. Nothing was saved. Sign in again, then save.`
+  );
 }
 
 /** Read cached access token without a network round-trip. */
