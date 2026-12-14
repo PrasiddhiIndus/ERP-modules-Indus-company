@@ -10,6 +10,7 @@
 import { supabase } from '../lib/supabase';
 import { isStagingSupabaseProject } from '../lib/stagingProject';
 import { uploadCommercialPoFileToR2 } from '../lib/commercialPoR2';
+import { requireFreshSessionForWrite } from '../lib/authSessionUtils';
 import {
   COMMERCIAL_MODULE_PROJECTS,
   getCommercialModuleTypeFromUpdateHistory,
@@ -192,6 +193,27 @@ function normalizePoDocumentFiles(raw) {
       storage: f?.storage ? String(f.storage) : null,
     }))
     .filter((f) => f.name || f.path);
+}
+
+/**
+ * Document entries that may be written with the PO row itself: everything except files
+ * still waiting for upload (a File blob and no stored path). Those are added only after
+ * their R2 upload succeeds, so a failed upload never leaves a path-less attachment.
+ */
+function storedPoDocumentFiles(raw) {
+  if (!Array.isArray(raw)) return [];
+  return normalizePoDocumentFiles(raw.filter((f) => !(f?.file && !f?.path)));
+}
+
+/** The PO/WO row was saved, but some of its documents were not. Retrying the save is safe. */
+export class PoSaveIncompleteError extends Error {
+  constructor(message, details = {}) {
+    super(message);
+    this.name = 'PoSaveIncompleteError';
+    this.code = 'PO_SAVE_INCOMPLETE';
+    this.poSaved = true;
+    Object.assign(this, details);
+  }
 }
 
 function normalizeManpowerDetails(raw) {
@@ -745,11 +767,24 @@ export function billingErrorMsg(error, context = 'Save') {
   if (isBillingSchemaError(error)) {
     return `${context} failed: Billing schema not exposed. In Supabase Dashboard → Settings → API → Exposed schemas, add "billing".`;
   }
+  // Expired / missing JWT: PostgREST PGRST301/PGRST303, or the request ran as anon.
+  if (
+    code === 'PGRST301' ||
+    code === 'PGRST303' ||
+    /JWT expired|invalid JWT|JWSError|no authorization/i.test(msg) ||
+    error?.code === 'AUTH_SESSION_EXPIRED'
+  ) {
+    return `${context} failed: your sign-in session has expired. Sign in again, then save. (${code || 'auth'})`;
+  }
   if (/permission denied for schema billing/i.test(msg)) {
     return `${context} failed: Billing schema not granted. Run migration 20260624120000_billing_schema_grants_ensure.sql and expose schema "billing" in Supabase API settings.`;
   }
-  if (/row-level security|RLS|policy/i.test(msg)) {
-    return `${context} failed: Permission denied (RLS). Run the billing access migration (supabase/migrations/20260506173000_billing_access_roles.sql) or update billing.current_user_has_billing_access() to include your role.`;
+  if (code === '42501' || /row-level security|RLS|policy/i.test(msg)) {
+    return `${context} failed: permission denied by row-level security for this PO line. Ask an admin to confirm your Commercial PO Entry access (module Commercial MT / Contract Management) and that migration 20261214250000_commercial_po_writer_rls.sql is applied. (${code || 'RLS'}: ${msg})`;
+  }
+  if (code === '23502' || code === '23514' || code === '22P02' || code === '22007' || code === '23503') {
+    const detail = [msg, error?.details].filter(Boolean).join(' — ');
+    return `${context} failed: a field value was rejected by the database (${code}): ${detail}`;
   }
   if (
     code === 'PGRST204' ||
@@ -976,9 +1011,9 @@ function buildPoWoSavePayload(po, poIdInput, moduleContext, updateHistoryStamped
     accommodation_scope: accommodationScopeVal,
     transportation_scope: transportationScopeVal,
     manpower_details: manpowerDetailsVal,
-    po_copy_files: isMp ? normalizePoDocumentFiles(po.poCopyFiles) : [],
-    scope_of_work_files: isMp ? normalizePoDocumentFiles(po.scopeOfWorkFiles) : [],
-    penalty_clause_files: isMp ? normalizePoDocumentFiles(po.penaltyClauseFiles) : [],
+    po_copy_files: isMp ? storedPoDocumentFiles(po.poCopyFiles) : [],
+    scope_of_work_files: isMp ? storedPoDocumentFiles(po.scopeOfWorkFiles) : [],
+    penalty_clause_files: isMp ? storedPoDocumentFiles(po.penaltyClauseFiles) : [],
     sac_code: po.sacCode || null,
     hsn_code: po.hsnCode || null,
     service_description: po.serviceDescription || null,
@@ -1094,7 +1129,7 @@ function columnNameFromPoWoError(err) {
 }
 
 /** Upload new File blobs to Cloudflare R2 (indus-erp-uploads / commercial-po/); keep existing paths. */
-async function resolveAndUploadPoDocumentFiles(poId, folder, files) {
+async function resolveAndUploadPoDocumentFiles(poId, folder, files, failures = []) {
   const list = Array.isArray(files) ? files : [];
   const out = [];
   for (const item of list) {
@@ -1124,13 +1159,12 @@ async function resolveAndUploadPoDocumentFiles(poId, folder, files) {
         });
       } catch (uploadErr) {
         console.warn(`PO document upload failed (${folder}/${name || fileBlob.name}):`, uploadErr);
-        // Keep metadata so the PO still saves; user can re-upload later.
-        out.push({
+        // Not stored: leave it out of the row (no path-less attachment) and report it.
+        failures.push({
+          folder,
           name: name || fileBlob.name,
-          size: size || fileBlob.size,
-          type: type || fileBlob.type || '',
-          path: existingPath,
-          storage: item?.storage || null,
+          message: uploadErr?.message || String(uploadErr),
+          status: uploadErr?.status ?? null,
         });
       }
       continue;
@@ -1186,7 +1220,11 @@ async function persistPoWoRow(payload, poIdInput, poSource) {
     if (!poError) return { data: saved || { id }, error: null };
 
     const msg = String(poError?.message || '');
+    // Only a missing-column error may drop optional columns. A not-null / check / RLS
+    // error that merely names one of them used to strip manpower details and documents
+    // and save the PO without them.
     if (
+      isMissingPoWoColumnError(poError) &&
       !strippedPoTypeBundle.has('bundle') &&
       /po_type|payment_term_mode|payment_term_days|advance_percent|total_contract_month|monthly_contract_value|monthly_value|billing_without_po|duty_pattern|with_fire_tender|reliever_scope|accommodation_scope|transportation_scope|manpower_details|po_copy_files|scope_of_work_files|penalty_clause_files/i.test(
         msg
@@ -1238,9 +1276,15 @@ async function persistPoWoRow(payload, poIdInput, poSource) {
 /** Save full list of POs (upsert), rate categories and contact log. Returns id remaps. */
 export async function saveCommercialPOs(list, options = {}) {
   if (!Array.isArray(list) || list.length === 0) return [];
+  // Start only on a session that will outlive the save (rows + rate categories + uploads).
+  // An expired session used to send the first writes as anon (401) after some had landed.
+  if (typeof window !== 'undefined' && options?.skipSessionCheck !== true) {
+    await requireFreshSessionForWrite(600);
+  }
   const forcedModuleContext = options?.moduleContext;
   const poSource = options?.poSource;
   const idRemap = [];
+  const documentFailures = [];
   const seenIds = new Set();
   const uniqueList = [];
   for (const row of list) {
@@ -1283,16 +1327,17 @@ export async function saveCommercialPOs(list, options = {}) {
       const canSow = !fieldAcl || fieldAcl.canUploadScopeOfWork !== false;
       const canPenalty = !fieldAcl || fieldAcl.canUploadPenaltyClause !== false;
       if (canPoCopy || canSow || canPenalty) {
+        const poDocFailures = [];
         try {
           const [poCopyFiles, scopeOfWorkFiles, penaltyClauseFiles] = await Promise.all([
             canPoCopy
-              ? resolveAndUploadPoDocumentFiles(savedPoId, 'po-copy', po.poCopyFiles)
+              ? resolveAndUploadPoDocumentFiles(savedPoId, 'po-copy', po.poCopyFiles, poDocFailures)
               : Promise.resolve(existingRow?.po_copy_files || po.poCopyFiles || []),
             canSow
-              ? resolveAndUploadPoDocumentFiles(savedPoId, 'scope-of-work', po.scopeOfWorkFiles)
+              ? resolveAndUploadPoDocumentFiles(savedPoId, 'scope-of-work', po.scopeOfWorkFiles, poDocFailures)
               : Promise.resolve(existingRow?.scope_of_work_files || po.scopeOfWorkFiles || []),
             canPenalty
-              ? resolveAndUploadPoDocumentFiles(savedPoId, 'penalty-clause', po.penaltyClauseFiles)
+              ? resolveAndUploadPoDocumentFiles(savedPoId, 'penalty-clause', po.penaltyClauseFiles, poDocFailures)
               : Promise.resolve(existingRow?.penalty_clause_files || po.penaltyClauseFiles || []),
           ]);
           await persistPoWoDocumentColumns(savedPoId, {
@@ -1303,9 +1348,11 @@ export async function saveCommercialPOs(list, options = {}) {
               : existingRow?.penalty_clause_files ?? penaltyClauseFiles,
           });
         } catch (docErr) {
-          // PO row already saved — do not roll back the whole entry for attachment failures.
-          console.warn('PO document upload/save (non-fatal):', docErr);
+          // PO row already saved — keep it; report the document step as incomplete.
+          console.warn('PO document list save failed:', docErr);
+          poDocFailures.push({ folder: 'all', name: '', message: docErr?.message || String(docErr) });
         }
+        poDocFailures.forEach((f) => documentFailures.push({ ...f, poId: String(savedPoId) }));
       }
     }
 
@@ -1339,9 +1386,10 @@ export async function saveCommercialPOs(list, options = {}) {
     // Department field ACL: skip rate replace when caller cannot edit PO/Financials.
     const aclAllowsRates = !fieldAcl || fieldAcl.canReplaceRateCategories !== false;
     const shouldReplaceRateCategories = aclAllowsRates && (!poIdInput || rateRows.length > 0);
-    if (shouldReplaceRateCategories) {
-      await table('po_rate_category').delete().eq('po_id', savedPoId);
-    }
+    // Upsert first (unique po_id + sort_order), then prune rows past the new list. The old
+    // delete-then-insert left the PO with no rate categories when the insert failed
+    // (expired session, RLS, missing column).
+    let rateRowsWrittenBySortOrder = false;
     if (rateRows.length) {
       const tryUpsertRateRows = async (rows, useSortOrderConflict = true) =>
         table('po_rate_category').upsert(
@@ -1351,12 +1399,26 @@ export async function saveCommercialPOs(list, options = {}) {
 
       let currentRows = rateRows.map((row) => ({ ...row }));
       let useSortOrderConflict = true;
+      let legacyCleared = false;
       let rateErr = null;
 
       // Try a few compatibility passes for old schemas.
       for (let attempt = 0; attempt < 8; attempt += 1) {
+        // Legacy schema without the (po_id, sort_order) index: plain insert, so clear first.
+        if (!useSortOrderConflict && shouldReplaceRateCategories && !legacyCleared) {
+          const { error: clearErr } = await table('po_rate_category').delete().eq('po_id', savedPoId);
+          if (clearErr) throw new Error(billingErrorMsg(clearErr, 'Rate category save'));
+          legacyCleared = true;
+        }
         ({ error: rateErr } = await tryUpsertRateRows(currentRows, useSortOrderConflict));
-        if (!rateErr) break;
+        if (!rateErr) {
+          rateRowsWrittenBySortOrder = useSortOrderConflict;
+          break;
+        }
+        // Auth / RLS failures are not schema differences: stop instead of mutating the payload.
+        if (rateErr?.code === '42501' || /row-level security|JWT|permission denied/i.test(String(rateErr?.message || ''))) {
+          break;
+        }
 
         const msg = String(rateErr?.message || '').toLowerCase();
         let changed = false;
@@ -1428,24 +1490,55 @@ export async function saveCommercialPOs(list, options = {}) {
 
       if (rateErr) throw new Error(billingErrorMsg(rateErr, 'Rate category save'));
     }
+    if (shouldReplaceRateCategories && rateRowsWrittenBySortOrder) {
+      const { error: pruneErr } = await table('po_rate_category')
+        .delete()
+        .eq('po_id', savedPoId)
+        .or(`sort_order.is.null,sort_order.gte.${rateRows.length}`);
+      if (pruneErr) throw new Error(billingErrorMsg(pruneErr, 'Rate category save'));
+    }
 
     const contactRows = (po.contactHistoryLog || []).map((c) => ({
       po_id: savedPoId,
-      contact_name: c.name,
-      contact_number: c.number,
-      contact_email: c.email || null,
-      from_date: c.from,
-      to_date: c.to,
+      // contact_name is NOT NULL; dates must be valid or null (an empty string is a 400).
+      contact_name: String(c?.name ?? '').trim(),
+      contact_number: c?.number != null && String(c.number).trim() ? String(c.number).trim() : null,
+      contact_email: c?.email || null,
+      from_date: normalizePgDateOnly(c?.from),
+      to_date: normalizePgDateOnly(c?.to),
     }));
     const aclAllowsContactLog = !fieldAcl || fieldAcl.canUpdateContactLog !== false;
     const shouldReplaceContactLog = aclAllowsContactLog && (!poIdInput || contactRows.length > 0);
     if (shouldReplaceContactLog) {
-      await table('po_contact_log').delete().eq('po_id', savedPoId);
+      // Insert the new log, then remove the old rows: a failed insert keeps the old log.
+      let keepIds = [];
       if (contactRows.length) {
-        const { error: contactErr } = await table('po_contact_log').insert(contactRows);
+        const { data: insertedContacts, error: contactErr } = await table('po_contact_log')
+          .insert(contactRows)
+          .select('id');
         if (contactErr) throw new Error(billingErrorMsg(contactErr, 'Contact log save'));
+        keepIds = (insertedContacts || []).map((r) => r?.id).filter(isUuidString);
+      }
+      if (!contactRows.length || keepIds.length === contactRows.length) {
+        let removeOld = table('po_contact_log').delete().eq('po_id', savedPoId);
+        if (keepIds.length) removeOld = removeOld.not('id', 'in', `(${keepIds.join(',')})`);
+        const { error: removeErr } = await removeOld;
+        if (removeErr) throw new Error(billingErrorMsg(removeErr, 'Contact log save'));
       }
     }
+  }
+  if (documentFailures.length) {
+    const names = documentFailures
+      .map((f) => (f.name ? `${f.name} (${f.folder})` : f.folder))
+      .join(', ');
+    const authFailed = documentFailures.some((f) => f.status === 401);
+    throw new PoSaveIncompleteError(
+      `PO/WO saved, but ${documentFailures.length} document(s) were not uploaded: ${names}. ` +
+        (authFailed
+          ? 'Your session expired during the upload: sign in again, then save once more to upload them.'
+          : `Save again to retry the upload. (${documentFailures[0].message})`),
+      { idRemap, documentFailures }
+    );
   }
   return idRemap;
 }

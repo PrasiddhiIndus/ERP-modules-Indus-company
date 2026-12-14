@@ -191,8 +191,25 @@ test -f dist/index.html
 
 mkdir -p "${APP_DIR}"
 echo "==> rsync dist -> ${APP_DIR}"
-rsync -a --delete dist/ "${APP_DIR}/"
+# Keep the previous build's hashed /assets files. Tabs opened before this deploy still
+# lazy-load the old chunk names; deleting them made those imports fail (and, with an SPA
+# fallback on /assets, come back as text/html: "Failed to load module script").
+rsync -a --delete --exclude 'assets/' dist/ "${APP_DIR}/"
+mkdir -p "${APP_DIR}/assets"
+rsync -a dist/assets/ "${APP_DIR}/assets/"
+# Old hashed chunks are pruned after 14 days, long after any open tab has reloaded.
+find "${APP_DIR}/assets" -type f -mtime +14 -delete 2>/dev/null || true
 echo "==> Frontend live at ${APP_DIR}"
+# A missing hashed asset must be a 404, never index.html served as JavaScript.
+ASSET_PROBE_TYPE="$(curl -s -o /dev/null -w '%{http_code} %{content_type}' \
+  "http://127.0.0.1/assets/__deploy_probe_missing__.js" -H "Host: ${PUBLIC_HOST:-indus-erp.in}" 2>/dev/null || true)"
+case "${ASSET_PROBE_TYPE}" in
+  *text/html*)
+    echo "WARNING: nginx serves index.html for missing /assets/*.js (${ASSET_PROBE_TYPE})."
+    echo "         Add the 'location /assets/ { try_files \$uri =404; }' block from"
+    echo "         scripts/nginx-production-cache-snippet.conf, then: nginx -t && systemctl reload nginx"
+    ;;
+esac
 echo "==> Reminder: nginx must not long-cache index.html (see scripts/nginx-production-cache-snippet.conf)"
 
 pids_listening_on() {

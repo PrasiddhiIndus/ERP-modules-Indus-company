@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Bell, CheckCircle, XCircle, X, AlertTriangle, Clock3, FileSignature, CornerUpLeft } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import { hasCachedRefreshToken, isCachedAccessTokenExpired } from '../lib/authSessionUtils';
 import { isStagingSupabaseProject } from '../lib/stagingProject';
 import { getCommercialPOs as getCommercialPOsLocal } from '../data/billingStore';
 import { fetchCommercialPOs } from '../services/billingApi';
@@ -336,8 +337,12 @@ const PoApprovalBell = () => {
     }
   }, [canShowPurple]);
 
+  // Set when cm_po_wf_my_notifications is not installed (PGRST202 / 404): stop calling it
+  // every 30 s for the rest of this page session.
+  const cmWorkflowUnavailableRef = useRef(false);
+
   const refreshCmWorkflow = useCallback(async () => {
-    if (!canShowCmWorkflow) {
+    if (!canShowCmWorkflow || cmWorkflowUnavailableRef.current) {
       setCmWorkflowNotifications([]);
       return;
     }
@@ -345,7 +350,11 @@ const PoApprovalBell = () => {
       const { data, error } = await supabase.rpc('cm_po_wf_my_notifications', { p_limit: 40 });
       if (error) throw error;
       setCmWorkflowNotifications((data || []).map(toCmWorkflowNotification));
-    } catch {
+    } catch (err) {
+      const code = String(err?.code || '');
+      if (code === 'PGRST202' || code === '42883' || /could not find the function/i.test(String(err?.message || ''))) {
+        cmWorkflowUnavailableRef.current = true;
+      }
       // Workflow not installed yet, or offline: show nothing from this source.
       setCmWorkflowNotifications([]);
     }
@@ -361,6 +370,10 @@ const PoApprovalBell = () => {
     if (canShowCmWorkflow) refreshCmWorkflow();
 
     const interval = window.setInterval(() => {
+      // No polling from a hidden tab or without a usable session: those polls only produced
+      // 401s (and connection resets) while the session was being renewed or had ended.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (isCachedAccessTokenExpired(0) && !hasCachedRefreshToken()) return;
       if (canShowPoBell) refreshPos();
       if (canShowFleet) refreshFleet();
       if (canShowPurple) refreshPurple();

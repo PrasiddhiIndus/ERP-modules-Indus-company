@@ -2149,8 +2149,15 @@ const POEntry = () => {
     const storedPoForOc = editId ? commercialPOs.find((p) => p.id === editId) : null;
     const ocNum = String(storedPoForOc?.ocNumber ?? storedPoForOc?.oc_number ?? '').trim();
     const paddedVendorForSave = !isWithoutPo ? String(formData.vendorCodeDigits ?? '').trim() : '';
+    // A failed/partial save leaves this new PO in the list under its pending id. A retry must
+    // not treat that row as a conflicting or prior PO (it would block the retry, or blank the
+    // PO/WO number as if renewing itself).
+    const selfPoId = editId ?? pendingCreateIdRef.current ?? null;
+    const posExceptSelf = selfPoId
+      ? commercialPOs.filter((p) => String(p.id) !== String(selfPoId))
+      : commercialPOs;
     const priorActivePo =
-      !editId ? getLatestPoForSiteOc(commercialPOs, formData.siteId.trim(), ocNum) : null;
+      !editId ? getLatestPoForSiteOc(posExceptSelf, formData.siteId.trim(), ocNum) : null;
     const newPoWo = String(formData.newCyclePoWoNumber || '').trim();
     const legacyPoWo = String(formData.poWoNumber || '').trim();
     const trimmedPoWoNumber =
@@ -2175,7 +2182,7 @@ const POEntry = () => {
           startDate: conflictStart,
           endDate: conflictEnd,
         },
-        { excludePoId: editId }
+        { excludePoId: selfPoId }
       );
       if (poSaveConflict) {
         setSaveError(poSaveConflict.message);
@@ -2445,7 +2452,7 @@ const POEntry = () => {
 
     // Soft confirm only: another PO/WO already exists for this Site + OC (hard rules unchanged).
     const existingForSiteOc = getPosForSiteOc(commercialPOs, siteIdForSave, conflictOc, {
-      excludePoId: editId,
+      excludePoId: selfPoId,
     });
     if (existingForSiteOc.length > 0 && !skipSiteOcConfirmRef.current) {
       setSiteOcSaveConfirmOpen(true);

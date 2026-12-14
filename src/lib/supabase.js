@@ -893,6 +893,34 @@ async function applyCachedUserAuthHeader(urlStr, options = {}) {
   return { ...options, headers }
 }
 
+function bearerFromHeaders(headers) {
+  const raw = String(headers?.Authorization || headers?.authorization || '').trim()
+  return raw.toLowerCase().startsWith('bearer ') ? raw.slice(7).trim() : ''
+}
+
+/**
+ * PostgREST answers 401 when the JWT is expired/invalid or the request ran as anon
+ * (e.g. the session was renewed by another tab mid-save). Nothing was executed, so the
+ * request can be resent once with a renewed user JWT. Only string bodies are resent.
+ */
+async function retryRestWithRenewedJwt(url, urlStr, fetchOptions) {
+  if (!urlStr.includes('/rest/v1/')) return null
+  const body = fetchOptions?.body
+  if (body != null && typeof body !== 'string') return null
+  if (!hasCachedRefreshToken()) return null
+  const sent = bearerFromHeaders(fetchOptions.headers)
+  let token = readCachedAccessToken()
+  if (!token || token === sent || isCachedAccessTokenExpired(0)) {
+    const fresh = await ensureFreshCachedSession({ forceRefresh: true })
+    token = fresh?.access_token || null
+  }
+  if (!token || token === sent || isCachedAccessTokenExpired(0)) return null
+  return baseFetch(url, {
+    ...fetchOptions,
+    headers: { ...fetchOptions.headers, Authorization: `Bearer ${token}` },
+  })
+}
+
 let supabaseClientRef = null;
 
 const customFetch = async (url, options = {}) => {
@@ -959,7 +987,11 @@ const customFetch = async (url, options = {}) => {
   const auditTrigger = auditActor ? (activityContext?.trigger || activityTriggerNow()) : null
 
   try {
-    const res = await baseFetch(url, fetchOptions)
+    let res = await baseFetch(url, fetchOptions)
+    if (res.status === 401) {
+      const retried = await retryRestWithRenewedJwt(url, urlStr, fetchOptions).catch(() => null)
+      if (retried) res = retried
+    }
     clearTimer()
 
     // Audit trail for data-changing requests (batched). Anonymous requests are never attributed.
@@ -1301,6 +1333,12 @@ export async function checkSupabaseConnection() {
  */
 export async function invokeAuthenticatedFunction(name, options = {}, accessToken) {
   let token = accessToken
+  if (!token) {
+    // Shared single-flight refresh first; supabase-js getSession() would otherwise post the
+    // same refresh token in parallel with customFetch and lose the rotation race.
+    const fresh = await ensureFreshCachedSession({ refreshIfWithinSeconds: 120 })
+    token = fresh?.access_token && !isCachedAccessTokenExpired(0) ? fresh.access_token : null
+  }
   if (!token) {
     const { data } = await supabase.auth.getSession()
     token = data?.session?.access_token

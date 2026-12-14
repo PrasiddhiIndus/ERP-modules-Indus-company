@@ -25,10 +25,20 @@ async function commercialPoR2Fetch(subpath, init = {}) {
 
   let res = await doFetch(token);
   if (res.status === 401) {
-    const refreshed = await getAdminApiAccessToken(supabase, { forceRefresh: true });
+    // One retry on a renewed token (shared refresh; never re-posts a spent refresh token).
+    const refreshed = await getAdminApiAccessToken(supabase, { forceRefresh: true, rejectedToken: token });
     if (refreshed && refreshed !== token) {
       res = await doFetch(refreshed);
     }
+  }
+  if (res.status === 401) {
+    const body = await res.clone().json().catch(() => ({}));
+    const err = new Error(
+      `${body.message || 'Invalid or expired session.'} Sign in again, then retry the document upload.`
+    );
+    err.status = 401;
+    err.code = 'AUTH_SESSION_EXPIRED';
+    throw err;
   }
   return res;
 }
