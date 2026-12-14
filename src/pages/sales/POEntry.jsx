@@ -40,7 +40,7 @@ import {
   commercialPoDepartmentLabel,
   commercialPoLineFromOcSegment,
   crewItemType,
-  crewSectionTotals,
+  crewRowTotal,
   isFireTenderWithCrewLine,
   fetchRateRowsFromDetailRows,
   loadManpowerDetailRow,
@@ -3834,14 +3834,12 @@ const POEntry = () => {
                   </div>
                   {isFireTenderWithCrewLine(formData.vertical) ? (
                   <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-                    <table className={`${canPoFinancials ? 'min-w-[56rem]' : 'min-w-[40rem]'} w-full table-fixed border-collapse`}>
+                    <table className="min-w-[40rem] w-full table-fixed border-collapse">
                       <colgroup>
+                        <col className="w-[18%]" />
+                        <col className="w-[32%]" />
                         <col className="w-[14%]" />
-                        <col className="w-[22%]" />
-                        <col className="w-[10%]" />
-                        <col className="w-[22%]" />
-                        {canPoFinancials ? <col className="w-[12%]" /> : null}
-                        {canPoFinancials ? <col className="w-[14%]" /> : null}
+                        <col className="w-[30%]" />
                         <col className="w-[6%]" />
                       </colgroup>
                       <thead className="bg-gray-50">
@@ -3850,8 +3848,6 @@ const POEntry = () => {
                           <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Description</th>
                           <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Qty</th>
                           <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Duty pattern</th>
-                          {canPoFinancials ? <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Rate (₹)</th> : null}
-                          {canPoFinancials ? <th className="px-3 py-2 text-right text-xs font-medium text-gray-500">Total (₹)</th> : null}
                           <th className="w-10" />
                         </tr>
                       </thead>
@@ -3860,9 +3856,7 @@ const POEntry = () => {
                           ? formData.manpowerDetails
                           : [emptyManpowerDetailRow()]
                         ).map((row, idx) => {
-                          const rateRow = formData.ratePerCategory?.[idx];
                           const isTender = crewItemType(row) === CREW_ITEM_TENDER;
-                          const lineTotal = crewSectionTotals([row], [rateRow]).lineTotals[0];
                           return (
                           <tr key={`mp-tender-detail-${idx}`}>
                             <td className="px-3 py-2">
@@ -3931,24 +3925,6 @@ const POEntry = () => {
                                 </>
                               )}
                             </td>
-                            {canPoFinancials ? (
-                            <td className="px-3 py-2">
-                              <input
-                                type="number"
-                                value={rateRow?.rate ?? ''}
-                                onChange={(e) => updateRateRow(idx, 'rate', e.target.value)}
-                                className={PO_TABLE_RATE}
-                                min="0"
-                                step="0.01"
-                                placeholder="Rate"
-                              />
-                            </td>
-                            ) : null}
-                            {canPoFinancials ? (
-                            <td className="px-3 py-2 text-right tabular-nums text-sm font-medium text-gray-900">
-                              {lineTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </td>
-                            ) : null}
                             <td className="px-2 py-1">
                               <button
                                 type="button"
@@ -3962,17 +3938,6 @@ const POEntry = () => {
                           );
                         })}
                       </tbody>
-                      {canPoFinancials ? (
-                      <tfoot>
-                        <tr className="bg-gray-50">
-                          <td colSpan={5} className="px-3 py-2 text-right text-sm font-semibold text-gray-700">Overall total</td>
-                          <td className="px-3 py-2 text-right tabular-nums text-sm font-semibold text-gray-900">
-                            {crewSectionTotals(formData.manpowerDetails, formData.ratePerCategory).overall.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                          <td />
-                        </tr>
-                      </tfoot>
-                      ) : null}
                     </table>
                   </div>
                   ) : (
@@ -4166,7 +4131,7 @@ const POEntry = () => {
                   <table
                     className="w-full table-fixed border-collapse"
                     style={{
-                      minWidth: `${52 + visibleRateEscalationCount * 12 + (isLumpSumPenaltyMode ? 9 : 0)}rem`,
+                      minWidth: `${60 + visibleRateEscalationCount * 12 + (isLumpSumPenaltyMode ? 9 : 0)}rem`,
                     }}
                   >
                     <colgroup>
@@ -4174,6 +4139,7 @@ const POEntry = () => {
                       <col className="w-[7.5rem]" />
                       <col className="w-[5.5rem]" />
                       <col className="w-[7.5rem]" />
+                      <col className="w-[8.5rem]" />
                       {Array.from({ length: visibleRateEscalationCount }, (_, i) => (
                         <col key={`esc-col-${i + 1}`} className="w-[12rem]" />
                       ))}
@@ -4188,6 +4154,7 @@ const POEntry = () => {
                         </th>
                         <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 whitespace-nowrap">Qty</th>
                         <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 whitespace-nowrap">Rate (₹)</th>
+                        <th className="px-3 py-2 text-right text-xs font-medium text-gray-500 whitespace-nowrap">Total (₹)</th>
                         {Array.from({ length: visibleRateEscalationCount }, (_, i) => (
                           <th key={`esc-h-${i + 1}`} className="px-3 py-2 text-left text-xs font-medium text-gray-500 whitespace-nowrap">
                             Rate Escalation {i + 1} (₹)
@@ -4242,6 +4209,9 @@ const POEntry = () => {
                               className={PO_TABLE_RATE}
                               min="0"
                             />
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-sm font-medium text-gray-900">
+                            {crewRowTotal(r.qty, r.rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
                           {Array.from({ length: visibleRateEscalationCount }, (_, i) => {
                             const field = `rateEscalation${i + 1}`;
@@ -4693,15 +4663,11 @@ const POEntry = () => {
                           <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">Description</th>
                           <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-20">Qty</th>
                           <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">Duty pattern</th>
-                          {canPoFinancials ? <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-28">Rate (₹)</th> : null}
-                          {canPoFinancials ? <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-28">Total (₹)</th> : null}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
                         {(Array.isArray(poForView.manpowerDetails) ? poForView.manpowerDetails : []).map((row, i) => {
-                          const rateRow = Array.isArray(poForView.ratePerCategory) ? poForView.ratePerCategory[i] : null;
                           const loaded = loadManpowerDetailRow(row);
-                          const lineTotal = crewSectionTotals([loaded], [rateRow]).lineTotals[0];
                           const duty = loaded.itemType === CREW_ITEM_TENDER
                             ? '—'
                             : (loaded.dutyPattern === DUTY_PATTERN_CUSTOM
@@ -4713,22 +4679,10 @@ const POEntry = () => {
                               <td className="px-3 py-2.5 text-gray-900">{loaded.designation || '–'}</td>
                               <td className="px-3 py-2.5 text-right tabular-nums text-gray-800">{loaded.noOfManpower || '–'}</td>
                               <td className="px-3 py-2.5 text-gray-800">{duty}</td>
-                              {canPoFinancials ? <td className="px-3 py-2.5 text-right tabular-nums text-gray-800">{rateRow?.rate != null && rateRow.rate !== '' ? Number(rateRow.rate).toLocaleString('en-IN') : '–'}</td> : null}
-                              {canPoFinancials ? <td className="px-3 py-2.5 text-right tabular-nums font-medium text-gray-900">{lineTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
                             </tr>
                           );
                         })}
                       </tbody>
-                      {canPoFinancials ? (
-                      <tfoot>
-                        <tr className="bg-slate-50">
-                          <td colSpan={5} className="px-3 py-2.5 text-right text-sm font-semibold text-gray-700">Overall total</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-sm font-semibold text-gray-900">
-                            {crewSectionTotals(poForView.manpowerDetails, poForView.ratePerCategory).overall.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                        </tr>
-                      </tfoot>
-                      ) : null}
                     </table>
                   </div>
                 </PoViewSection>
@@ -4743,6 +4697,7 @@ const POEntry = () => {
                           <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">Description</th>
                           <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-24">Qty</th>
                           <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-36">Rate (₹)</th>
+                          <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-36">Total (₹)</th>
                           {Array.from(
                             {
                               length:
@@ -4769,6 +4724,9 @@ const POEntry = () => {
                             <td className="px-3 py-2.5 text-gray-900">{row.description || row.designation || '–'}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums text-gray-800">{row.qty ?? row.quantity ?? '–'}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums font-medium text-gray-900">{row.rate != null ? Number(row.rate).toLocaleString('en-IN') : '–'}</td>
+                            <td className="px-3 py-2.5 text-right tabular-nums font-medium text-gray-900">
+                              {crewRowTotal(row.qty ?? row.quantity, row.rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
                             {Array.from(
                               {
                                 length:

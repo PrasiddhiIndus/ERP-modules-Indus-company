@@ -43,11 +43,43 @@ describe('Commercial PO Line options', () => {
     expect(resolveBillingVerticalKey({ vertical: 'Manpower' })).toBe('manpower');
   });
 
-  it('hides Manpower/Tender rates from HR while Commercial and Billing keep financial access', () => {
+  it('keeps rate entry in Rate per Category and off the Manpower/Tender details table', async () => {
     expect(canEditPoEntryField({ role: 'executive', team: 'HR' }, PO_ENTRY_FIELD.MANPOWER_DETAILS)).toBe(true);
     expect(canEditPoEntryField({ role: 'executive', team: 'HR' }, PO_ENTRY_FIELD.PO_FINANCIALS)).toBe(false);
     expect(canEditPoEntryField({ role: 'executive', team: 'Commercial' }, PO_ENTRY_FIELD.PO_FINANCIALS)).toBe(true);
     expect(canEditPoEntryField({ role: 'executive', team: 'Billing' }, PO_ENTRY_FIELD.PO_FINANCIALS)).toBe(true);
+
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../src/pages/sales/POEntry.jsx', import.meta.url), 'utf8');
+    const formStart = source.indexOf("key={`mp-tender-detail-${idx}`}");
+    const formTableStart = source.lastIndexOf('<table', formStart);
+    const formEnd = source.indexOf('</table>', formStart);
+    const formTable = source.slice(formTableStart, formEnd);
+    expect(formTable).toContain('Duty pattern');
+    expect(formTable).not.toContain('Rate (₹)');
+    expect(formTable).not.toContain('Total (₹)');
+    expect(formTable).not.toContain('Overall total');
+
+    const viewStart = source.indexOf('title="Manpower/Tender details"');
+    const viewEnd = source.indexOf('</PoViewSection>', viewStart);
+    const viewTable = source.slice(viewStart, viewEnd);
+    expect(viewTable).toContain('Duty pattern');
+    expect(viewTable).not.toContain('Rate (₹)');
+    expect(viewTable).not.toContain('Total (₹)');
+    expect(viewTable).not.toContain('Overall total');
+    const rateStart = source.indexOf('>Rate per Category</label>');
+    const rateTableStart = source.indexOf('<table', rateStart);
+    const rateTableEnd = source.indexOf('</table>', rateTableStart);
+    const rateTable = source.slice(rateTableStart, rateTableEnd);
+    expect(rateTable).toContain('Rate (₹)');
+    expect(rateTable).toContain('Total (₹)');
+    expect(rateTable).toContain('crewRowTotal(r.qty, r.rate)');
+
+    const viewRatesStart = source.indexOf('title="Rates"');
+    const viewRatesEnd = source.indexOf('</PoViewSection>', viewRatesStart);
+    const viewRates = source.slice(viewRatesStart, viewRatesEnd);
+    expect(viewRates).toContain('Total (₹)');
+    expect(viewRates).toContain('crewRowTotal(row.qty ?? row.quantity, row.rate)');
   });
 });
 
