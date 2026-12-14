@@ -73,6 +73,12 @@ import {
   getCommercialPoActorDisplayName,
   PO_APPROVAL_STATUS as APPROVAL_STATUS,
 } from '../../utils/commercialPoApproval';
+import {
+  canContinueCommercialPoDraft,
+  commercialPoListStatusKey,
+  draftSaveHistoryEntry,
+  isCommercialPoDraft,
+} from '../../utils/commercialPoDraft';
 import { createCommercialPoShareLink, viewCommercialPoR2File, downloadCommercialPoR2File } from '../../lib/commercialPoR2';
 import {
   PO_ENTRY_FIELD,
@@ -1363,6 +1369,7 @@ const POEntry = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [listPoBasisFilter, setListPoBasisFilter] = useState('');
+  const [listApprovalFilter, setListApprovalFilter] = useState('');
   const [manpowerBillingTypeFilter, setManpowerBillingTypeFilter] = useState('');
   const [dashboardView, setDashboardView] = useState(() => readCommercialDashboardView(location.state));
   const [showForm, setShowForm] = useState(false);
@@ -1378,6 +1385,7 @@ const POEntry = () => {
   // PO/WO approval workflow (Creator → Commercial Manager → Commercial HOD → Finance).
   const [formWfState, setFormWfState] = useState(null);
   const submitAfterSaveRef = useRef(false);
+  const draftSaveRef = useRef(false);
   const formWfLocked = Boolean(editId && formWfState?.in_workflow && formWfState.status === 'pending');
   const [siteOcSaveConfirmOpen, setSiteOcSaveConfirmOpen] = useState(false);
   const skipSiteOcConfirmRef = useRef(false);
@@ -1641,6 +1649,9 @@ const POEntry = () => {
     } else if (listPoBasisFilter === 'without_po') {
       list = list.filter((p) => resolveBillingPoBasis(p) === PO_BASIS_WITHOUT_PO);
     }
+    if (listApprovalFilter) {
+      list = list.filter((p) => commercialPoListStatusKey(p, poWfStatusMap[p.id]) === listApprovalFilter);
+    }
     if (!searchTerm.trim()) return list;
     const s = searchTerm.toLowerCase();
     return list.filter(
@@ -1649,9 +1660,10 @@ const POEntry = () => {
         p.poWoNumber?.toLowerCase().includes(s) ||
         p.legalName?.toLowerCase().includes(s) ||
         p.locationName?.toLowerCase().includes(s) ||
-        p.siteId?.toLowerCase().includes(s)
+        p.siteId?.toLowerCase().includes(s) ||
+        (isCommercialPoDraft(p, poWfStatusMap[p.id]) && 'draft'.includes(s))
     );
-  }, [commercialPOs, searchTerm, departmentFilter, manpowerBillingTypeFilter, listPoBasisFilter, dashboardView, displayOcNo]);
+  }, [commercialPOs, searchTerm, departmentFilter, manpowerBillingTypeFilter, listPoBasisFilter, listApprovalFilter, poWfStatusMap, dashboardView, displayOcNo]);
 
   const sortedFilteredList = useMemo(() => {
     const dir = sortConfig.direction === 'asc' ? 1 : -1;
@@ -1714,7 +1726,7 @@ const POEntry = () => {
   }, [renewalDueSoonList]);
 
   const [page, setPage] = useState(1);
-  useEffect(() => { setPage(1); }, [searchTerm, departmentFilter, manpowerBillingTypeFilter, listPoBasisFilter, sortConfig]);
+  useEffect(() => { setPage(1); }, [searchTerm, departmentFilter, manpowerBillingTypeFilter, listPoBasisFilter, listApprovalFilter, sortConfig]);
   useEffect(() => {
     if (departmentFilter !== 'Manpower') setManpowerBillingTypeFilter('');
   }, [departmentFilter]);
@@ -1786,6 +1798,10 @@ const POEntry = () => {
   };
 
   const handleOpenEdit = (po) => {
+    if (!canContinueCommercialPoDraft({ po, userId: user?.id, canManagePo: true })) {
+      toast.warning('This draft can be continued by its creator or an authorized user.');
+      return;
+    }
     setEditId(po.id);
     pendingCreateIdRef.current = null;
     const cycles = Array.isArray(po.renewalCycles) ? po.renewalCycles : [];
@@ -2072,11 +2088,21 @@ const POEntry = () => {
     });
   };
 
-  const savePO = async () => {
+  const savePO = async (options = {}) => {
     if (savingPo) return;
+    const asDraft = options?.draft === true || draftSaveRef.current;
+    if (options?.draft === true) draftSaveRef.current = true;
+    if (asDraft) submitAfterSaveRef.current = false;
     if (formWfLocked) {
       submitAfterSaveRef.current = false;
+      draftSaveRef.current = false;
       toast.warning('This PO/WO is waiting for approval and cannot be changed until it is approved or returned.');
+      return;
+    }
+    const draftTarget = editId ? commercialPOs.find((p) => p.id === editId) : null;
+    if (asDraft && draftTarget && !isCommercialPoDraft(draftTarget, formWfState)) {
+      draftSaveRef.current = false;
+      toast.warning('Only a draft can be saved as draft. Use Update for a PO/WO that is already in approval.');
       return;
     }
     if (canGstin && formData.gstin && !validateGSTIN(formData.gstin)) {
@@ -2097,7 +2123,7 @@ const POEntry = () => {
       }
     }
     // Validate GST type (derived from place of supply + SEZ) against state
-    if (canPlaceOfSupply || canBillingAddress) {
+    if (!asDraft && (canPlaceOfSupply || canBillingAddress)) {
       const resolvedGst = resolveGstSupplyTypeFromForm({
         isSez: formData.isSez,
         placeOfSupply: formData.placeOfSupply,
@@ -2159,12 +2185,12 @@ const POEntry = () => {
     }
     const primaryTotalEmpty =
       formData.totalContractValue === '' || formData.totalContractValue == null;
-    if (canPaymentTerms && formData.paymentTerms === CUSTOM_MT_PAYMENT_TERM && !String(formData.customPaymentTerms || '').trim()) {
+    if (!asDraft && canPaymentTerms && formData.paymentTerms === CUSTOM_MT_PAYMENT_TERM && !String(formData.customPaymentTerms || '').trim()) {
       setSaveError('Enter payment terms or choose a preset.');
       toast.warning('Enter payment terms or choose a preset.');
       return;
     }
-    if (canPoFinancials && !isWithoutPo && !trimmedPoWoNumber) {
+    if (!asDraft && canPoFinancials && !isWithoutPo && !trimmedPoWoNumber) {
       const msg = editId
         ? 'Enter PO/WO number in New PO Number (renewal).'
         : priorActivePo
@@ -2174,7 +2200,7 @@ const POEntry = () => {
       toast.warning(msg);
       return;
     }
-    if (canPoFinancials && isWithoutPo && !trimmedPoWoNumber) {
+    if (!asDraft && canPoFinancials && isWithoutPo && !trimmedPoWoNumber) {
       setSaveError('Could not assign dummy PO/WO identifier.');
       toast.warning('Could not assign dummy PO/WO identifier.');
       return;
@@ -2236,7 +2262,9 @@ const POEntry = () => {
     const approvalFields = editId
       ? preservePoApprovalFieldsFromPrevious(prevPo)
       : clearedPoApprovalFields();
-    if (editId && prevPo) {
+    if (asDraft) {
+      historyPrev.push(draftSaveHistoryEntry({ at: nowIso, userId: user?.id, previousHistory: historyPrev }));
+    } else if (editId && prevPo) {
       historyPrev.push({
         at: nowIso,
         summary: 'PO/WO updated',
@@ -2425,13 +2453,14 @@ const POEntry = () => {
     }
     skipSiteOcConfirmRef.current = false;
     setSiteOcSaveConfirmOpen(false);
+    const savingDraft = draftSaveRef.current;
 
     setSavingPo(true);
     try {
       if (editId) {
         await setCommercialPOs((prev) => prev.map((p) => (p.id === editId ? poToSave : p)));
       } else {
-        const supersedeId = priorActivePo?.id;
+        const supersedeId = savingDraft ? null : priorActivePo?.id;
         await setCommercialPOs((prev) => {
           const withoutSelf = (prev || []).filter((p) => String(p.id) !== String(poToSave.id));
           const next = supersedeId
@@ -2454,8 +2483,9 @@ const POEntry = () => {
       setShowForm(false);
       setEditId(null);
       setFormData(initialForm);
-      toast.success(editId ? 'PO/WO updated.' : 'PO/WO saved.');
-      if (submitAfterSaveRef.current) {
+      draftSaveRef.current = false;
+      toast.success(savingDraft ? (editId ? 'Draft updated.' : 'Draft saved.') : editId ? 'PO/WO updated.' : 'PO/WO saved.');
+      if (!savingDraft && submitAfterSaveRef.current) {
         submitAfterSaveRef.current = false;
         try {
           await submitPoWf(poToSave.id);
@@ -2466,6 +2496,7 @@ const POEntry = () => {
       }
     } catch (err) {
       submitAfterSaveRef.current = false;
+      draftSaveRef.current = false;
       const msg = err?.message || 'Could not save PO/WO to the database.';
       setSaveError(msg);
       toast.warning(msg);
@@ -2634,6 +2665,23 @@ const POEntry = () => {
             </select>
           </div>
         ) : null}
+        <div className="shrink-0 w-full sm:w-40">
+          <label htmlFor="sales-po-list-approval-filter" className="sr-only">
+            Approval status
+          </label>
+          <select
+            id="sales-po-list-approval-filter"
+            value={listApprovalFilter}
+            onChange={(e) => setListApprovalFilter(e.target.value)}
+            className="w-full h-full min-h-[42px] py-2.5 px-3 border border-gray-300 rounded-lg text-sm text-gray-900 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+          >
+            <option value="">All statuses</option>
+            <option value="draft">Draft</option>
+            <option value="pending">Pending</option>
+            <option value="approved">Approved</option>
+            <option value="rejected">Rejected</option>
+          </select>
+        </div>
         <div className="shrink-0 w-full sm:w-48">
           <label htmlFor="sales-po-list-po-basis-filter" className="sr-only">
             PO basis
@@ -2779,7 +2827,7 @@ const POEntry = () => {
                           />
                         </td>
                         <td className="hidden lg:table-cell px-1.5 sm:px-2 py-2 text-[10px] sm:text-xs text-gray-700 min-w-0 text-center">
-                          <TextCell value={po.legalName} className="text-center" />
+                          <TextCell value={po.legalName || (isCommercialPoDraft(po, poWfStatusMap[po.id]) ? 'Draft' : '')} className="text-center" />
                         </td>
                         <td className="hidden md:table-cell px-1.5 sm:px-2 py-2 text-[10px] sm:text-xs text-gray-700 min-w-0 text-center">
                           <TextCell value={locationOnly} className="text-center" />
@@ -2869,7 +2917,7 @@ const POEntry = () => {
                               <Eye className="w-4 h-4" />
                             </button>
                             <button type="button" onClick={() => setViewHistoryPoId(po.id)} className="inline-flex items-center justify-center w-6.5 h-6.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-100" title="View History"><History className="w-4 h-4" /></button>
-                            <button type="button" onClick={() => handleOpenEdit(po)} className="inline-flex items-center justify-center w-6.5 h-6.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100" title="Edit"><Pencil className="w-4 h-4" /></button>
+                            <button type="button" onClick={() => handleOpenEdit(po)} className="inline-flex items-center justify-center w-6.5 h-6.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100" title={isCommercialPoDraft(po, poWfStatusMap[po.id]) ? 'Continue draft' : 'Edit'}><Pencil className="w-4 h-4" /></button>
                             <button type="button" onClick={() => deletePO(po.id)} className="inline-flex items-center justify-center w-6.5 h-6.5 rounded-lg border border-red-200 bg-red-50 text-red-600 hover:bg-red-100" title="Delete"><Trash2 className="w-4 h-4" /></button>
                           </div>
                         </td>
@@ -2921,7 +2969,7 @@ const POEntry = () => {
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-[min(96rem,100%)] my-6 sm:my-8 max-h-[90vh] overflow-y-auto border border-gray-200">
             <div className="px-6 py-4 border-b border-gray-200 sticky top-0 bg-white/95 backdrop-blur flex items-center justify-between">
               <div>
-                <h3 className="text-lg font-semibold text-gray-900 leading-tight">{editId ? 'Edit PO/WO' : 'Add PO/WO'}</h3>
+                <h3 className="text-lg font-semibold text-gray-900 leading-tight">{editId ? (isCommercialPoDraft(commercialPOs.find((p) => p.id === editId), formWfState) ? 'Edit draft' : 'Edit PO/WO') : 'Add PO/WO'}</h3>
                 <p className="text-xs text-gray-500 mt-0.5">
                   {poFieldAclLabel
                     ? `Fields available for ${poFieldAclLabel} department.`
@@ -4373,6 +4421,8 @@ const POEntry = () => {
                 onClick={() => {
                   pendingCreateIdRef.current = null;
                   skipSiteOcConfirmRef.current = false;
+                  draftSaveRef.current = false;
+                  submitAfterSaveRef.current = false;
                   setSiteOcSaveConfirmOpen(false);
                   setSaveError('');
                   setShowForm(false);
@@ -4382,9 +4432,19 @@ const POEntry = () => {
               >
                 Cancel
               </button>
+              {(!editId || isCommercialPoDraft(commercialPOs.find((p) => p.id === editId), formWfState)) ? (
               <button
                 type="button"
-                onClick={savePO}
+                onClick={() => savePO({ draft: true })}
+                disabled={savingPo || formWfLocked}
+                className="px-4 py-2 border border-slate-300 bg-white text-slate-800 rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {savingPo ? 'Saving…' : 'Save as Draft'}
+              </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => savePO()}
                 disabled={savingPo || formWfLocked}
                 className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
               >
@@ -4413,6 +4473,7 @@ const POEntry = () => {
                 type="button"
                 onClick={() => {
                   skipSiteOcConfirmRef.current = false;
+                  draftSaveRef.current = false;
                   setSiteOcSaveConfirmOpen(false);
                 }}
                 disabled={savingPo}

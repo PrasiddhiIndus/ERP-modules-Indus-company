@@ -248,7 +248,7 @@ export function SignatureBox({ index, stage, state, poId, action, onAct, busy })
               data-action="sign"
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : action === "submit" ? <Send className="h-3.5 w-3.5" /> : <PenLine className="h-3.5 w-3.5" />}
-              {action === "submit" ? (state?.status === "returned" ? "Sign & resubmit" : "Sign & submit") : "Sign"}
+              {action === "submit" ? (state?.status === "returned" ? "Send for Approval" : "Send for Approval") : "Sign"}
             </button>
             {action === "approve" || action === "finance" ? (
               <button
@@ -420,7 +420,7 @@ export default function PoWoSignaturePanel({ poId, isNew = false, onStateChange,
       ) : null}
       {isNew ? (
         <p className="mx-3 mt-3 text-xs text-slate-600 sm:mx-4">
-          Save the PO/WO, or use <strong>Save &amp; submit for approval</strong>, to send it to the Commercial Manager.
+          Save the PO/WO, or use <strong>Send for Approval</strong>, to send it to the Commercial Manager.
         </p>
       ) : null}
 
@@ -453,7 +453,7 @@ export default function PoWoSignaturePanel({ poId, isNew = false, onStateChange,
             disabled={saving}
             className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
           >
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Save &amp; submit for approval
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Send for Approval
           </button>
         </div>
       ) : null}
@@ -465,7 +465,7 @@ export default function PoWoSignaturePanel({ poId, isNew = false, onStateChange,
           <div className="w-full max-w-md rounded-xl bg-white p-4 shadow-xl">
             <h5 className="text-sm font-semibold text-slate-900">
               {dialog.kind === "submit"
-                ? state?.status === "returned" ? "Resubmit for approval" : "Submit for approval"
+                ? state?.status === "returned" ? "Send for Approval" : "Send for Approval"
                 : dialog.kind === "approve" || dialog.kind === "finance" ? `Sign as ${poWfStageLabel(dialog.slot)}` : "Return with remarks"}
             </h5>
             {dialog.kind !== "return" ? <MySignaturePreview /> : null}
@@ -525,7 +525,7 @@ export default function PoWoSignaturePanel({ poId, isNew = false, onStateChange,
                 className="inline-flex items-center gap-1 rounded-md bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
               >
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                {dialog.kind === "return" ? "Return" : dialog.kind === "submit" ? "Sign & submit" : "Sign"}
+                {dialog.kind === "return" ? "Return" : dialog.kind === "submit" ? "Send for Approval" : "Sign"}
               </button>
             </div>
           </div>

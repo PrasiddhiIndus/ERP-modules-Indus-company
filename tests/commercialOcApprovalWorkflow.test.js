@@ -86,11 +86,12 @@ describe("Add / View PO/WO: signature section", () => {
     expect(panel).toContain("Locked until the previous stage signs");
   });
 
-  it("Save & submit saves first, and a pending PO/WO cannot be saved over", () => {
+  it("Send for Approval saves first, and a pending PO/WO cannot be saved over", () => {
     expect(form).toContain("submitAfterSaveRef.current = true;");
     expect(form).toContain("await submitPoWf(poToSave.id);");
     expect(form).toContain("disabled={savingPo || formWfLocked}");
     expect(form).toContain("formWfState.status === 'pending'");
+    expect(panel).toContain("Send for Approval");
   });
 });
 
