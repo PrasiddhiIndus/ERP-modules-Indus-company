@@ -33,19 +33,6 @@ import {
 import ClientLegalNameAutocomplete from '../../components/commercial/ClientLegalNameAutocomplete';
 import PoClientPincodeFields from '../../components/PoClientPincodeFields';
 import FormDateInput from "../../components/FormDateInput";
-import {
-  COMMERCIAL_PO_LINES,
-  CREW_ITEM_MANPOWER,
-  CREW_ITEM_TENDER,
-  commercialPoDepartmentLabel,
-  commercialPoLineFromOcSegment,
-  crewItemType,
-  crewRowTotal,
-  isFireTenderWithCrewLine,
-  fetchRateRowsFromDetailRows,
-  loadManpowerDetailRow,
-  persistManpowerDetailRows,
-} from '../../utils/poManpowerTenderDetails';
 import FinanceOcDetailsFields, {
   financeOcNote,
   financeOcValues,
@@ -3332,14 +3319,12 @@ const POEntry = () => {
                                 return {
                                   ...p,
                                   vertical: nv,
-                                  withFireTender: isFireTenderWithCrewLine(nv) ? true : p.withFireTender,
-                                  ratePerCategory: syncRateRowsFromDetails(p.ratePerCategory, p.manpowerDetails),
                                   ...(canPoFinancials ? { poWoNumber: d.poWoNumber } : {}),
                                 };
                               });
                             }}
                             className={`${PO_INPUT} text-sm`}
-                            aria-label="Line (Manpower, Training, Fire Tender, or Fire Tender with Crew)"
+                            aria-label="Line (Manpower, Training, or Fire Tender)"
                           >
                             {VERTICALS.map((v) => (
                               <option key={v} value={v}>
@@ -3382,7 +3367,7 @@ const POEntry = () => {
                               }));
                             }}
                             className={`${PO_INPUT} text-sm`}
-                            aria-label="Manpower, Training, Fire Tender, or Fire Tender with Crew"
+                            aria-label="Manpower, Training, or Fire Tender"
                           >
                             {VERTICALS.map((line) => (
                               <option key={line} value={line}>

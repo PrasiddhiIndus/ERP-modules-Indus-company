@@ -225,7 +225,7 @@ RETURNS boolean
 LANGUAGE sql
 IMMUTABLE
 AS $$
-  SELECT lower(btrim(COALESCE(p_vertical, 'manp'))) IN ('', 'manp', 'manpower', 'bill', 'training', 'trng', 'fire tender', 'ft', 'fire tender with crew', 'firetenderwithcrew');
+  SELECT lower(btrim(COALESCE(p_vertical, 'manp'))) IN ('', 'manp', 'manpower', 'bill', 'training', 'trng', 'fire tender', 'ft');
 $$;
 
 CREATE OR REPLACE FUNCTION public.cm_po_wf_go_live()
@@ -584,7 +584,7 @@ BEGIN
   IF NOT v_has THEN
     -- Existing PO/WOs are never moved into the workflow.
     IF NOT public.cm_po_wf_is_mt_vertical(v_po.vertical) THEN
-      RAISE EXCEPTION 'Only Manpower / Training / Fire Tender / Fire Tender with Crew PO/WOs use this approval workflow.' USING ERRCODE = 'P0001';
+      RAISE EXCEPTION 'Only Manpower / Training / Fire Tender PO/WOs use this approval workflow.' USING ERRCODE = 'P0001';
     END IF;
     IF v_go_live IS NULL OR v_po.created_at < v_go_live THEN
       RAISE EXCEPTION 'This PO/WO was created before the approval workflow went live and keeps its existing status.'
