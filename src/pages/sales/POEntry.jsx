@@ -52,7 +52,7 @@ import {
 import { listPoWfStatus, poWfErrorMessage, submitPoWf } from './poWorkflow/poWfApi';
 
 import {
-  deriveBillToShipToPinSameFromPo,
+  deriveBillToShipToPinSameForPoEntry,
   normalizePoPincode,
   shipToPincodeForPoSave,
 } from '../../utils/poPincodeFields';
@@ -286,7 +286,7 @@ function PoViewDocumentList({ title, files }) {
   );
 }
 
-const VERTICALS = ['Manpower', 'Training', 'Fire Tender'];
+const VERTICALS = COMMERCIAL_PO_LINES;
 const DUTY_PATTERN_CUSTOM = 'Custom';
 const DUTY_PATTERN_OPTIONS = [
   '8 hr -30/31',
@@ -331,6 +331,7 @@ const emptyManpowerDetailRow = () => ({
   noOfManpower: '',
   dutyPattern: '',
   customDutyPattern: '',
+  itemType: CREW_ITEM_MANPOWER,
 });
 const emptyRateCategoryRow = () => ({
   description: '',
@@ -370,26 +371,9 @@ function readRateEscalationField(row, index) {
   return '';
 }
 
-/** Align Rate per Category rows to Manpower details: Description ← Designation, Qty ← No. of manpower. */
-function applyManpowerRowToRateRow(rateRow, mpRow) {
-  const base = rateRow && typeof rateRow === 'object' ? rateRow : emptyRateCategoryRow();
-  return {
-    ...base,
-    description: String(mpRow?.designation ?? ''),
-    qty: String(mpRow?.noOfManpower ?? '').replace(/\D/g, ''),
-  };
-}
-
-function syncRateRowFromManpowerAtIndex(ratePerCategory, manpowerDetails, idx) {
-  const rates = Array.isArray(ratePerCategory) ? [...ratePerCategory] : [];
-  const mp = Array.isArray(manpowerDetails) ? manpowerDetails : [];
-  while (rates.length < mp.length) {
-    rates.push(emptyRateCategoryRow());
-  }
-  if (idx >= 0 && idx < mp.length) {
-    rates[idx] = applyManpowerRowToRateRow(rates[idx], mp[idx]);
-  }
-  return rates.length ? rates : [emptyRateCategoryRow()];
+/** Fetch Rate per Category Description and Qty from Manpower or Manpower/Tender details. Other rate fields stay editable. */
+function syncRateRowsFromDetails(ratePerCategory, manpowerDetails) {
+  return fetchRateRowsFromDetailRows(ratePerCategory, manpowerDetails, emptyRateCategoryRow);
 }
 const BILLING_TYPES = ['Per Day', 'Monthly', 'Lump Sum', 'Custom Calculator'];
 const MANPOWER_BILLING_TYPE_FILTERS = [
@@ -744,26 +728,14 @@ function mtVerticalFromOcSegment(seg) {
   const x = String(seg || '').trim();
   if (x === 'MANP' || x === 'BILL' || x === 'Manpower') return 'Manpower';
   if (x === 'TRNG' || x === 'Training') return 'Training';
-  if (x === 'FT' || x === 'Fire Tender' || x === 'FireTender') return 'Fire Tender';
+  const fromSegment = commercialPoLineFromOcSegment(x);
+  if (fromSegment) return fromSegment;
   return 'Manpower';
 }
 
 /** Department filter label — matches VERTICALS; OC may use Manpower/Training/Fire Tender or legacy MANP/BILL */
 function poDepartmentLabel(p) {
-  const vRaw = String(p?.vertical || '').trim();
-  if (vRaw === 'MANP' || vRaw === 'BILL') return 'Manpower';
-  if (vRaw === 'Manpower' || vRaw === 'Training' || vRaw === 'Fire Tender') return vRaw;
-  const oc = String(p?.ocNumber || '').trim();
-  if (oc.startsWith('IFSPL-')) {
-    const seg = oc.split('-')[1];
-    if (seg) {
-      if (seg === 'MANP' || seg === 'BILL') return 'Manpower';
-      if (seg === 'Manpower' || seg === 'Training' || seg === 'Fire Tender' || seg === 'FT') {
-        return mtVerticalFromOcSegment(seg);
-      }
-    }
-  }
-  return vRaw;
+  return commercialPoDepartmentLabel(p);
 }
 
 function dateTimeValue(value) {
@@ -1853,28 +1825,29 @@ const POEntry = () => {
       newCycleTotalContractValue: '',
       totalContractMonth: po.totalContractMonth ?? po.total_contract_month ?? '',
       vendorCode: po.vendorCode || po.vendor_code || '',
-      ratePerCategory: Array.isArray(po.ratePerCategory) && po.ratePerCategory.length
-        ? po.ratePerCategory.map((r) => ({
-            description: r.description || r.designation || '',
-            hsnSac: r.hsnSac ?? r.hsn_sac ?? r.sacHsn ?? r.sac_hsn ?? '',
-            materialCode: r.materialCode ?? r.material_code ?? '',
-            qty: r.qty ?? r.quantity ?? r.poQty ?? r.po_qty ?? '',
-            rate: r.rate ?? '',
-            penalty: r.penalty ?? r.category_penalty ?? '',
-            rateEscalation1: readRateEscalationField(r, 1),
-            rateEscalation2: readRateEscalationField(r, 2),
-            rateEscalation3: readRateEscalationField(r, 3),
-            rateEscalation4: readRateEscalationField(r, 4),
-          }))
-        : [emptyRateCategoryRow()],
-      manpowerDetails: Array.isArray(po.manpowerDetails) && po.manpowerDetails.length
-        ? po.manpowerDetails.map((row) => ({
-            designation: row.designation || '',
-            noOfManpower: row.noOfManpower ?? row.no_of_manpower ?? '',
-            dutyPattern: row.dutyPattern || row.duty_pattern || '',
-            customDutyPattern: row.customDutyPattern || row.custom_duty_pattern || '',
-          }))
-        : [emptyManpowerDetailRow()],
+      ...(() => {
+        const manpowerDetails = Array.isArray(po.manpowerDetails) && po.manpowerDetails.length
+          ? po.manpowerDetails.map((row) => loadManpowerDetailRow(row))
+          : [emptyManpowerDetailRow()];
+        const savedRates = Array.isArray(po.ratePerCategory) && po.ratePerCategory.length
+          ? po.ratePerCategory.map((r) => ({
+              description: r.description || r.designation || '',
+              hsnSac: r.hsnSac ?? r.hsn_sac ?? r.sacHsn ?? r.sac_hsn ?? '',
+              materialCode: r.materialCode ?? r.material_code ?? '',
+              qty: r.qty ?? r.quantity ?? r.poQty ?? r.po_qty ?? '',
+              rate: r.rate ?? '',
+              penalty: r.penalty ?? r.category_penalty ?? '',
+              rateEscalation1: readRateEscalationField(r, 1),
+              rateEscalation2: readRateEscalationField(r, 2),
+              rateEscalation3: readRateEscalationField(r, 3),
+              rateEscalation4: readRateEscalationField(r, 4),
+            }))
+          : [emptyRateCategoryRow()];
+        return {
+          manpowerDetails,
+          ratePerCategory: syncRateRowsFromDetails(savedRates, manpowerDetails),
+        };
+      })(),
       totalContractValue: po.totalContractValue ?? '', sacCode: po.sacCode || DEFAULT_SAC, hsnCode: po.hsnCode || '',
       serviceDescription: po.serviceDescription || '', startDate: po.startDate || '',
       actualMobilizationDate: po.actualMobilizationDate || po.actual_mobilization_date || '',
@@ -1892,7 +1865,7 @@ const POEntry = () => {
       ),
       pincode: normalizePoPincode(po.pincode),
       shipToPincode: normalizePoPincode(po.shipToPincode ?? po.ship_to_pincode),
-      billToShipToPinSame: deriveBillToShipToPinSameFromPo(po),
+      billToShipToPinSame: deriveBillToShipToPinSameForPoEntry(po),
       materialCodeRequired: !!po.materialCodeRequired,
       ...(() => {
         const duty = resolveDutyPatternForForm(
@@ -1926,7 +1899,7 @@ const POEntry = () => {
           monthlyValueManual: false,
         };
       })(),
-      withFireTender: !!(po.withFireTender ?? po.with_fire_tender),
+      withFireTender: isFireTenderWithCrewLine(verticalResolved) || !!(po.withFireTender ?? po.with_fire_tender),
       poCopyFiles: Array.isArray(po.poCopyFiles || po.po_copy_files)
         ? (po.poCopyFiles || po.po_copy_files).map((f, i) => ({
             key: f.key || f.path || `po-copy-${i}-${f.name || ''}`,
@@ -1998,7 +1971,11 @@ const POEntry = () => {
       ratePerCategory: [...prev.ratePerCategory, emptyRateCategoryRow()],
     }));
   const updateRateRow = (idx, field, value) =>
-    setFormData((prev) => ({ ...prev, ratePerCategory: prev.ratePerCategory.map((r, i) => (i === idx ? { ...r, [field]: value } : r)) }));
+    setFormData((prev) => {
+      const rates = Array.isArray(prev.ratePerCategory) ? [...prev.ratePerCategory] : [];
+      while (rates.length <= idx) rates.push(emptyRateCategoryRow());
+      return { ...prev, ratePerCategory: rates.map((r, i) => (i === idx ? { ...r, [field]: value } : r)) };
+    });
   const removeRateRow = (idx) => {
     if (formData.ratePerCategory.length <= 1) return;
     setFormData((prev) => ({ ...prev, ratePerCategory: prev.ratePerCategory.filter((_, i) => i !== idx) }));
@@ -2006,14 +1983,10 @@ const POEntry = () => {
   const addManpowerDetailRow = () =>
     setFormData((prev) => {
       const nextManpower = [...(prev.manpowerDetails || []), emptyManpowerDetailRow()];
-      const rates = Array.isArray(prev.ratePerCategory) ? [...prev.ratePerCategory] : [];
-      while (rates.length < nextManpower.length) {
-        rates.push(emptyRateCategoryRow());
-      }
       return {
         ...prev,
         manpowerDetails: nextManpower,
-        ratePerCategory: rates,
+        ratePerCategory: syncRateRowsFromDetails(prev.ratePerCategory, nextManpower),
       };
     });
   const updateManpowerDetailRow = (idx, field, value) =>
@@ -2023,6 +1996,9 @@ const POEntry = () => {
           ? {
               ...row,
               [field]: value,
+              ...(field === 'itemType' && value === CREW_ITEM_TENDER
+                ? { dutyPattern: '', customDutyPattern: '' }
+                : {}),
               ...(field === 'dutyPattern' && value !== DUTY_PATTERN_CUSTOM
                 ? { customDutyPattern: '' }
                 : {}),
@@ -2030,15 +2006,11 @@ const POEntry = () => {
           : row
       );
       const next =
-        field === 'designation' || field === 'noOfManpower'
+        field === 'designation' || field === 'noOfManpower' || field === 'itemType'
           ? {
               ...prev,
               manpowerDetails: nextManpower,
-              ratePerCategory: syncRateRowFromManpowerAtIndex(
-                prev.ratePerCategory,
-                nextManpower,
-                idx
-              ),
+              ratePerCategory: syncRateRowsFromDetails(prev.ratePerCategory, nextManpower),
             }
           : { ...prev, manpowerDetails: nextManpower };
       return next;
@@ -2377,19 +2349,11 @@ const POEntry = () => {
       relieverScope: normalizeRelieverScopeValue(formData.relieverScope) || null,
       accommodationScope: normalizeAccommodationTransportScopeValue(formData.accommodationScope) || null,
       transportationScope: normalizeAccommodationTransportScopeValue(formData.transportationScope) || null,
-      manpowerDetails: (formData.manpowerDetails || [])
-        .map((row) => ({
-          designation: String(row.designation || '').trim(),
-          noOfManpower: String(row.noOfManpower || '').replace(/\D/g, '').trim(),
-          dutyPattern: String(row.dutyPattern || '').trim(),
-          customDutyPattern:
-            row.dutyPattern === DUTY_PATTERN_CUSTOM
-              ? String(row.customDutyPattern || '').trim()
-              : '',
-        }))
-        .filter((row) => row.designation || row.noOfManpower || row.dutyPattern || row.customDutyPattern),
+      manpowerDetails: persistManpowerDetailRows(formData.manpowerDetails, {
+        crewLine: isFireTenderWithCrewLine(formData.vertical),
+      }),
       monthlyValue: Number.isFinite(monthlyValueNum) ? monthlyValueNum : null,
-      withFireTender: !!formData.withFireTender,
+      withFireTender: isFireTenderWithCrewLine(formData.vertical) || !!formData.withFireTender,
       poCopyFiles: fileMetaForPersist(formData.poCopyFiles),
       scopeOfWorkFiles: fileMetaForPersist(formData.scopeOfWorkFiles),
       penaltyClauseFiles: fileMetaForPersist(formData.penaltyClauseFiles),
@@ -3397,6 +3361,8 @@ const POEntry = () => {
                               setFormData((p) => ({
                                 ...p,
                                 vertical: line,
+                                withFireTender: isFireTenderWithCrewLine(line) ? true : p.withFireTender,
+                                ratePerCategory: syncRateRowsFromDetails(p.ratePerCategory, p.manpowerDetails),
                                 vendorCodeDigits: p.vendorCodeDigits,
                               }));
                             }}
@@ -3844,11 +3810,122 @@ const POEntry = () => {
                 {canManpowerDetails ? (
                 <div className="mt-4">
                   <div className="flex justify-between items-center mb-2">
-                    <h4 className="text-sm font-semibold text-gray-900">4. Manpower details</h4>
+                    <h4 className="text-sm font-semibold text-gray-900">
+                      {isFireTenderWithCrewLine(formData.vertical) ? '4. Manpower/Tender details' : '4. Manpower details'}
+                    </h4>
                     <button type="button" onClick={addManpowerDetailRow} className="text-sm text-blue-600 hover:underline">
                       + Add row
                     </button>
                   </div>
+                  {isFireTenderWithCrewLine(formData.vertical) ? (
+                  <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+                    <table className="min-w-[40rem] w-full table-fixed border-collapse">
+                      <colgroup>
+                        <col className="w-[18%]" />
+                        <col className="w-[32%]" />
+                        <col className="w-[14%]" />
+                        <col className="w-[30%]" />
+                        <col className="w-[6%]" />
+                      </colgroup>
+                      <thead className="bg-gray-50">
+                        <tr>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Item</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Description</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Qty</th>
+                          <th className="px-3 py-2 text-left text-xs font-medium text-gray-500">Duty pattern</th>
+                          <th className="w-10" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200">
+                        {(formData.manpowerDetails?.length
+                          ? formData.manpowerDetails
+                          : [emptyManpowerDetailRow()]
+                        ).map((row, idx) => {
+                          const isTender = crewItemType(row) === CREW_ITEM_TENDER;
+                          return (
+                          <tr key={`mp-tender-detail-${idx}`}>
+                            <td className="px-3 py-2">
+                              <select
+                                value={crewItemType(row)}
+                                onChange={(e) => updateManpowerDetailRow(idx, 'itemType', e.target.value)}
+                                className="border border-gray-300 rounded px-2 py-1 w-full bg-white"
+                                aria-label={`Item type for row ${idx + 1}`}
+                              >
+                                <option value={CREW_ITEM_MANPOWER}>Manpower</option>
+                                <option value={CREW_ITEM_TENDER}>Fire Tender</option>
+                              </select>
+                            </td>
+                            <td className="px-3 py-2">
+                              <input
+                                type="text"
+                                value={row.designation || ''}
+                                onChange={(e) => updateManpowerDetailRow(idx, 'designation', e.target.value)}
+                                className="border border-gray-300 rounded px-2 py-1 w-full"
+                                placeholder={isTender ? 'Fire tender description' : 'Designation'}
+                              />
+                            </td>
+                            <td className="px-3 py-2">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                value={row.noOfManpower || ''}
+                                onChange={(e) =>
+                                  updateManpowerDetailRow(
+                                    idx,
+                                    'noOfManpower',
+                                    String(e.target.value || '').replace(/\D/g, '')
+                                  )
+                                }
+                                className={PO_TABLE_NUM}
+                                placeholder="Qty"
+                              />
+                            </td>
+                            <td className="px-3 py-2">
+                              {isTender ? (
+                                <span className="text-sm text-gray-400">—</span>
+                              ) : (
+                                <>
+                                  <select
+                                    value={row.dutyPattern || ''}
+                                    onChange={(e) => updateManpowerDetailRow(idx, 'dutyPattern', e.target.value)}
+                                    className="border border-gray-300 rounded px-2 py-1 w-full bg-white"
+                                  >
+                                    <option value="">Select duty pattern</option>
+                                    {DUTY_PATTERN_OPTIONS.map((opt) => (
+                                      <option key={opt} value={opt}>{opt}</option>
+                                    ))}
+                                  </select>
+                                  {row.dutyPattern === DUTY_PATTERN_CUSTOM ? (
+                                    <input
+                                      type="text"
+                                      value={row.customDutyPattern || ''}
+                                      onChange={(e) =>
+                                        updateManpowerDetailRow(idx, 'customDutyPattern', e.target.value)
+                                      }
+                                      className="mt-1 border border-gray-300 rounded px-2 py-1 w-full"
+                                      placeholder="Custom duty pattern"
+                                    />
+                                  ) : null}
+                                </>
+                              )}
+                            </td>
+                            <td className="px-2 py-1">
+                              <button
+                                type="button"
+                                onClick={() => removeManpowerDetailRow(idx)}
+                                className="text-red-600 hover:bg-red-50 rounded p-1"
+                              >
+                                ×
+                              </button>
+                            </td>
+                          </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  ) : (
                   <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
                     <table className="min-w-[36rem] w-full table-fixed border-collapse">
                       <colgroup>
@@ -3934,6 +4011,7 @@ const POEntry = () => {
                       </tbody>
                     </table>
                   </div>
+                  )}
                 </div>
                 ) : null}
                 {(canRelieverScope || canAccommodationScope || canTransportationScope) ? (
@@ -4038,7 +4116,7 @@ const POEntry = () => {
                   <table
                     className="w-full table-fixed border-collapse"
                     style={{
-                      minWidth: `${52 + visibleRateEscalationCount * 12 + (isLumpSumPenaltyMode ? 9 : 0)}rem`,
+                      minWidth: `${60 + visibleRateEscalationCount * 12 + (isLumpSumPenaltyMode ? 9 : 0)}rem`,
                     }}
                   >
                     <colgroup>
@@ -4046,6 +4124,7 @@ const POEntry = () => {
                       <col className="w-[7.5rem]" />
                       <col className="w-[5.5rem]" />
                       <col className="w-[7.5rem]" />
+                      <col className="w-[8.5rem]" />
                       {Array.from({ length: visibleRateEscalationCount }, (_, i) => (
                         <col key={`esc-col-${i + 1}`} className="w-[12rem]" />
                       ))}
@@ -4060,6 +4139,7 @@ const POEntry = () => {
                         </th>
                         <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 whitespace-nowrap">Qty</th>
                         <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 whitespace-nowrap">Rate (₹)</th>
+                        <th className="px-3 py-2 text-right text-xs font-medium text-gray-500 whitespace-nowrap">Total (₹)</th>
                         {Array.from({ length: visibleRateEscalationCount }, (_, i) => (
                           <th key={`esc-h-${i + 1}`} className="px-3 py-2 text-left text-xs font-medium text-gray-500 whitespace-nowrap">
                             Rate Escalation {i + 1} (₹)
@@ -4114,6 +4194,9 @@ const POEntry = () => {
                               className={PO_TABLE_RATE}
                               min="0"
                             />
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-sm font-medium text-gray-900">
+                            {crewRowTotal(r.qty, r.rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
                           {Array.from({ length: visibleRateEscalationCount }, (_, i) => {
                             const field = `rateEscalation${i + 1}`;
@@ -4555,6 +4638,41 @@ const POEntry = () => {
               </PoViewSection>
               ) : null}
 
+              {canManpowerDetails && isFireTenderWithCrewLine(poDepartmentLabel(poForView)) ? (
+                <PoViewSection title="Manpower/Tender details">
+                  <div className="overflow-x-auto rounded-lg border border-gray-200">
+                    <table className="min-w-full bg-white text-sm">
+                      <thead className="bg-slate-50">
+                        <tr>
+                          <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">Item</th>
+                          <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">Description</th>
+                          <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-20">Qty</th>
+                          <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">Duty pattern</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {(Array.isArray(poForView.manpowerDetails) ? poForView.manpowerDetails : []).map((row, i) => {
+                          const loaded = loadManpowerDetailRow(row);
+                          const duty = loaded.itemType === CREW_ITEM_TENDER
+                            ? '—'
+                            : (loaded.dutyPattern === DUTY_PATTERN_CUSTOM
+                              ? (loaded.customDutyPattern || 'Custom')
+                              : (loaded.dutyPattern || '–'));
+                          return (
+                            <tr key={`view-crew-${i}`} className="hover:bg-slate-50/80">
+                              <td className="px-3 py-2.5 text-gray-900">{loaded.itemType === CREW_ITEM_TENDER ? 'Fire Tender' : 'Manpower'}</td>
+                              <td className="px-3 py-2.5 text-gray-900">{loaded.designation || '–'}</td>
+                              <td className="px-3 py-2.5 text-right tabular-nums text-gray-800">{loaded.noOfManpower || '–'}</td>
+                              <td className="px-3 py-2.5 text-gray-800">{duty}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </PoViewSection>
+              ) : null}
+
               {canPoFinancials && Array.isArray(poForView.ratePerCategory) && poForView.ratePerCategory.length > 0 ? (
                 <PoViewSection title="Rates">
                   <div className="overflow-x-auto rounded-lg border border-gray-200">
@@ -4564,6 +4682,7 @@ const POEntry = () => {
                           <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">Description</th>
                           <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-24">Qty</th>
                           <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-36">Rate (₹)</th>
+                          <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-36">Total (₹)</th>
                           {Array.from(
                             {
                               length:
@@ -4590,6 +4709,9 @@ const POEntry = () => {
                             <td className="px-3 py-2.5 text-gray-900">{row.description || row.designation || '–'}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums text-gray-800">{row.qty ?? row.quantity ?? '–'}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums font-medium text-gray-900">{row.rate != null ? Number(row.rate).toLocaleString('en-IN') : '–'}</td>
+                            <td className="px-3 py-2.5 text-right tabular-nums font-medium text-gray-900">
+                              {crewRowTotal(row.qty ?? row.quantity, row.rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
                             {Array.from(
                               {
                                 length:
@@ -4740,6 +4862,8 @@ const POEntry = () => {
                 </PoViewSection>
               ) : null}
 
+              {canPoFinancials ? (
+              <>
               <PoViewSection title="Rates (current)">
                 {Array.isArray(poForHistory.ratePerCategory) && poForHistory.ratePerCategory.length > 0 ? (
                   <div className="overflow-x-auto rounded-lg border border-gray-200">
@@ -4884,6 +5008,8 @@ const POEntry = () => {
                   </div>
                 )}
               </PoViewSection>
+              </>
+              ) : null}
 
               <PoViewSection title="PO update log">
                 <ul className="text-sm text-gray-700 space-y-2">

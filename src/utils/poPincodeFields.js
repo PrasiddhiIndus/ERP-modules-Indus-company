@@ -11,6 +11,18 @@ export function deriveBillToShipToPinSameFromPo(po) {
   return ship === bill;
 }
 
+/**
+ * Add/Edit PO/WO: treat a distinct ship-to address as "not the same", even when
+ * the ship-to pincode was left blank. Invoice preview keeps the pin-only rule.
+ */
+export function deriveBillToShipToPinSameForPoEntry(po) {
+  if (!deriveBillToShipToPinSameFromPo(po)) return false;
+  const billAddr = String(po?.billingAddress ?? po?.billing_address ?? '').trim().toLowerCase();
+  const shipAddr = String(po?.shippingAddress ?? po?.shipping_address ?? '').trim().toLowerCase();
+  if (shipAddr && shipAddr !== billAddr) return false;
+  return true;
+}
+
 /** Persist ship-to pin only when user unchecked "same as bill-to". */
 export function shipToPincodeForPoSave(formData) {
   if (formData?.billToShipToPinSame !== false) return null;
