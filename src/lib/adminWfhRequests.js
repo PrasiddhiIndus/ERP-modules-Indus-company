@@ -10,8 +10,15 @@ import { fetchApiWithAuth } from "./apiBase";
 import {
   EMPLOYEE_MASTER_TABLE,
   normalizeAttendanceEmpCode,
+  normalizeDbDate,
 } from "./attendanceDaily";
 import { fetchEmployeeKeysMatchingDepartments } from "./employeeMasterDepartments";
+import { fetchNationalPublicHolidayDatesInRange } from "./nationalPublicHolidays";
+import {
+  computeWfhAppliedDays as computeWfhAppliedDaysShared,
+  wfhDayPortion,
+} from "../../shared/wfhAppliedDays.mjs";
+import { isWeeklyOffDay } from "./attendanceRules";
 
 export const INDUS_ONE_SCHEMA = "indus_one";
 const WFH_TABLE = "wfh_requests";
@@ -151,11 +158,90 @@ export function formatWfhDateRange(fromDate, toDate) {
   return `${a} – ${b}`;
 }
 
-export function wfhDaysLabel(row) {
-  const n = Number(row?.days);
-  if (Number.isFinite(n) && n > 0 && n < 1) return 0.5;
-  if (Number.isFinite(n) && n > 0) return n;
-  return 1;
+/** True when WFH `days` column is a half-day portion (authoritative Indus One field). */
+export function isHalfDayWfhRequest(row) {
+  return wfhDayPortion(row?.days) < 1;
+}
+
+/**
+ * Applied WFH days for ERP inbox display.
+ *
+ * Indus One stores `wfh_requests.days` as a *per-date portion* (0.5 half-day or 1.0
+ * full-day), not the total applied span. Applied days = eligible working dates in
+ * [from_date, to_date] excluding Employee Master weekly offs (default Sun / 3rd Sat)
+ * and configured NH/PH, each at that portion. Half-day is always 0.5.
+ *
+ * Legacy rows may store a calendar span in `days` (≥2); that value is never used as
+ * a multiplier — only 0.5 vs 1.0 portions are applied.
+ *
+ * @param {{ from_date?: string, to_date?: string, days?: number|string|null, employee_code?: string }} row
+ * @param {{
+ *   holidayDates?: Set<string>|string[]|null,
+ *   department?: string|null,
+ *   employeeCode?: string|null,
+ *   weeklyOffPattern?: 'sun_3rd_sat'|'sun_only'|'third_sat_only'|'none',
+ *   applyHolidays?: boolean,
+ * }} [options]
+ */
+export function computeWfhAppliedDays(row, options = {}) {
+  const employeeCode =
+    options.employeeCode || normalizeAttendanceEmpCode(row?.employee_code) || null;
+  const department = options.department ?? null;
+  const holidayDates = options.holidayDates ?? null;
+  const applyHolidays = options.applyHolidays !== false;
+
+  // Prefer Rules Console / Employee Master weekly-off when we have an employee context.
+  if (employeeCode || department) {
+    return computeWfhAppliedDaysShared(row, {
+      holidayDates,
+      applyHolidays,
+      isNonWorkingDate: (iso) => {
+        if (isWeeklyOffDay(iso, { employeeCode, department })) return true;
+        if (!applyHolidays || !holidayDates) return false;
+        if (holidayDates instanceof Set) return holidayDates.has(iso);
+        if (Array.isArray(holidayDates)) {
+          return holidayDates.map(normalizeDbDate).includes(iso);
+        }
+        return false;
+      },
+    });
+  }
+
+  return computeWfhAppliedDaysShared(row, {
+    holidayDates,
+    weeklyOffPattern: options.weeklyOffPattern || "sun_3rd_sat",
+    applyHolidays,
+  });
+}
+
+/** @deprecated Use computeWfhAppliedDays — kept for callers expecting the old name. */
+export function wfhDaysLabel(row, options = {}) {
+  return computeWfhAppliedDays(row, options);
+}
+
+/**
+ * Prefer a stored approver display name; otherwise resolve Employee Master by code.
+ * Never returns a bare employee code.
+ */
+export function resolveWfhApproverName(row, employeeByCode = {}) {
+  const stored = String(row?.approver_name || "").trim();
+  if (stored && !/^\d+$/.test(stored)) return stored;
+
+  const codes = [
+    row?.approver_employee_code,
+    row?.l1_action_by_code,
+    row?.l1_manager_code,
+    // Last resort: if approver_name was mistakenly a numeric code
+    /^\d+$/.test(stored) ? stored : null,
+  ];
+  for (const raw of codes) {
+    const code = normalizeAttendanceEmpCode(raw);
+    if (!code) continue;
+    const emp = employeeByCode[code];
+    const name = String(emp?.full_name || "").trim();
+    if (name) return name;
+  }
+  return null;
 }
 
 function inboxDisplayStatus(row) {
@@ -176,7 +262,13 @@ function rowMatchesDateRange(row, fromDate, toDate) {
   return true;
 }
 
-function normalizeWfhRows(rows, employeeByMasterId, employeeByUserId, employeeByCode) {
+function normalizeWfhRows(
+  rows,
+  employeeByMasterId,
+  employeeByUserId,
+  employeeByCode,
+  holidayDates = null
+) {
   return (rows || []).map((row) => {
     const byMaster = row.employee_master_id != null ? employeeByMasterId[row.employee_master_id] : null;
     const byUser = row.user_id ? employeeByUserId[row.user_id] : null;
@@ -187,10 +279,8 @@ function normalizeWfhRows(rows, employeeByMasterId, employeeByUserId, employeeBy
       normalizeAttendanceEmpCode(row.employee_code || employee?.employee_code) || null;
     const status = inboxDisplayStatus(row);
     const decidedAt = row.l1_decided_at || row.decided_at || null;
-    const approver =
-      String(row.approver_name || "").trim() ||
-      String(row.l1_manager_code || "").trim() ||
-      null;
+    const approver = resolveWfhApproverName(row, employeeByCode);
+    const portion = wfhDayPortion(row.days);
     return {
       ...row,
       status,
@@ -202,7 +292,14 @@ function normalizeWfhRows(rows, employeeByMasterId, employeeByUserId, employeeBy
             ? { full_name: row.employee_name, employee_code: empCode, department: null }
             : null)
       ),
-      days: wfhDaysLabel(row),
+      /** Per-date portion from Indus One (0.5 or 1). */
+      day_portion: portion,
+      /** Total applied WFH days for display (eligible working days × portion). */
+      days: computeWfhAppliedDays(row, {
+        holidayDates,
+        employeeCode: empCode,
+        department: employee?.department ?? null,
+      }),
       decided_at: decidedAt,
       approver_name: approver,
       location_label: String(row.work_location || "").trim() || "—",
@@ -386,14 +483,42 @@ export async function fetchWfhRequests(opts = {}) {
   const from = (safePage - 1) * pageSize;
   const pageRows = merged.slice(from, from + pageSize);
 
+  const approverCodes = pageRows.flatMap((r) => [
+    r.employee_code,
+    r.l1_manager_code,
+    r.approver_employee_code,
+    r.l1_action_by_code,
+    /^\d+$/.test(String(r.approver_name || "").trim()) ? r.approver_name : null,
+  ]);
+
+  let holidayDates = [];
+  try {
+    const fromDates = pageRows.map((r) => normalizeDbDate(r.from_date)).filter(Boolean);
+    const toDates = pageRows.map((r) => normalizeDbDate(r.to_date)).filter(Boolean);
+    if (fromDates.length && toDates.length) {
+      const rangeFrom = fromDates.reduce((a, b) => (a < b ? a : b));
+      const rangeTo = toDates.reduce((a, b) => (a > b ? a : b));
+      holidayDates = await fetchNationalPublicHolidayDatesInRange(supabase, rangeFrom, rangeTo);
+    }
+  } catch (err) {
+    console.warn("WFH inbox holiday lookup failed; using week-off only:", err?.message || err);
+  }
+  const holidaySet = new Set(holidayDates);
+
   const [employeeByMasterId, employeeByUserId, employeeByCode] = await Promise.all([
     fetchEmployeesByMasterIds(pageRows.map((r) => r.employee_master_id)),
     fetchEmployeesByUserIds(pageRows.map((r) => r.user_id)),
-    fetchEmployeesByCodes(pageRows.map((r) => r.employee_code)),
+    fetchEmployeesByCodes(approverCodes),
   ]);
 
   return {
-    rows: normalizeWfhRows(pageRows, employeeByMasterId, employeeByUserId, employeeByCode),
+    rows: normalizeWfhRows(
+      pageRows,
+      employeeByMasterId,
+      employeeByUserId,
+      employeeByCode,
+      holidaySet
+    ),
     total,
     page: safePage,
     pageSize,

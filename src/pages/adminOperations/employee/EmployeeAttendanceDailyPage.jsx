@@ -116,6 +116,7 @@ import { fetchCompOffAvailableBalance, formatCompOffError } from "../../../lib/c
 import { subscribeLeaveInboxRealtime } from "../../../lib/adminLeaveRequests";
 import { subscribeTourWorkflowRealtime } from "../../../lib/adminTourRequests";
 import { isSupabaseRealtimeEnabled } from "../../../lib/supabaseConfig";
+import { HD_TOOLTIP_HEADING, hdPunchTooltipText, isRegisterHdMark } from "./hdPunchTooltip";
 import {
   collectConfiguredHolidayDates,
   fetchNationalPublicHolidayDatesInRange,
@@ -163,8 +164,17 @@ function bulkMarkLabel(mark) {
 
 /** Portal tooltip so POD comments are not clipped by register overflow cells. */
 function PodCommentHoverTooltip({ comment, markLabel, children }) {
+  return (
+    <RegisterHoverTooltip text={comment} heading={markLabel}>
+      {children}
+    </RegisterHoverTooltip>
+  );
+}
+
+/** Register hover tooltip (portal, so it is not clipped by the grid). Used for POD comments and HD punch times. */
+function RegisterHoverTooltip({ text: rawText, heading, children, dataAttr }) {
   const [tip, setTip] = useState(null);
-  const text = String(comment || "").trim();
+  const text = String(rawText || "").trim();
   if (!text) return children;
 
   return (
@@ -193,6 +203,7 @@ function PodCommentHoverTooltip({ comment, markLabel, children }) {
         ? createPortal(
             <div
               role="tooltip"
+              data-register-tooltip={dataAttr || undefined}
               className="pointer-events-none fixed z-[10050] max-w-[280px] rounded-md border border-gray-700 bg-gray-900 px-2.5 py-2 text-[11px] leading-snug text-white shadow-xl"
               style={{
                 left: tip.left,
@@ -200,8 +211,8 @@ function PodCommentHoverTooltip({ comment, markLabel, children }) {
                 bottom: tip.bottom,
               }}
             >
-              {markLabel ? (
-                <div className="mb-0.5 text-[10px] font-semibold text-gray-300">{markLabel}</div>
+              {heading ? (
+                <div className="mb-0.5 text-[10px] font-semibold text-gray-300">{heading}</div>
               ) : null}
               <div className="whitespace-pre-wrap break-words">{text}</div>
             </div>,
@@ -1972,8 +1983,11 @@ export function EmployeeAttendanceDailyPage() {
           const regularisedTitle = lwpRegularised
             ? `Regularised LWP → ${registerMarkDisplayValue(displayMark) || displayMark || "leave"}`
             : null;
-          const cellHoverTitle =
-            hasComment ? comment : regularisedTitle || combinedTitle || skyBluePunchTitle;
+          // Half Day (HD): actual In / Out punch times in the register tooltip (display only).
+          const hdPunchTip = !hasComment && isRegisterHdMark(value, displayMark) ? hdPunchTooltipText(punchInfo) : "";
+          const cellHoverTitle = hdPunchTip
+            ? undefined
+            : hasComment ? comment : regularisedTitle || combinedTitle || skyBluePunchTitle;
           const cellInner = (
             <div
               style={registerMarkCellInlineStyle(displayMark, markStyleOpts)}
@@ -2030,6 +2044,10 @@ export function EmployeeAttendanceDailyPage() {
                 >
                   {cellInner}
                 </PodCommentHoverTooltip>
+              ) : hdPunchTip ? (
+                <RegisterHoverTooltip text={hdPunchTip} heading={HD_TOOLTIP_HEADING} dataAttr="hd-punch">
+                  {cellInner}
+                </RegisterHoverTooltip>
               ) : (
                 cellInner
               )}

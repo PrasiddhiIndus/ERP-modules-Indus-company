@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { History, Loader2, RefreshCw, Search, ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, Clock } from "lucide-react";
 import OcCreationForm from "../../projects/oc/OcCreationForm";
 import { formatIndianAmount, formatOcDate } from "../../projects/oc/ocModel";
-import { FINANCE_PO_DEPARTMENTS, financePoDepartment } from "./financePoDepartments";
-import { friendlyFinancePoError, listFinancePos } from "./financePoApi";
+import { COMMERCIAL_FINANCE_DEPARTMENT, FINANCE_PO_DEPARTMENTS, financePoDepartment } from "./financePoDepartments";
+import { friendlyFinancePoError, listFinancePosAllDepartments } from "./financePoApi";
 import FinancePoHistoryDrawer from "./FinancePoHistoryDrawer";
+import CommercialOcFinanceReview from "./CommercialOcFinanceReview";
 
 const PAGE_SIZES = [25, 50, 100];
 const OC_STATUS = [
@@ -54,26 +55,47 @@ function SortTh({ id, label, sort, onSort, className = "" }) {
  * Finance → Master PO At Glance: every department's PO At Glance records in one list, read from each
  * department's own tables (no copies), where Finance fills or updates the OC No.
  */
+/** ?department=<key> pre-selects a department; ?open=<id> opens that Commercial PO/WO (bell link). */
+function initialParams() {
+  try {
+    const q = new URLSearchParams(window.location.search);
+    const department = q.get("department") || "";
+    const known = FINANCE_PO_DEPARTMENTS.some((d) => d.key === department);
+    const open = q.get("open") || "";
+    return {
+      dept: known ? department : "all",
+      preview: known && department === COMMERCIAL_FINANCE_DEPARTMENT && open ? { department, id: open } : null,
+    };
+  } catch {
+    return { dept: "all", preview: null };
+  }
+}
+
 export default function MasterPoAtGlance() {
+  const [initial] = useState(initialParams);
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [dept, setDept] = useState("all");
+  const [loadWarning, setLoadWarning] = useState("");
+  const [dept, setDept] = useState(initial.dept);
   const [status, setStatus] = useState("all");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState({ key: "po_date", dir: "desc" });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
-  const [preview, setPreview] = useState(null);
+  const [preview, setPreview] = useState(initial.preview);
   const [historyPo, setHistoryPo] = useState(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setLoadError("");
     try {
-      setRows(await listFinancePos());
+      const result = await listFinancePosAllDepartments();
+      setRows(result.rows);
+      setLoadWarning(result.warning);
     } catch (e) {
       setLoadError(friendlyFinancePoError(e, "Could not load POs."));
+      setLoadWarning("");
       setRows([]);
     } finally {
       setLoading(false);
@@ -100,7 +122,7 @@ export default function MasterPoAtGlance() {
       if (status === "pending" && r.oc_no) return false;
       if (status === "entered" && !r.oc_no) return false;
       if (!q) return true;
-      return [r.po_wo_no, r.oc_no, r.client_name, r.project_description, r.cost_center_tally, financePoDepartment(r.department).label]
+      return [r.po_wo_no, r.oc_no, r.client_name, r.project_description, r.cost_center_tally, r.submitted_by_name, financePoDepartment(r.department).label]
         .some((v) => String(v || "").toLowerCase().includes(q));
     });
     const get = SORTERS[sort.key];
@@ -117,7 +139,8 @@ export default function MasterPoAtGlance() {
 
   const onSort = (key) => setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
   const openPreview = (row) => setPreview({ department: row.department, id: row.id });
-  const openHistory = (row) => setHistoryPo({
+  // Commercial PO/WOs keep their approval history (audit trail) in their own review screen.
+  const openHistory = (row) => row.department === COMMERCIAL_FINANCE_DEPARTMENT ? openPreview(row) : setHistoryPo({
     department: row.department,
     id: row.id,
     po_wo_no: row.po_wo_no,
@@ -128,6 +151,22 @@ export default function MasterPoAtGlance() {
     `rounded-md px-2.5 py-1 text-xs font-medium ${active ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"}`;
 
   const shell = "finance-module -mx-5 -my-5 flex h-[calc(100dvh-3.75rem)] flex-col overflow-hidden bg-slate-50 sm:-mx-8 sm:-my-7";
+
+  if (preview?.department === COMMERCIAL_FINANCE_DEPARTMENT) {
+    return (
+      <div className={shell}>
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+          <CommercialOcFinanceReview
+            poId={preview.id}
+            onBack={() => {
+              setPreview(null);
+              refresh();
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
 
   if (preview) {
     const profile = financePoDepartment(preview.department).profile;
@@ -165,11 +204,14 @@ export default function MasterPoAtGlance() {
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-white px-3 py-2">
         <div className="min-w-0">
           <h1 className="text-base font-semibold leading-tight text-gray-900">Master PO At Glance</h1>
-          <p className="truncate text-[11px] text-gray-500">Open a PO to review it, sign for Finance, and enter the OC Number after the other departments have signed</p>
+          <p className="truncate text-[11px] text-gray-500">Open a PO to review it, sign for Finance, and enter the OC Number (Commercial: OC No., OC No. Date and Cost Center in Tally) after the other stages have signed</p>
         </div>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 px-3 py-2">
+        {loadWarning ? (
+          <p className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800" role="status">{loadWarning}</p>
+        ) : null}
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs">
           {summary.map((c, i) => (
             <span key={c.label} className="inline-flex items-baseline gap-1">

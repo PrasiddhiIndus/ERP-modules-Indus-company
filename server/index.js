@@ -73,6 +73,7 @@ import {
   stageExitEmailAttachment,
 } from './employeeExitEmailApi.js';
 import { notifyOcSignoffAssignees } from './ocSignoffNotifyApi.js';
+import { notifyPoWfMail } from './poWfMailApi.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -2119,6 +2120,23 @@ app.post('/api/projects/oc/signature-file', requireAuth, async (req, res) => {
 app.post('/api/rm/oc/signoff-notify', einvoiceRateLimit, requireAuth, ocSignoffNotifyHandler('rm', '[rm/oc/signoff-notify]'));
 
 app.post('/api/commercial/oc/signoff-notify', einvoiceRateLimit, requireAuth, ocSignoffNotifyHandler('commercial', '[commercial/oc/signoff-notify]'));
+/** Commercial PO/WO approval: email the latest workflow action into the PO/WO's single thread. */
+app.post('/api/commercial/po-wo/notify', einvoiceRateLimit, requireAuth, async (req, res) => {
+  try {
+    const result = await notifyPoWfMail({
+      db: crmInHouseServiceClient(),
+      poId: req.body?.poId,
+      senderMailboxId: req.body?.senderMailboxId,
+      caller: { userId: req.user?.id || null, emails: userEmailsFromRequest(req) },
+    });
+    return res.json(result);
+  } catch (err) {
+    const status = Number(err?.status) || 500;
+    if (status >= 500) console.error('[commercial/po-wo/notify]', err?.message || err);
+    const message = err?.message || 'Could not send the PO/WO approval email.';
+    return res.status(status).json({ error: message, message });
+  }
+});
 app.post('/api/marketing/oc/signoff-notify', einvoiceRateLimit, requireAuth, ocSignoffNotifyHandler('marketing', '[marketing/oc/signoff-notify]'));
 
 /**
@@ -2168,6 +2186,56 @@ app.post('/api/commercial/oc/signature-file', requireAuth, async (req, res) => {
     return res.json({ url });
   } catch (err) {
     console.error('[commercial/oc/signature-file]', err?.message || err);
+    return res.status(500).json({ error: 'Could not open the signature.' });
+  }
+});
+
+/**
+ * Commercial → PO/WO Management: signature image for the approval Signatures section.
+ * Body { poId, slot } → the signature captured when that stage was signed (cm_po_wf_signature_file);
+ * Body { mine: true } → the caller's own saved signature, previewed before they sign (cm_po_wf_my_signature_file).
+ * Both RPCs run as the caller and check Commercial / Finance access; only Indus One signature files of the
+ * signer's own employee code (signature/{employee code}/…) are served. 404 { code: 'NO_SIGNATURE' } otherwise.
+ */
+const PO_WF_SIGNATURE_SLOTS = new Set(['CREATOR', 'COMMERCIAL_MANAGER', 'COMMERCIAL_HOD', 'FINANCE']);
+app.post('/api/commercial/po-wo/signature-file', requireAuth, async (req, res) => {
+  try {
+    const mine = req.body?.mine === true;
+    const poId = String(req.body?.poId || '').trim();
+    const slot = String(req.body?.slot || '').trim().toUpperCase();
+    if (!mine && (!poId || !PO_WF_SIGNATURE_SLOTS.has(slot))) {
+      return res.status(400).json({ error: 'Choose the PO/WO and stage.' });
+    }
+    const jwt = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    const userDb = createClient(getSupabaseUrlForServer(), getSupabaseAnonKeyForServer(), {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: jwt ? { headers: { Authorization: `Bearer ${jwt}` } } : undefined,
+    });
+    const { data, error } = mine
+      ? await userDb.rpc('cm_po_wf_my_signature_file')
+      : await userDb.rpc('cm_po_wf_signature_file', { p_po_id: poId, p_slot: slot });
+    if (error) {
+      const status = String(error.code || '') === '42501' ? 403 : 400;
+      return res.status(status).json({ error: error.message || 'Could not load this signature.' });
+    }
+    const employeeCode = String(data?.employeeCode || '').trim();
+    const objectKey = String(data?.objectKey || '').trim();
+    if (!employeeCode || !objectKey.startsWith(`signature/${employeeCode}/`) || objectKey.includes('..')) {
+      return res.status(404).json({ error: 'No digital signature on file.', code: 'NO_SIGNATURE' });
+    }
+    const url = await getSignedUrl(
+      getR2S3Client(),
+      new GetObjectCommand({
+        Bucket: getR2BucketName(),
+        Key: objectKey,
+        ResponseContentType: data.contentType || 'image/png',
+        ResponseContentDisposition: 'inline',
+      }),
+      { expiresIn: 600 },
+    );
+    return res.json({ url, employeeCode });
+  } catch (err) {
+    console.error('[commercial/po-wo/signature-file]', err?.message || err);
     return res.status(500).json({ error: 'Could not open the signature.' });
   }
 });

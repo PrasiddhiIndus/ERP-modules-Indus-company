@@ -1,11 +1,20 @@
 /**
- * P&L Redesign prototype — calculation model.
+ * P&L screens — calculation model.
  *
- * Pure functions over the prototype's local mock state (S). Ported from the
- * redesign reference so every view (Dashboard, Workspace, Enter Figures, Reports)
- * shares one formula stack. Not used by, and does not change, the live P&L.
+ * Pure functions over the screen state (S), which liveModel.js builds from finance.pnl_* rows.
+ * Every view (Dashboard, Workspace, Enter Figures, Reports, …) shares one formula stack. Where the
+ * backend stores a per-month value (estimate of the budget version in force, effective amortized
+ * installment), it is used as is, so screen totals equal finance.pnl_month_summary. Not used by,
+ * and does not change, Site Ledger.
  */
-import { FY_LIST, MONTH_LABELS } from "./mockData";
+/** Month labels in financial-year order (April first). */
+export const MONTH_LABELS = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
+/** Financial year ("2026-27") of today, for screens without loaded data. */
+function currentFy() {
+  const d = new Date();
+  const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+  return `${y}-${String((y + 1) % 100).padStart(2, "0")}`;
+}
 
 export const num = (v) => {
   const n = parseFloat(v);
@@ -24,11 +33,18 @@ export function fyMonths(fy) {
     return { key: `${y}-${String(m).padStart(2, "0")}`, label: `${label} ${y}` };
   });
 }
+/** Financial years offered in the month pickers. */
+export const fyListOf = (S) => (S && S.fyList && S.fyList.length ? S.fyList : [currentFy()]);
+/** Every month of the offered financial years, oldest first. */
+export const allMonthsOf = (S) => fyListOf(S).flatMap((fy) => fyMonths(fy));
+/** Number of months from `from` to `to` inclusive ("YYYY-MM"); 0 when to < from. */
+export function monthsBetween(from, to) {
+  if (!from || !to) return 0;
+  const [fy, fm] = from.split("-").map(Number);
+  const [ty, tm] = to.split("-").map(Number);
+  return Math.max(0, (ty - fy) * 12 + (tm - fm) + 1);
+}
 export function monthLabel(key) {
-  for (const fy of FY_LIST) {
-    const found = fyMonths(fy).find((m) => m.key === key);
-    if (found) return found.label;
-  }
   const [y, m] = String(key || "").split("-").map(Number);
   if (y && m) return `${MONTH_LABELS[(m + 8) % 12]} ${y}`;
   return key;
@@ -92,7 +108,16 @@ export function contractMonths(site) {
 
 /* ───────── spreads ───────── */
 export const spreadMonthlyAmount = (sp) => (sp.months > 0 ? num(sp.totalAmount) / sp.months : 0);
+/**
+ * Amount a spread charges in month mk. Backend spreads carry `byMonth` (effective installments:
+ * rounding, "remaining" mode and pause / cancel already applied); otherwise an even split while active.
+ */
+export function spreadAmountFor(sp, mk) {
+  if (sp.byMonth) return num(sp.byMonth[mk]);
+  return sp.active && spreadCoversMonth(sp, mk) ? spreadMonthlyAmount(sp) : 0;
+}
 export function spreadMonthsList(sp) {
+  if (sp.planned) return Object.keys(sp.planned).sort();
   const [y0, m0] = sp.startMonth.split("-").map(Number);
   const out = [];
   for (let i = 0; i < sp.months; i++) {
@@ -104,11 +129,11 @@ export function spreadMonthsList(sp) {
 }
 export const spreadCoversMonth = (sp, mk) => spreadMonthsList(sp).includes(mk);
 const linkedSpreads = (site, compId) => (site.spreads || []).filter((sp) => sp.componentId === compId);
-const componentSpreadTotal = (site, compId) => linkedSpreads(site, compId).reduce((s, sp) => s + num(sp.totalAmount), 0);
+/** Spread budget of a component: effective installments inside the contract (backend), else the spread total. */
+const componentSpreadTotal = (site, compId) =>
+  linkedSpreads(site, compId).reduce((s, sp) => s + num(sp.budgetTotal ?? sp.totalAmount), 0);
 const componentAmortizedForMonth = (site, compId, mk) =>
-  linkedSpreads(site, compId)
-    .filter((sp) => sp.active && spreadCoversMonth(sp, mk))
-    .reduce((s, sp) => s + spreadMonthlyAmount(sp), 0);
+  linkedSpreads(site, compId).reduce((s, sp) => s + spreadAmountFor(sp, mk), 0);
 
 /* ───────── component roll-ups (parents = Σ children, no double counting) ───────── */
 export function compEstimate(site, comp) {
@@ -126,6 +151,17 @@ export function compActual(site, fig, comp) {
 export function compAmortized(site, comp, mk) {
   const kids = childrenOf(site, comp.id);
   return kids.length ? kids.reduce((s, k) => s + compAmortized(site, k, mk), 0) : componentAmortizedForMonth(site, comp.id, mk);
+}
+
+/**
+ * Estimate of a component for one month: the budget version in force that month plus the month's
+ * amortized amount (backend), else the contract estimate spread evenly over the contract.
+ */
+export function compMonthEstimate(site, comp, mk) {
+  const kids = childrenOf(site, comp.id);
+  if (kids.length) return kids.reduce((s, k) => s + compMonthEstimate(site, k, mk), 0);
+  if (comp.estByMonth) return num(comp.estByMonth[mk]) + componentAmortizedForMonth(site, comp.id, mk);
+  return (compEstimate(site, comp) + compSpreadTotal(site, comp)) / Math.max(1, contractMonths(site));
 }
 
 /* ───────── site roll-ups ───────── */
@@ -208,7 +244,8 @@ export function financialSummary(S, site, fig, mk) {
   const estRev = num(site.estimatedRevenue);
   const estProfit = estRev - totalBudget;
   const estMargin = estRev > 0 ? (estProfit / estRev) * 100 : 0;
-  const monthlyEst = totalBudget / Math.max(1, contractMonths(site));
+  const est = monthEstimates(site, mk);
+  const monthlyEst = est.expense;
   return {
     revenue, direct, amort, totalExp,
     directBudget, spreadBudget, totalBudget,
@@ -217,8 +254,23 @@ export function financialSummary(S, site, fig, mk) {
     contractVariance: totalBudget - ctdTotal,
     estRev, estProfit, estMargin,
     monthlyEst,
+    estRevMonth: est.revenue,
     monthlyVariance: monthlyEst - totalExp,
   };
+}
+
+/**
+ * Estimated revenue and expenses for one month. Backend records carry the exact values of the
+ * budget version in force (finance.pnl_month_summary; 0 outside the contract); otherwise the
+ * contract estimate is spread evenly over the contract months.
+ */
+export function monthEstimates(site, mk) {
+  if (site.monthEst) {
+    const e = site.monthEst[mk];
+    return { revenue: num(e?.revenue), expense: num(e?.expense) };
+  }
+  const months = Math.max(1, contractMonths(site));
+  return { revenue: num(site.estimatedRevenue) / months, expense: siteBudget(site) / months };
 }
 
 export function marginStatus(settings, margin) {

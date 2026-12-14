@@ -1,0 +1,11 @@
+-- Same query as 01 file: supabase/manual/finance_pnl_verification.sql (run statement by statement)
+-- P&L module (finance.pnl_*) — post-apply verification. Read-only: every query only reads catalogs. => [{"tables": "ok"}]
+-- 2. RLS enabled on every pnl_ table => [{"rls": "ok"}]
+-- 3. No write privileges for anon / authenticated on pnl_ tables => [{"writes": "ok"}]
+-- 4. anon cannot read pnl_ tables => [{"anon_read": "ok"}]
+-- 5. Internal helpers (pnl__*) not executable by authenticated / anon => [{"internal_fns": "ok"}]
+-- 6. Only SELECT policies on pnl_ tables => [{"policies": "ok"}]
+-- 7. Audit log is protected by its immutability triggers => [{"audit": "ok"}]
+-- 8. Default component library seeded (6 parents, 37 children) => [{"library": "ok"}]
+-- 9. Settings row present => [{"settings": "ok"}]
+-- 10. Site Ledger objects still present (spot check) => [{"site_ledger": "ok"}]

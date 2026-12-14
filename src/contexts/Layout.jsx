@@ -3,7 +3,7 @@ import PageLoader from "../components/PageLoader";
 import { Outlet, NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { useAuditConsole } from "../contexts/AuditConsoleContext";
-import { ROLES, getLandingPathForUser, isPathAllowed, canSeeSubModule, isRecruitmentIndexPath, isAdminRecruitmentIndexPath, hasAnyRecruitmentTabAccess, getRecruitmentLandingPath, getOpenableIevCostingTabs, getOpenableProjectsEnquiryTabs, getOpenableProjectsContractTabs, FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY, getNavPageKeyForPath, TASK_ALLOTMENT_SUBMODULE_KEY } from "../config/roles";
+import { ROLES, getLandingPathForUser, isPathAllowed, canSeeSubModule, isRecruitmentIndexPath, isAdminRecruitmentIndexPath, hasAnyRecruitmentTabAccess, getRecruitmentLandingPath, getOpenableIevCostingTabs, getOpenableProjectsEnquiryTabs, getOpenableProjectsContractTabs, FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY, PNL_APP_PATH, PNL_SCOPE_KEYS, PNL_SUBMODULE_KEY, getNavPageKeyForPath, TASK_ALLOTMENT_SUBMODULE_KEY } from "../config/roles";
 import {
   canAccessSalaryAdmin,
   EMPLOYEE_MASTER_SUBMODULE_KEY,
@@ -417,6 +417,10 @@ const Layout = () => {
   const canSeeFinancePl =
     canSub("finance.pl") ||
     (anySub(["finance.pl.fire", "finance.pl.safety"]) && canOpenPath("/app/accounts-finance"));
+  // P&L module (finance.pnl_*): its own `pnl` keys, or Super Admin. The database decides the data each user sees.
+  const canSeePnl =
+    anySub([PNL_SUBMODULE_KEY, ...PNL_SCOPE_KEYS]) ||
+    userProfile?.role === ROLES.SUPER_ADMIN || userProfile?.role === ROLES.SUPER_ADMIN_PRO;
   // Probation Reviews: L1 with reportees, HR 10935, or View All grant (not implied by Admin).
   const { canAccess: canSeeProbationReviews } = useProbationReviewsAccess();
   const { isConsoleVisible } = useAuditConsole();
@@ -809,7 +813,6 @@ const Layout = () => {
       "commercialMt.enquiry",
       "commercialMt.internal-quotation",
       "commercialMt.quotation",
-      "commercialMt.po-at-glance",
       "commercialMt.configuration",
       "commercialMt.po-entry",
       "commercialMt.contact-log",
@@ -852,7 +855,7 @@ const Layout = () => {
       "billing.notifications",
       "billing.tracker",
     ]),
-    finance: canSeeFinancePl || anySub(["finance.bank-formats", FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY]),
+    finance: canSeeFinancePl || canSeePnl || anySub(["finance.bank-formats", FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY]),
     compliance: anySub(["compliance.payroll", "compliance.ifspl", "compliance.general"]),
     commercialRm: anySub([
       "commercialRm.dashboard",
@@ -1352,12 +1355,6 @@ const Layout = () => {
                   <NavLink to="/app/manpower/quotation" className={subNavClass}>
                     <ReceiptIcon className="w-4 h-4 shrink-0 text-sidebar-accent" />
                     <span className="type-meta type-truncate min-w-0 flex-1 text-left">Quotation</span>
-                  </NavLink>
-                  )}
-                  {canSub("commercialMt.po-at-glance") && (
-                  <NavLink to="/app/commercial/manpower-training/po-at-glance" className={subNavClass}>
-                    <ClipboardList className="w-4 h-4 shrink-0 text-rose-600" />
-                    <span className="type-meta type-truncate min-w-0 flex-1 text-left">PO At Glance</span>
                   </NavLink>
                   )}
 
@@ -2005,11 +2002,11 @@ const Layout = () => {
                     <span className="type-meta type-truncate min-w-0 flex-1 text-left">P&amp;L</span>
                   </NavLink>
                   )}
-                  {/* Frontend-only redesign prototype (mock data); shown to the same users as P&L. */}
-                  {canSeeFinancePl && (
-                  <NavLink to="/app/accounts-finance/pl-redesign" className={subNavClass}>
+                  {/* P&L module (finance.pnl_*), opened with the `pnl` permission keys. */}
+                  {canSeePnl && (
+                  <NavLink to={PNL_APP_PATH} className={subNavClass}>
                     <NavIcon icon={LayoutGrid} />
-                    <span className="type-meta type-truncate min-w-0 flex-1 text-left">P&amp;L (Redesign)</span>
+                    <span className="type-meta type-truncate min-w-0 flex-1 text-left">P&amp;L (new module)</span>
                   </NavLink>
                   )}
                   {canSub("finance.bank-formats") && (
