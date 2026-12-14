@@ -1,27 +1,33 @@
 import {
+  ensureFreshCachedSession,
   hydrateSupabaseAuthFromCache,
   isCachedAccessTokenExpired,
   readCachedAccessToken,
-  refreshCachedAccessToken,
 } from './authSessionUtils';
 
 /**
- * Access token for Node API routes (e-invoice, admin APIs).
- * Refreshes via GoTrue when the cached JWT is expired or stale.
+ * Access token for Node API routes (e-invoice, admin APIs, R2 uploads).
+ * Refreshes via the shared single-flight GoTrue refresh when the cached JWT is expired or
+ * stale. Parallel callers (e.g. three PO document uploads) share one refresh instead of each
+ * posting the same single-use refresh token.
+ *
+ * forceRefresh: the server rejected `rejectedToken`; refresh unless the stored token has
+ * already changed since then (another caller refreshed it).
  */
 export async function getAdminApiAccessToken(supabase, options = {}) {
-  const { forceRefresh = false } = options;
+  const { forceRefresh = false, rejectedToken = null } = options;
 
-  if (!forceRefresh) {
-    const cached = readCachedAccessToken();
-    if (cached && !isCachedAccessTokenExpired()) {
-      return cached;
-    }
+  const cachedBefore = readCachedAccessToken();
+  if (forceRefresh && rejectedToken && cachedBefore && cachedBefore !== rejectedToken && !isCachedAccessTokenExpired(0)) {
+    return cachedBefore;
+  }
+  if (!forceRefresh && cachedBefore && !isCachedAccessTokenExpired()) {
+    return cachedBefore;
   }
 
-  const refreshed = await refreshCachedAccessToken();
-  if (refreshed?.access_token && !isCachedAccessTokenExpired()) {
-    return refreshed.access_token;
+  const fresh = await ensureFreshCachedSession({ forceRefresh, refreshIfWithinSeconds: 120 });
+  if (fresh?.access_token && !isCachedAccessTokenExpired(0)) {
+    return fresh.access_token;
   }
 
   // Keep a still-valid JWT. supabase.auth.refreshSession() can revoke the live
