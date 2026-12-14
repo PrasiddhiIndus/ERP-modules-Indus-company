@@ -80,6 +80,13 @@ describe('existing POs are never moved into the workflow', () => {
     await expect(submit(db, U.creator, po)).rejects.toThrow(/Manpower \/ Training \/ Fire Tender/);
   });
 
+  it('Fire Tender with Crew PO/WOs can enter the same approval workflow', async () => {
+    const po = await newPo(db, { vertical: 'Fire Tender with Crew', number: 'FTC-1' });
+    expect((await state(db, U.creator, po)).eligible).toBe(true);
+    await submit(db, U.creator, po);
+    expect((await poRow(db, po)).approval_status).toBe('sent_for_approval');
+  });
+
   it('the PO/WO guard does nothing for PO/WOs outside the workflow', async () => {
     await asUser(db, U.creator, `UPDATE billing.po_wo SET oc_number = 'X', approval_status = 'approved', remarks = 'r' WHERE id = $1`, [PO.legacy]);
     expect(await poRow(db, PO.legacy)).toMatchObject({ oc_number: 'X', approval_status: 'approved', remarks: 'r' });

@@ -26,6 +26,8 @@ export function normalizeBillingVerticalKey(v) {
     project: 'projects',
     fire_tender: 'fire_tender',
     firetender: 'fire_tender',
+    fire_tender_with_crew: 'fire_tender',
+    firetenderwithcrew: 'fire_tender',
     ft: 'fire_tender',
     maintenance: 'mm',
   };
@@ -40,6 +42,7 @@ export function resolveBillingVerticalKey(po) {
   const vRaw = String(po?.vertical || po?.poVertical || '').trim();
   if (vRaw === 'MANP' || vRaw === 'BILL' || vRaw === 'Manpower') return 'manpower';
   if (vRaw === 'Training' || vRaw === 'TRAIN') return 'training';
+  if (vRaw === 'Fire Tender with Crew' || vRaw === 'FireTenderWithCrew') return 'fire_tender';
   if (vRaw === 'Fire Tender' || vRaw === 'FT') return 'fire_tender';
   if (vRaw) {
     const dk = normalizeBillingVerticalKey(vRaw);

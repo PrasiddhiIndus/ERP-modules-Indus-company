@@ -47,6 +47,7 @@ function normalizePoVerticalForPersist(raw) {
   if (u === 'BILL') return DEFAULT_PO_VERTICAL_DB;
   if (s.toLowerCase() === 'manpower') return DEFAULT_PO_VERTICAL_DB;
   if (s.toLowerCase() === 'training') return 'Training';
+  if (s.toLowerCase() === 'fire tender with crew' || s.toLowerCase() === 'firetenderwithcrew') return 'Fire Tender with Crew';
   if (s.toLowerCase() === 'fire tender' || u === 'FT') return 'Fire Tender';
   return s;
 }
@@ -56,6 +57,7 @@ function normalizePoVerticalFromDb(raw) {
   const s = String(raw ?? '').trim();
   if (!s) return DEFAULT_PO_VERTICAL_DB;
   if (s.toUpperCase() === 'BILL') return DEFAULT_PO_VERTICAL_DB;
+  if (s.toLowerCase() === 'fire tender with crew' || s.toLowerCase() === 'firetenderwithcrew') return 'Fire Tender with Crew';
   if (s.toLowerCase() === 'fire tender' || s.toUpperCase() === 'FT') return 'Fire Tender';
   if (s.toLowerCase() === 'training' || s.toUpperCase() === 'TRNG') return 'Training';
   return s;
@@ -204,6 +206,7 @@ function normalizeManpowerDetails(raw) {
           : '',
     dutyPattern: String(row?.dutyPattern || row?.duty_pattern || ''),
     customDutyPattern: String(row?.customDutyPattern || row?.custom_duty_pattern || ''),
+    itemType: String(row?.itemType || row?.item_type || '').trim() || undefined,
   }));
 }
 
