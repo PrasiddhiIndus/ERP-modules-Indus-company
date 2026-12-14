@@ -1,0 +1,26 @@
+{
+ "cols": {
+  "ledger_change_history": [
+   "changed_at"
+  ],
+  "period_entry_snapshots": [
+   "created_at",
+   "revision"
+  ],
+  "pl_occ_state": [
+   "installed_at",
+   "rolled_back_at"
+  ]
+ },
+ "expense_entry_lines_latest": null,
+ "ledger_change_history_latest": null,
+ "period_entry_snapshots_latest": "2026-11-30T05:39:25.318673+00:00",
+ "pl_occ_state": [
+  {
+   "installed_at": "2026-11-30T06:04:45.807652+00:00",
+   "rolled_back_at": null
+  }
+ ],
+ "revenue_entry_lines_latest": null,
+ "site_expense_structure_latest": null
+}

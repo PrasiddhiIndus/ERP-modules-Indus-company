@@ -44,10 +44,12 @@ describe("PO At Glance — Finance-only OC No. and Cost Center in Tally", () => 
     expect(src).not.toMatch(/maintenancePo \? true/);
   });
 
-  it("locks both fields in the Commercial form unless the user is Finance", () => {
-    const src = read("src/pages/commercial/poAtGlance/CommercialPoForm.jsx");
-    const block = src.slice(src.indexOf("<Label>Cost Center in Tally</Label>"), src.indexOf("<Label>Customer</Label>"));
-    expect((block.match(/readOnly=\{!isFinance\}/g) || []).length).toBe(3); // Cost Center, OC No., OC date
-    expect(block).toContain('if (isFinance) set("cost_center_tally"');
+  it("Commercial shows OC No., OC No. Date and Cost Center in Tally read-only (Commercial PO At Glance form was removed)", () => {
+    // Commercial → PO/WO Management replaced Commercial PO At Glance; Finance enters these in Master PO At Glance.
+    expect(fs.existsSync("src/pages/commercial/poAtGlance/CommercialPoForm.jsx")).toBe(false);
+    const src = read("src/components/commercial/FinanceOcDetails.jsx");
+    expect(src).toContain("readOnly");
+    expect(src).toContain("disabled");
+    expect(src).not.toMatch(/onChange/);
   });
 });

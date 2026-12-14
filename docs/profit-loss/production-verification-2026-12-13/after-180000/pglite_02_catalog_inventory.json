@@ -1,0 +1,5385 @@
+[
+ [
+  {
+   "v": [
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_access_grants",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": false,
+     "kind": "v",
+     "name": "pnl_amortization_effective",
+     "options": "security_invoker=true",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_amortization_installments",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_amortization_schedules",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_audit_log",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": false,
+     "kind": "S",
+     "name": "pnl_audit_log_id_seq",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_budget_expense_lines",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_budget_revenue_lines",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_budget_versions",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_client_errors",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": false,
+     "kind": "S",
+     "name": "pnl_client_errors_id_seq",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_component_library",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": false,
+     "kind": "v",
+     "name": "pnl_component_month",
+     "options": "security_invoker=true",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_contract_components",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_contracts",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_expense_lines",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": false,
+     "kind": "v",
+     "name": "pnl_month_summary",
+     "options": "security_invoker=true",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_monthly_figures",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_request_log",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_revenue_lines",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_settings",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_site_access",
+     "options": "",
+     "force_rls": false
+    },
+    {
+     "rls": true,
+     "kind": "r",
+     "name": "pnl_sites",
+     "options": "",
+     "force_rls": false
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "v": [
+    {
+     "c": "granted_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_access_grants",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "granted_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_access_grants",
+     "type": "uuid"
+    },
+    {
+     "c": "note",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_access_grants",
+     "type": "text"
+    },
+    {
+     "c": "scope",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_access_grants",
+     "type": "text"
+    },
+    {
+     "c": "user_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_access_grants",
+     "type": "uuid"
+    },
+    {
+     "c": "amount",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_amortization_effective",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "contract_component_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_amortization_effective",
+     "type": "uuid"
+    },
+    {
+     "c": "contract_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_amortization_effective",
+     "type": "uuid"
+    },
+    {
+     "c": "period_month",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_amortization_effective",
+     "type": "date"
+    },
+    {
+     "c": "schedule_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_amortization_effective",
+     "type": "uuid"
+    },
+    {
+     "c": "amount",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_installments",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_installments",
+     "type": "uuid"
+    },
+    {
+     "c": "period_month",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_installments",
+     "type": "date"
+    },
+    {
+     "c": "schedule_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_installments",
+     "type": "uuid"
+    },
+    {
+     "c": "contract_component_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "uuid"
+    },
+    {
+     "c": "contract_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "uuid"
+    },
+    {
+     "c": "created_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "created_by",
+     "d": "auth.uid()",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_amortization_schedules",
+     "type": "uuid"
+    },
+    {
+     "c": "description",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "text"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "uuid"
+    },
+    {
+     "c": "mode",
+     "d": "'fixed'::text",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "text"
+    },
+    {
+     "c": "months",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "row_version",
+     "d": "1",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "start_month",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "date"
+    },
+    {
+     "c": "status",
+     "d": "'active'::text",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "text"
+    },
+    {
+     "c": "stopped_from_month",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_amortization_schedules",
+     "type": "date"
+    },
+    {
+     "c": "total_amount",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "updated_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_amortization_schedules",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "updated_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_amortization_schedules",
+     "type": "uuid"
+    },
+    {
+     "c": "action",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_audit_log",
+     "type": "text"
+    },
+    {
+     "c": "actor_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_audit_log",
+     "type": "uuid"
+    },
+    {
+     "c": "actor_name",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_audit_log",
+     "type": "text"
+    },
+    {
+     "c": "after_data",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_audit_log",
+     "type": "jsonb"
+    },
+    {
+     "c": "before_data",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_audit_log",
+     "type": "jsonb"
+    },
+    {
+     "c": "contract_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_audit_log",
+     "type": "uuid"
+    },
+    {
+     "c": "entity",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_audit_log",
+     "type": "text"
+    },
+    {
+     "c": "entity_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_audit_log",
+     "type": "uuid"
+    },
+    {
+     "c": "id",
+     "d": "",
+     "i": "YES",
+     "n": "NO",
+     "t": "pnl_audit_log",
+     "type": "bigint(64,0)"
+    },
+    {
+     "c": "note",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_audit_log",
+     "type": "text"
+    },
+    {
+     "c": "occurred_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_audit_log",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "period_month",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_audit_log",
+     "type": "date"
+    },
+    {
+     "c": "request_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_audit_log",
+     "type": "uuid"
+    },
+    {
+     "c": "site_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_audit_log",
+     "type": "uuid"
+    },
+    {
+     "c": "budget_version_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_expense_lines",
+     "type": "uuid"
+    },
+    {
+     "c": "contract_component_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_expense_lines",
+     "type": "uuid"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_expense_lines",
+     "type": "uuid"
+    },
+    {
+     "c": "monthly_amount",
+     "d": "0",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_expense_lines",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "remarks",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_budget_expense_lines",
+     "type": "text"
+    },
+    {
+     "c": "budget_version_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_revenue_lines",
+     "type": "uuid"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_revenue_lines",
+     "type": "uuid"
+    },
+    {
+     "c": "line_type",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_revenue_lines",
+     "type": "text"
+    },
+    {
+     "c": "monthly_amount",
+     "d": "0",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_revenue_lines",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "contract_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_versions",
+     "type": "uuid"
+    },
+    {
+     "c": "created_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_versions",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "created_by",
+     "d": "auth.uid()",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_budget_versions",
+     "type": "uuid"
+    },
+    {
+     "c": "effective_from_month",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_versions",
+     "type": "date"
+    },
+    {
+     "c": "estimated_revenue_note",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_budget_versions",
+     "type": "text"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_versions",
+     "type": "uuid"
+    },
+    {
+     "c": "notes",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_budget_versions",
+     "type": "text"
+    },
+    {
+     "c": "published_at",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_budget_versions",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "published_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_budget_versions",
+     "type": "uuid"
+    },
+    {
+     "c": "row_version",
+     "d": "1",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_versions",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "status",
+     "d": "'draft'::text",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_versions",
+     "type": "text"
+    },
+    {
+     "c": "updated_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_versions",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "updated_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_budget_versions",
+     "type": "uuid"
+    },
+    {
+     "c": "version_no",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_budget_versions",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "context",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_client_errors",
+     "type": "jsonb"
+    },
+    {
+     "c": "error_code",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_client_errors",
+     "type": "text"
+    },
+    {
+     "c": "id",
+     "d": "",
+     "i": "YES",
+     "n": "NO",
+     "t": "pnl_client_errors",
+     "type": "bigint(64,0)"
+    },
+    {
+     "c": "message",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_client_errors",
+     "type": "text"
+    },
+    {
+     "c": "occurred_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_client_errors",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "operation",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_client_errors",
+     "type": "text"
+    },
+    {
+     "c": "request_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_client_errors",
+     "type": "uuid"
+    },
+    {
+     "c": "user_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_client_errors",
+     "type": "uuid"
+    },
+    {
+     "c": "created_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_component_library",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "created_by",
+     "d": "auth.uid()",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_library",
+     "type": "uuid"
+    },
+    {
+     "c": "default_parent_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_library",
+     "type": "uuid"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_component_library",
+     "type": "uuid"
+    },
+    {
+     "c": "is_active",
+     "d": "true",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_component_library",
+     "type": "boolean"
+    },
+    {
+     "c": "kind",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_component_library",
+     "type": "text"
+    },
+    {
+     "c": "name",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_component_library",
+     "type": "text"
+    },
+    {
+     "c": "row_version",
+     "d": "1",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_component_library",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "template_sort",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_library",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "updated_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_component_library",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "updated_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_library",
+     "type": "uuid"
+    },
+    {
+     "c": "amortized_expense",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "component_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "uuid"
+    },
+    {
+     "c": "component_name",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "text"
+    },
+    {
+     "c": "component_status",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "text"
+    },
+    {
+     "c": "contract_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "uuid"
+    },
+    {
+     "c": "direct_expense",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "direct_remarks",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "text"
+    },
+    {
+     "c": "estimated_direct",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "library_component_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "uuid"
+    },
+    {
+     "c": "parent_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "uuid"
+    },
+    {
+     "c": "parent_name",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "text"
+    },
+    {
+     "c": "parent_sort_order",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "period_key",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "text"
+    },
+    {
+     "c": "period_month",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "date"
+    },
+    {
+     "c": "site_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "uuid"
+    },
+    {
+     "c": "sort_order",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "total_expense",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_component_month",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "contract_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contract_components",
+     "type": "uuid"
+    },
+    {
+     "c": "created_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contract_components",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "created_by",
+     "d": "auth.uid()",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_contract_components",
+     "type": "uuid"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contract_components",
+     "type": "uuid"
+    },
+    {
+     "c": "library_component_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contract_components",
+     "type": "uuid"
+    },
+    {
+     "c": "parent_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_contract_components",
+     "type": "uuid"
+    },
+    {
+     "c": "retired_at",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_contract_components",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "retired_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_contract_components",
+     "type": "uuid"
+    },
+    {
+     "c": "row_version",
+     "d": "1",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contract_components",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "sort_order",
+     "d": "0",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contract_components",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "status",
+     "d": "'active'::text",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contract_components",
+     "type": "text"
+    },
+    {
+     "c": "updated_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contract_components",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "updated_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_contract_components",
+     "type": "uuid"
+    },
+    {
+     "c": "contract_no",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contracts",
+     "type": "text"
+    },
+    {
+     "c": "contract_value",
+     "d": "0",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contracts",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "created_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contracts",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "created_by",
+     "d": "auth.uid()",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_contracts",
+     "type": "uuid"
+    },
+    {
+     "c": "end_month",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contracts",
+     "type": "date"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contracts",
+     "type": "uuid"
+    },
+    {
+     "c": "notes",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_contracts",
+     "type": "text"
+    },
+    {
+     "c": "renewed_from_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_contracts",
+     "type": "uuid"
+    },
+    {
+     "c": "row_version",
+     "d": "1",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contracts",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "site_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contracts",
+     "type": "uuid"
+    },
+    {
+     "c": "start_month",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contracts",
+     "type": "date"
+    },
+    {
+     "c": "status",
+     "d": "'active'::text",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contracts",
+     "type": "text"
+    },
+    {
+     "c": "updated_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_contracts",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "updated_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_contracts",
+     "type": "uuid"
+    },
+    {
+     "c": "amount",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_expense_lines",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "contract_component_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_expense_lines",
+     "type": "uuid"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_expense_lines",
+     "type": "uuid"
+    },
+    {
+     "c": "monthly_figure_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_expense_lines",
+     "type": "uuid"
+    },
+    {
+     "c": "remarks",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_expense_lines",
+     "type": "text"
+    },
+    {
+     "c": "amortized_expenses",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "budget_version_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "uuid"
+    },
+    {
+     "c": "budget_version_no",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "contract_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "uuid"
+    },
+    {
+     "c": "contract_no",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "text"
+    },
+    {
+     "c": "contract_status",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "text"
+    },
+    {
+     "c": "credit_notes",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "ctd_amortized_expenses",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric"
+    },
+    {
+     "c": "ctd_direct_expenses",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric"
+    },
+    {
+     "c": "ctd_estimated_expenses",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric"
+    },
+    {
+     "c": "ctd_expenses",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric"
+    },
+    {
+     "c": "ctd_revenue",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric"
+    },
+    {
+     "c": "direct_expenses",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "estimated_direct",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "estimated_expenses",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "estimated_profit",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "estimated_revenue",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "expense_variance",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "expenses",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "fiscal_year_start",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "has_figures",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "boolean"
+    },
+    {
+     "c": "margin_pct",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric"
+    },
+    {
+     "c": "month_status",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "text"
+    },
+    {
+     "c": "month_version",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "monthly_figure_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "uuid"
+    },
+    {
+     "c": "period_key",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "text"
+    },
+    {
+     "c": "period_month",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "date"
+    },
+    {
+     "c": "profit",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "reimbursements",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "revenue",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "revenue_variance",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "sale_revenue",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "saved_at",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "saved_by_name",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "text"
+    },
+    {
+     "c": "site_id",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_month_summary",
+     "type": "uuid"
+    },
+    {
+     "c": "closed_at",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_monthly_figures",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "closed_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_monthly_figures",
+     "type": "uuid"
+    },
+    {
+     "c": "contract_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_monthly_figures",
+     "type": "uuid"
+    },
+    {
+     "c": "created_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_monthly_figures",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "created_by",
+     "d": "auth.uid()",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_monthly_figures",
+     "type": "uuid"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_monthly_figures",
+     "type": "uuid"
+    },
+    {
+     "c": "notes",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_monthly_figures",
+     "type": "text"
+    },
+    {
+     "c": "period_month",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_monthly_figures",
+     "type": "date"
+    },
+    {
+     "c": "row_version",
+     "d": "1",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_monthly_figures",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "saved_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_monthly_figures",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "saved_by",
+     "d": "auth.uid()",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_monthly_figures",
+     "type": "uuid"
+    },
+    {
+     "c": "saved_by_name",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_monthly_figures",
+     "type": "text"
+    },
+    {
+     "c": "status",
+     "d": "'open'::text",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_monthly_figures",
+     "type": "text"
+    },
+    {
+     "c": "status_reason",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_monthly_figures",
+     "type": "text"
+    },
+    {
+     "c": "updated_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_monthly_figures",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "updated_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_monthly_figures",
+     "type": "uuid"
+    },
+    {
+     "c": "created_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_request_log",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "operation",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_request_log",
+     "type": "text"
+    },
+    {
+     "c": "request_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_request_log",
+     "type": "uuid"
+    },
+    {
+     "c": "result",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_request_log",
+     "type": "jsonb"
+    },
+    {
+     "c": "user_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_request_log",
+     "type": "uuid"
+    },
+    {
+     "c": "amount",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_revenue_lines",
+     "type": "numeric(18,2)"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_revenue_lines",
+     "type": "uuid"
+    },
+    {
+     "c": "label",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_revenue_lines",
+     "type": "text"
+    },
+    {
+     "c": "line_type",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_revenue_lines",
+     "type": "text"
+    },
+    {
+     "c": "monthly_figure_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_revenue_lines",
+     "type": "uuid"
+    },
+    {
+     "c": "reimbursement_type",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_revenue_lines",
+     "type": "text"
+    },
+    {
+     "c": "sort_order",
+     "d": "0",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_revenue_lines",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "created_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_settings",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "currency_code",
+     "d": "'INR'::bpchar",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_settings",
+     "type": "character"
+    },
+    {
+     "c": "id",
+     "d": "1",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_settings",
+     "type": "smallint(16,0)"
+    },
+    {
+     "c": "row_version",
+     "d": "1",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_settings",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "target_margin_pct",
+     "d": "12",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_settings",
+     "type": "numeric(6,3)"
+    },
+    {
+     "c": "updated_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_settings",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "updated_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_settings",
+     "type": "uuid"
+    },
+    {
+     "c": "warning_margin_pct",
+     "d": "8",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_settings",
+     "type": "numeric(6,3)"
+    },
+    {
+     "c": "access_level",
+     "d": "'view'::text",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_site_access",
+     "type": "text"
+    },
+    {
+     "c": "granted_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_site_access",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "granted_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_site_access",
+     "type": "uuid"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_site_access",
+     "type": "uuid"
+    },
+    {
+     "c": "site_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_site_access",
+     "type": "uuid"
+    },
+    {
+     "c": "user_id",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_site_access",
+     "type": "uuid"
+    },
+    {
+     "c": "client_name",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_sites",
+     "type": "text"
+    },
+    {
+     "c": "code",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_sites",
+     "type": "text"
+    },
+    {
+     "c": "created_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_sites",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "created_by",
+     "d": "auth.uid()",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_sites",
+     "type": "uuid"
+    },
+    {
+     "c": "id",
+     "d": "gen_random_uuid()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_sites",
+     "type": "uuid"
+    },
+    {
+     "c": "is_active",
+     "d": "true",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_sites",
+     "type": "boolean"
+    },
+    {
+     "c": "location",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_sites",
+     "type": "text"
+    },
+    {
+     "c": "name",
+     "d": "",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_sites",
+     "type": "text"
+    },
+    {
+     "c": "remarks",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_sites",
+     "type": "text"
+    },
+    {
+     "c": "row_version",
+     "d": "1",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_sites",
+     "type": "integer(32,0)"
+    },
+    {
+     "c": "site_type",
+     "d": "'regular'::text",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_sites",
+     "type": "text"
+    },
+    {
+     "c": "status",
+     "d": "'active'::text",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_sites",
+     "type": "text"
+    },
+    {
+     "c": "updated_at",
+     "d": "now()",
+     "i": "NO",
+     "n": "NO",
+     "t": "pnl_sites",
+     "type": "timestamp with time zone"
+    },
+    {
+     "c": "updated_by",
+     "d": "",
+     "i": "NO",
+     "n": "YES",
+     "t": "pnl_sites",
+     "type": "uuid"
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "v": [
+    {
+     "def": "CREATE UNIQUE INDEX pnl_access_grants_pkey ON finance.pnl_access_grants USING btree (user_id)",
+     "tbl": "pnl_access_grants",
+     "name": "pnl_access_grants_pkey"
+    },
+    {
+     "def": "CREATE INDEX pnl_amortization_installments_month_idx ON finance.pnl_amortization_installments USING btree (period_month)",
+     "tbl": "pnl_amortization_installments",
+     "name": "pnl_amortization_installments_month_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_amortization_installments_pkey ON finance.pnl_amortization_installments USING btree (id)",
+     "tbl": "pnl_amortization_installments",
+     "name": "pnl_amortization_installments_pkey"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_amortization_installments_schedule_id_period_month_key ON finance.pnl_amortization_installments USING btree (schedule_id, period_month)",
+     "tbl": "pnl_amortization_installments",
+     "name": "pnl_amortization_installments_schedule_id_period_month_key"
+    },
+    {
+     "def": "CREATE INDEX pnl_amortization_schedules_component_idx ON finance.pnl_amortization_schedules USING btree (contract_component_id)",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_component_idx"
+    },
+    {
+     "def": "CREATE INDEX pnl_amortization_schedules_contract_idx ON finance.pnl_amortization_schedules USING btree (contract_id, status)",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_contract_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_amortization_schedules_pkey ON finance.pnl_amortization_schedules USING btree (id)",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_pkey"
+    },
+    {
+     "def": "CREATE INDEX pnl_audit_log_contract_month_idx ON finance.pnl_audit_log USING btree (contract_id, period_month)",
+     "tbl": "pnl_audit_log",
+     "name": "pnl_audit_log_contract_month_idx"
+    },
+    {
+     "def": "CREATE INDEX pnl_audit_log_entity_idx ON finance.pnl_audit_log USING btree (entity, entity_id)",
+     "tbl": "pnl_audit_log",
+     "name": "pnl_audit_log_entity_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_audit_log_pkey ON finance.pnl_audit_log USING btree (id)",
+     "tbl": "pnl_audit_log",
+     "name": "pnl_audit_log_pkey"
+    },
+    {
+     "def": "CREATE INDEX pnl_audit_log_site_time_idx ON finance.pnl_audit_log USING btree (site_id, occurred_at DESC)",
+     "tbl": "pnl_audit_log",
+     "name": "pnl_audit_log_site_time_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_budget_expense_lines_budget_version_id_contract_compone_key ON finance.pnl_budget_expense_lines USING btree (budget_version_id, contract_component_id)",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_budget_version_id_contract_compone_key"
+    },
+    {
+     "def": "CREATE INDEX pnl_budget_expense_lines_component_idx ON finance.pnl_budget_expense_lines USING btree (contract_component_id)",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_component_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_budget_expense_lines_pkey ON finance.pnl_budget_expense_lines USING btree (id)",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_pkey"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_budget_revenue_lines_budget_version_id_line_type_key ON finance.pnl_budget_revenue_lines USING btree (budget_version_id, line_type)",
+     "tbl": "pnl_budget_revenue_lines",
+     "name": "pnl_budget_revenue_lines_budget_version_id_line_type_key"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_budget_revenue_lines_pkey ON finance.pnl_budget_revenue_lines USING btree (id)",
+     "tbl": "pnl_budget_revenue_lines",
+     "name": "pnl_budget_revenue_lines_pkey"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_budget_versions_contract_id_version_no_key ON finance.pnl_budget_versions USING btree (contract_id, version_no)",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_contract_id_version_no_key"
+    },
+    {
+     "def": "CREATE INDEX pnl_budget_versions_contract_idx ON finance.pnl_budget_versions USING btree (contract_id, status, effective_from_month)",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_contract_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_budget_versions_one_draft ON finance.pnl_budget_versions USING btree (contract_id) WHERE (status = 'draft'::text)",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_one_draft"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_budget_versions_one_per_month ON finance.pnl_budget_versions USING btree (contract_id, effective_from_month) WHERE (status = 'published'::text)",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_one_per_month"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_budget_versions_pkey ON finance.pnl_budget_versions USING btree (id)",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_pkey"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_client_errors_pkey ON finance.pnl_client_errors USING btree (id)",
+     "tbl": "pnl_client_errors",
+     "name": "pnl_client_errors_pkey"
+    },
+    {
+     "def": "CREATE INDEX pnl_client_errors_time_idx ON finance.pnl_client_errors USING btree (occurred_at DESC)",
+     "tbl": "pnl_client_errors",
+     "name": "pnl_client_errors_time_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_component_library_name_key ON finance.pnl_component_library USING btree (kind, lower(btrim(name)))",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_name_key"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_component_library_pkey ON finance.pnl_component_library USING btree (id)",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_pkey"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_contract_components_contract_id_library_component_id_key ON finance.pnl_contract_components USING btree (contract_id, library_component_id)",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_contract_id_library_component_id_key"
+    },
+    {
+     "def": "CREATE INDEX pnl_contract_components_contract_idx ON finance.pnl_contract_components USING btree (contract_id, parent_id, sort_order)",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_contract_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_contract_components_pkey ON finance.pnl_contract_components USING btree (id)",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_pkey"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_contracts_pkey ON finance.pnl_contracts USING btree (id)",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_pkey"
+    },
+    {
+     "def": "CREATE INDEX pnl_contracts_site_idx ON finance.pnl_contracts USING btree (site_id, start_month)",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_site_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_contracts_site_no_key ON finance.pnl_contracts USING btree (site_id, lower(btrim(contract_no)))",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_site_no_key"
+    },
+    {
+     "def": "CREATE INDEX pnl_expense_lines_component_idx ON finance.pnl_expense_lines USING btree (contract_component_id)",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_component_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_expense_lines_monthly_figure_id_contract_component_id_key ON finance.pnl_expense_lines USING btree (monthly_figure_id, contract_component_id)",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_monthly_figure_id_contract_component_id_key"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_expense_lines_pkey ON finance.pnl_expense_lines USING btree (id)",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_pkey"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_monthly_figures_contract_id_period_month_key ON finance.pnl_monthly_figures USING btree (contract_id, period_month)",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_contract_id_period_month_key"
+    },
+    {
+     "def": "CREATE INDEX pnl_monthly_figures_month_idx ON finance.pnl_monthly_figures USING btree (period_month)",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_month_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_monthly_figures_pkey ON finance.pnl_monthly_figures USING btree (id)",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_pkey"
+    },
+    {
+     "def": "CREATE INDEX pnl_request_log_created_idx ON finance.pnl_request_log USING btree (created_at)",
+     "tbl": "pnl_request_log",
+     "name": "pnl_request_log_created_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_request_log_pkey ON finance.pnl_request_log USING btree (request_id)",
+     "tbl": "pnl_request_log",
+     "name": "pnl_request_log_pkey"
+    },
+    {
+     "def": "CREATE INDEX pnl_revenue_lines_figure_idx ON finance.pnl_revenue_lines USING btree (monthly_figure_id)",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_figure_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_revenue_lines_pkey ON finance.pnl_revenue_lines USING btree (id)",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_pkey"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_revenue_lines_single_type ON finance.pnl_revenue_lines USING btree (monthly_figure_id, line_type) WHERE (line_type = ANY (ARRAY['sale'::text, 'credit_note'::text]))",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_single_type"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_settings_pkey ON finance.pnl_settings USING btree (id)",
+     "tbl": "pnl_settings",
+     "name": "pnl_settings_pkey"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_site_access_pkey ON finance.pnl_site_access USING btree (id)",
+     "tbl": "pnl_site_access",
+     "name": "pnl_site_access_pkey"
+    },
+    {
+     "def": "CREATE INDEX pnl_site_access_site_idx ON finance.pnl_site_access USING btree (site_id)",
+     "tbl": "pnl_site_access",
+     "name": "pnl_site_access_site_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_site_access_user_id_site_id_key ON finance.pnl_site_access USING btree (user_id, site_id)",
+     "tbl": "pnl_site_access",
+     "name": "pnl_site_access_user_id_site_id_key"
+    },
+    {
+     "def": "CREATE INDEX pnl_site_access_user_idx ON finance.pnl_site_access USING btree (user_id)",
+     "tbl": "pnl_site_access",
+     "name": "pnl_site_access_user_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_sites_code_key ON finance.pnl_sites USING btree (lower(code))",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_code_key"
+    },
+    {
+     "def": "CREATE INDEX pnl_sites_name_idx ON finance.pnl_sites USING btree (lower(name))",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_name_idx"
+    },
+    {
+     "def": "CREATE UNIQUE INDEX pnl_sites_pkey ON finance.pnl_sites USING btree (id)",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_pkey"
+    },
+    {
+     "def": "CREATE INDEX pnl_sites_type_idx ON finance.pnl_sites USING btree (site_type)",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_type_idx"
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "v": [
+    {
+     "def": "CHECK (((note IS NULL) OR (length(note) <= 500)))",
+     "tbl": "pnl_access_grants",
+     "name": "pnl_access_grants_note_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (user_id)",
+     "tbl": "pnl_access_grants",
+     "name": "pnl_access_grants_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK ((scope = ANY (ARRAY['all_sites_view'::text, 'all_sites_edit'::text, 'administer'::text])))",
+     "tbl": "pnl_access_grants",
+     "name": "pnl_access_grants_scope_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((amount >= (0)::numeric))",
+     "tbl": "pnl_amortization_installments",
+     "name": "pnl_amortization_installments_amount_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((period_month = (date_trunc('month'::text, (period_month)::timestamp with time zone))::date))",
+     "tbl": "pnl_amortization_installments",
+     "name": "pnl_amortization_installments_period_month_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_amortization_installments",
+     "name": "pnl_amortization_installments_pkey",
+     "type": "p"
+    },
+    {
+     "def": "FOREIGN KEY (schedule_id) REFERENCES finance.pnl_amortization_schedules(id) ON DELETE CASCADE",
+     "tbl": "pnl_amortization_installments",
+     "name": "pnl_amortization_installments_schedule_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "UNIQUE (schedule_id, period_month)",
+     "tbl": "pnl_amortization_installments",
+     "name": "pnl_amortization_installments_schedule_id_period_month_key",
+     "type": "u"
+    },
+    {
+     "def": "FOREIGN KEY (contract_component_id) REFERENCES finance.pnl_contract_components(id)",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_contract_component_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "FOREIGN KEY (contract_id) REFERENCES finance.pnl_contracts(id) ON DELETE RESTRICT",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_contract_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "CHECK (((length(btrim(description)) >= 1) AND (length(btrim(description)) <= 200)))",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_description_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((mode = ANY (ARRAY['fixed'::text, 'remaining'::text])))",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_mode_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((months >= 1) AND (months <= 180)))",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_months_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK ((start_month = (date_trunc('month'::text, (start_month)::timestamp with time zone))::date))",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_start_month_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((status = ANY (ARRAY['active'::text, 'paused'::text, 'cancelled'::text])))",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_status_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((stopped_from_month IS NULL) OR (stopped_from_month = (date_trunc('month'::text, (stopped_from_month)::timestamp with time zone))::date)))",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_stopped_from_month_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((total_amount > (0)::numeric))",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_total_amount_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((status = 'active'::text) = (stopped_from_month IS NULL)))",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_stop_fields",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((length(action) >= 1) AND (length(action) <= 40)))",
+     "tbl": "pnl_audit_log",
+     "name": "pnl_audit_log_action_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_audit_log",
+     "name": "pnl_audit_log_pkey",
+     "type": "p"
+    },
+    {
+     "def": "UNIQUE (budget_version_id, contract_component_id)",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_budget_version_id_contract_compone_key",
+     "type": "u"
+    },
+    {
+     "def": "FOREIGN KEY (budget_version_id) REFERENCES finance.pnl_budget_versions(id) ON DELETE CASCADE",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_budget_version_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "FOREIGN KEY (contract_component_id) REFERENCES finance.pnl_contract_components(id)",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_contract_component_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "CHECK ((monthly_amount >= (0)::numeric))",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_monthly_amount_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK (((remarks IS NULL) OR (length(remarks) <= 500)))",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_remarks_check",
+     "type": "c"
+    },
+    {
+     "def": "FOREIGN KEY (budget_version_id) REFERENCES finance.pnl_budget_versions(id) ON DELETE CASCADE",
+     "tbl": "pnl_budget_revenue_lines",
+     "name": "pnl_budget_revenue_lines_budget_version_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "UNIQUE (budget_version_id, line_type)",
+     "tbl": "pnl_budget_revenue_lines",
+     "name": "pnl_budget_revenue_lines_budget_version_id_line_type_key",
+     "type": "u"
+    },
+    {
+     "def": "CHECK ((line_type = ANY (ARRAY['sale'::text, 'reimbursement'::text, 'credit_note'::text])))",
+     "tbl": "pnl_budget_revenue_lines",
+     "name": "pnl_budget_revenue_lines_line_type_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((monthly_amount >= (0)::numeric))",
+     "tbl": "pnl_budget_revenue_lines",
+     "name": "pnl_budget_revenue_lines_monthly_amount_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_budget_revenue_lines",
+     "name": "pnl_budget_revenue_lines_pkey",
+     "type": "p"
+    },
+    {
+     "def": "FOREIGN KEY (contract_id) REFERENCES finance.pnl_contracts(id) ON DELETE RESTRICT",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_contract_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "UNIQUE (contract_id, version_no)",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_contract_id_version_no_key",
+     "type": "u"
+    },
+    {
+     "def": "CHECK ((effective_from_month = (date_trunc('month'::text, (effective_from_month)::timestamp with time zone))::date))",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_effective_from_month_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((estimated_revenue_note IS NULL) OR (length(estimated_revenue_note) <= 500)))",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_estimated_revenue_note_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((notes IS NULL) OR (length(notes) <= 2000)))",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_notes_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK (((status = 'draft'::text) = (published_at IS NULL)))",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_published_fields",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'superseded'::text])))",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_status_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((version_no >= 1))",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_version_no_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((context IS NULL) OR (pg_column_size(context) <= 8000)))",
+     "tbl": "pnl_client_errors",
+     "name": "pnl_client_errors_context_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((length(error_code) >= 1) AND (length(error_code) <= 40)))",
+     "tbl": "pnl_client_errors",
+     "name": "pnl_client_errors_error_code_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((message IS NULL) OR (length(message) <= 1000)))",
+     "tbl": "pnl_client_errors",
+     "name": "pnl_client_errors_message_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((length(operation) >= 1) AND (length(operation) <= 80)))",
+     "tbl": "pnl_client_errors",
+     "name": "pnl_client_errors_operation_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_client_errors",
+     "name": "pnl_client_errors_pkey",
+     "type": "p"
+    },
+    {
+     "def": "FOREIGN KEY (default_parent_id) REFERENCES finance.pnl_component_library(id)",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_default_parent_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "CHECK ((kind = ANY (ARRAY['parent'::text, 'child'::text])))",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_kind_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120)))",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_name_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((kind = 'child'::text) OR (default_parent_id IS NULL)))",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_parent_only_for_child",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK (((template_sort IS NULL) OR (template_sort >= 0)))",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_template_sort_check",
+     "type": "c"
+    },
+    {
+     "def": "FOREIGN KEY (contract_id) REFERENCES finance.pnl_contracts(id) ON DELETE RESTRICT",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_contract_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "UNIQUE (contract_id, library_component_id)",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_contract_id_library_component_id_key",
+     "type": "u"
+    },
+    {
+     "def": "FOREIGN KEY (library_component_id) REFERENCES finance.pnl_component_library(id)",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_library_component_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "FOREIGN KEY (parent_id) REFERENCES finance.pnl_contract_components(id)",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_parent_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK (((status = 'retired'::text) = (retired_at IS NOT NULL)))",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_retired_fields",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((sort_order >= 0))",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_sort_order_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((status = ANY (ARRAY['active'::text, 'retired'::text])))",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_status_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((length(btrim(contract_no)) >= 1) AND (length(btrim(contract_no)) <= 60)))",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_contract_no_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((contract_value >= (0)::numeric))",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_contract_value_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((end_month = (date_trunc('month'::text, (end_month)::timestamp with time zone))::date))",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_end_is_month",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((notes IS NULL) OR (length(notes) <= 2000)))",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_notes_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_pkey",
+     "type": "p"
+    },
+    {
+     "def": "FOREIGN KEY (renewed_from_id) REFERENCES finance.pnl_contracts(id)",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_renewed_from_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "FOREIGN KEY (site_id) REFERENCES finance.pnl_sites(id) ON DELETE RESTRICT",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_site_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "CHECK ((start_month = (date_trunc('month'::text, (start_month)::timestamp with time zone))::date))",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_start_is_month",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((status = ANY (ARRAY['draft'::text, 'active'::text, 'completed'::text, 'terminated'::text])))",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_status_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((end_month >= start_month) AND (end_month < (start_month + '15 years'::interval))))",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_window",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((amount >= (0)::numeric))",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_amount_check",
+     "type": "c"
+    },
+    {
+     "def": "FOREIGN KEY (contract_component_id) REFERENCES finance.pnl_contract_components(id)",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_contract_component_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "UNIQUE (monthly_figure_id, contract_component_id)",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_monthly_figure_id_contract_component_id_key",
+     "type": "u"
+    },
+    {
+     "def": "FOREIGN KEY (monthly_figure_id) REFERENCES finance.pnl_monthly_figures(id) ON DELETE RESTRICT",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_monthly_figure_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK (((remarks IS NULL) OR (length(remarks) <= 500)))",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_remarks_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((status = 'closed'::text) = (closed_at IS NOT NULL)))",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_closed_fields",
+     "type": "c"
+    },
+    {
+     "def": "FOREIGN KEY (contract_id) REFERENCES finance.pnl_contracts(id) ON DELETE RESTRICT",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_contract_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "UNIQUE (contract_id, period_month)",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_contract_id_period_month_key",
+     "type": "u"
+    },
+    {
+     "def": "CHECK (((notes IS NULL) OR (length(notes) <= 2000)))",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_notes_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((period_month = (date_trunc('month'::text, (period_month)::timestamp with time zone))::date))",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_period_month_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK ((status = ANY (ARRAY['open'::text, 'closed'::text])))",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_status_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((status_reason IS NULL) OR (length(status_reason) <= 500)))",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_status_reason_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (request_id)",
+     "tbl": "pnl_request_log",
+     "name": "pnl_request_log_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK ((amount >= (0)::numeric))",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_amount_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((label IS NULL) OR ((length(btrim(label)) >= 1) AND (length(btrim(label)) <= 120))))",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_label_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((line_type = ANY (ARRAY['sale'::text, 'reimbursement'::text, 'credit_note'::text])))",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_line_type_check",
+     "type": "c"
+    },
+    {
+     "def": "FOREIGN KEY (monthly_figure_id) REFERENCES finance.pnl_monthly_figures(id) ON DELETE RESTRICT",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_monthly_figure_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK ((reimbursement_type = ANY (ARRAY['pf'::text, 'esic'::text, 'mw_hike'::text, 'nh_ph'::text, 'gratuity'::text, 'bonus'::text, 'arrears'::text, 'other'::text])))",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_reimbursement_type_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((sort_order >= 0))",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_sort_order_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((((line_type = 'reimbursement'::text) = (reimbursement_type IS NOT NULL)) AND ((reimbursement_type IS DISTINCT FROM 'other'::text) OR (label IS NOT NULL))))",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_type_fields",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((id = 1))",
+     "tbl": "pnl_settings",
+     "name": "pnl_settings_id_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((warning_margin_pct >= (0)::numeric) AND (target_margin_pct > warning_margin_pct) AND (target_margin_pct <= (100)::numeric)))",
+     "tbl": "pnl_settings",
+     "name": "pnl_settings_margin_order",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_settings",
+     "name": "pnl_settings_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK ((access_level = ANY (ARRAY['view'::text, 'edit'::text])))",
+     "tbl": "pnl_site_access",
+     "name": "pnl_site_access_access_level_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_site_access",
+     "name": "pnl_site_access_pkey",
+     "type": "p"
+    },
+    {
+     "def": "FOREIGN KEY (site_id) REFERENCES finance.pnl_sites(id) ON DELETE RESTRICT",
+     "tbl": "pnl_site_access",
+     "name": "pnl_site_access_site_id_fkey",
+     "type": "f"
+    },
+    {
+     "def": "UNIQUE (user_id, site_id)",
+     "tbl": "pnl_site_access",
+     "name": "pnl_site_access_user_id_site_id_key",
+     "type": "u"
+    },
+    {
+     "def": "CHECK (((client_name IS NULL) OR (length(client_name) <= 200)))",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_client_name_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((code ~ '^[A-Za-z0-9][A-Za-z0-9_./-]{0,39}$'::text))",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_code_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((location IS NULL) OR (length(location) <= 200)))",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_location_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200)))",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_name_check",
+     "type": "c"
+    },
+    {
+     "def": "PRIMARY KEY (id)",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_pkey",
+     "type": "p"
+    },
+    {
+     "def": "CHECK (((remarks IS NULL) OR (length(remarks) <= 2000)))",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_remarks_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((site_type = ANY (ARRAY['fire'::text, 'safety'::text, 'shutdown'::text, 'regular'::text])))",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_site_type_check",
+     "type": "c"
+    },
+    {
+     "def": "CHECK ((status = ANY (ARRAY['active'::text, 'on_hold'::text, 'closed'::text])))",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_status_check",
+     "type": "c"
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "v": [
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_access_grants",
+     "name": "pnl_access_grants_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__amortization_check",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_check",
+     "type": 23,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__touch",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_touch",
+     "type": 19,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_immutable",
+     "tbl": "pnl_audit_log",
+     "name": "pnl_audit_log_immutable",
+     "type": 27,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_immutable",
+     "tbl": "pnl_audit_log",
+     "name": "pnl_audit_log_no_truncate",
+     "type": 34,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__budget_lines_check",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_check",
+     "type": 31,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_budget_revenue_lines",
+     "name": "pnl_budget_revenue_lines_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__budget_lines_check",
+     "tbl": "pnl_budget_revenue_lines",
+     "name": "pnl_budget_revenue_lines_check",
+     "type": 31,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__budget_versions_check",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_check",
+     "type": 23,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__budget_versions_no_delete",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_no_delete",
+     "type": 11,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__touch",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_touch",
+     "type": 19,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__touch",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_touch",
+     "type": 19,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__contract_components_check",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_check",
+     "type": 23,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__touch",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_touch",
+     "type": 19,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__contracts_no_overlap",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_no_overlap",
+     "type": 23,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__touch",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_touch",
+     "type": 19,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__figure_lines_check",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_check",
+     "type": 31,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__monthly_figures_check",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_check",
+     "type": 23,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__touch",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_touch",
+     "type": 19,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__figure_lines_check",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_check",
+     "type": 31,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_settings",
+     "name": "pnl_settings_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__touch",
+     "tbl": "pnl_settings",
+     "name": "pnl_settings_touch",
+     "type": 19,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_site_access",
+     "name": "pnl_site_access_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_audit",
+     "type": 29,
+     "enabled": "O"
+    },
+    {
+     "fn": "pnl__touch",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_touch",
+     "type": 19,
+     "enabled": "O"
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "v": [
+    {
+     "sig": "finance.pnl__amortization_check()",
+     "vol": "v",
+     "config": "",
+     "result": "trigger",
+     "secdef": false,
+     "src_md5": "4c852f18a88b5d52110c21d54a2ece10"
+    },
+    {
+     "sig": "finance.pnl__apply_default_structure(uuid)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "void",
+     "secdef": true,
+     "src_md5": "87de4008d66d6e60a0f3690b6acc9f2d"
+    },
+    {
+     "sig": "finance.pnl__apply_privileges()",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "void",
+     "secdef": false,
+     "src_md5": "5f8e7d4da3f013d7ab6b6d12fe9c7e22"
+    },
+    {
+     "sig": "finance.pnl__audit_event(text,text,uuid,uuid,uuid,date,jsonb,jsonb,text)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "void",
+     "secdef": true,
+     "src_md5": "2f788c86cbe0248cf11e37decc431329"
+    },
+    {
+     "sig": "finance.pnl__audit_immutable()",
+     "vol": "v",
+     "config": "",
+     "result": "trigger",
+     "secdef": false,
+     "src_md5": "5c5b6144417d6812fdce814ca30afab8"
+    },
+    {
+     "sig": "finance.pnl__audit_row()",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "trigger",
+     "secdef": true,
+     "src_md5": "ebed21924012a9687df6b2d57ae9349c"
+    },
+    {
+     "sig": "finance.pnl__begin_request(uuid,text)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "35c0b0eb173c1bb3842042f8c7c8bf38"
+    },
+    {
+     "sig": "finance.pnl__budget_lines_check()",
+     "vol": "v",
+     "config": "",
+     "result": "trigger",
+     "secdef": false,
+     "src_md5": "93da42e90ac3ae0158d0fed2d9a0dce3"
+    },
+    {
+     "sig": "finance.pnl__budget_versions_check()",
+     "vol": "v",
+     "config": "",
+     "result": "trigger",
+     "secdef": false,
+     "src_md5": "6132e24c0120d901567df852ef554bee"
+    },
+    {
+     "sig": "finance.pnl__budget_versions_no_delete()",
+     "vol": "v",
+     "config": "",
+     "result": "trigger",
+     "secdef": false,
+     "src_md5": "0da9a11e2c38ca52b4805fa1531e28c0"
+    },
+    {
+     "sig": "finance.pnl__build_installments(uuid)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "void",
+     "secdef": true,
+     "src_md5": "e85a4a0dcc8b6aff62bf140054384eb7"
+    },
+    {
+     "sig": "finance.pnl__bump_contract(uuid)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "integer",
+     "secdef": true,
+     "src_md5": "0aff5ab4658f84aff78c3ebe7c8c4ec9"
+    },
+    {
+     "sig": "finance.pnl__can_edit_any_site()",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "boolean",
+     "secdef": true,
+     "src_md5": "82e4aad53ca5b36e301f2395c2cb69b5"
+    },
+    {
+     "sig": "finance.pnl__check_version(text,integer,integer,timestamp with time zone,uuid)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "void",
+     "secdef": true,
+     "src_md5": "98065e02d4fe1fdcbda486fc8a2c8cae"
+    },
+    {
+     "sig": "finance.pnl__check_window(date,date)",
+     "vol": "i",
+     "config": "",
+     "result": "void",
+     "secdef": false,
+     "src_md5": "5c6e4a13a0ce8ade7b049eca1683072a"
+    },
+    {
+     "sig": "finance.pnl__choice(text,text[],text,text)",
+     "vol": "i",
+     "config": "",
+     "result": "text",
+     "secdef": false,
+     "src_md5": "8acaa00870d6b50c11ff36db875e1179"
+    },
+    {
+     "sig": "finance.pnl__contract_components_check()",
+     "vol": "v",
+     "config": "",
+     "result": "trigger",
+     "secdef": false,
+     "src_md5": "ec8433b8c13ee2561f34510271290390"
+    },
+    {
+     "sig": "finance.pnl__contract_for_update(uuid)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "finance.pnl_contracts",
+     "secdef": true,
+     "src_md5": "d4019d0a0a3016b3853c91fd94c2838b"
+    },
+    {
+     "sig": "finance.pnl__contracts_no_overlap()",
+     "vol": "v",
+     "config": "",
+     "result": "trigger",
+     "secdef": false,
+     "src_md5": "d6a5559159b56803a9580df6e0761ecb"
+    },
+    {
+     "sig": "finance.pnl__fail(text,text,jsonb)",
+     "vol": "v",
+     "config": "",
+     "result": "void",
+     "secdef": false,
+     "src_md5": "a7968351e278bfc62c22e0e7e12f4240"
+    },
+    {
+     "sig": "finance.pnl__figure_lines_check()",
+     "vol": "v",
+     "config": "",
+     "result": "trigger",
+     "secdef": false,
+     "src_md5": "5df4bb8f7e5d5211a3182c83637ea838"
+    },
+    {
+     "sig": "finance.pnl__finish_request(uuid,text,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "2d1e1283516583871ecd1bb167945d24"
+    },
+    {
+     "sig": "finance.pnl__first_closed_month(uuid,date,date)",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "date",
+     "secdef": true,
+     "src_md5": "5b312e3f65c43ad1f83bc7aa45305eae"
+    },
+    {
+     "sig": "finance.pnl__library_component(text,text,uuid)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "uuid",
+     "secdef": true,
+     "src_md5": "369e7fd758e9162b01cf23c271d231d1"
+    },
+    {
+     "sig": "finance.pnl__money(jsonb,text,boolean)",
+     "vol": "i",
+     "config": "",
+     "result": "numeric",
+     "secdef": false,
+     "src_md5": "92aec135ed3119b41fabf52dbfffc65b"
+    },
+    {
+     "sig": "finance.pnl__month(text,text)",
+     "vol": "i",
+     "config": "",
+     "result": "date",
+     "secdef": false,
+     "src_md5": "cf362dfb23e7da3bd8f4023b6b1bbf61"
+    },
+    {
+     "sig": "finance.pnl__monthly_figures_check()",
+     "vol": "v",
+     "config": "",
+     "result": "trigger",
+     "secdef": false,
+     "src_md5": "6045c7bc04f39d09b8726e43f544065e"
+    },
+    {
+     "sig": "finance.pnl__require(boolean,text)",
+     "vol": "v",
+     "config": "",
+     "result": "void",
+     "secdef": false,
+     "src_md5": "f1c6bbd7856c40140782739a55698786"
+    },
+    {
+     "sig": "finance.pnl__text(text,text,boolean,integer)",
+     "vol": "i",
+     "config": "",
+     "result": "text",
+     "secdef": false,
+     "src_md5": "8e612cb57453ad24920b0120b9e0275a"
+    },
+    {
+     "sig": "finance.pnl__touch()",
+     "vol": "v",
+     "config": "",
+     "result": "trigger",
+     "secdef": false,
+     "src_md5": "5de624e2f0cd268e6075438259ce8220"
+    },
+    {
+     "sig": "finance.pnl_add_contract_component(uuid,uuid,integer,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "0fe925921263a93114d52dac8c712a34"
+    },
+    {
+     "sig": "finance.pnl_budget_version_for_month(uuid,date)",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "uuid",
+     "secdef": true,
+     "src_md5": "184a98fa9c9d7b21a4754601402f43f2"
+    },
+    {
+     "sig": "finance.pnl_can_create_sites()",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "boolean",
+     "secdef": true,
+     "src_md5": "68156d9c032335a90341ac27c7f5d106"
+    },
+    {
+     "sig": "finance.pnl_can_edit_contract(uuid)",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "boolean",
+     "secdef": true,
+     "src_md5": "0b0a54c8b61538b731fba6a4bba90d09"
+    },
+    {
+     "sig": "finance.pnl_can_edit_site(uuid)",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "boolean",
+     "secdef": true,
+     "src_md5": "5cfba8781baf6807581a7b089b3275c4"
+    },
+    {
+     "sig": "finance.pnl_can_view_contract(uuid)",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "boolean",
+     "secdef": true,
+     "src_md5": "56a615776fdac12c9589aa2cced83617"
+    },
+    {
+     "sig": "finance.pnl_can_view_site(uuid)",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "boolean",
+     "secdef": true,
+     "src_md5": "10f2d6847a622c7be20ff725bc7ed260"
+    },
+    {
+     "sig": "finance.pnl_create_contract(uuid,uuid,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "298136b253468c9861073f359ec85ea5"
+    },
+    {
+     "sig": "finance.pnl_create_library_component(uuid,text,text,uuid)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "dba80a1c69ebe8bdabee2928fe5f1540"
+    },
+    {
+     "sig": "finance.pnl_create_site(uuid,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "5a5922bcd8a884dea9fce5c9b6cb772f"
+    },
+    {
+     "sig": "finance.pnl_current_actor_name()",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "text",
+     "secdef": true,
+     "src_md5": "9715f5c48c485f70451d1901d7ee6178"
+    },
+    {
+     "sig": "finance.pnl_discard_budget_draft(uuid,uuid,integer)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "3f98efed5a9efe338d0d475c6af02bca"
+    },
+    {
+     "sig": "finance.pnl_has_module_access()",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "boolean",
+     "secdef": true,
+     "src_md5": "975054aaf205f91e4eaafef52be1f957"
+    },
+    {
+     "sig": "finance.pnl_is_administrator()",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "boolean",
+     "secdef": true,
+     "src_md5": "f26bb27362dc020b585a7b5848798e41"
+    },
+    {
+     "sig": "finance.pnl_list_access()",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "TABLE(user_id uuid, display_name text, email text, erp_role text, has_page_key boolean, grant_scope text, site_access jsonb)",
+     "secdef": true,
+     "src_md5": "c28fef7303e62abaeef107842a0717ee"
+    },
+    {
+     "sig": "finance.pnl_log_client_error(text,text,text,uuid,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "void",
+     "secdef": true,
+     "src_md5": "b14fd5ae993fd45a7a347b033532cd53"
+    },
+    {
+     "sig": "finance.pnl_month_totals(uuid,date)",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "71fb8dd2ac4c9b7b09ea00df479169d0"
+    },
+    {
+     "sig": "finance.pnl_publish_budget_version(uuid,uuid,integer)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "6e06b92b5efb978163e66bcbfcce2faf"
+    },
+    {
+     "sig": "finance.pnl_renew_contract(uuid,uuid,integer,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "f5afb7c65e265cc44f4219c16f8a5cf7"
+    },
+    {
+     "sig": "finance.pnl_reorder_contract_components(uuid,uuid,integer,uuid[])",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "4b2a1cc189216d82f14782cb6a64e735"
+    },
+    {
+     "sig": "finance.pnl_save_amortization_schedule(uuid,uuid,uuid,integer,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "4ea0de8a18b5837740e2553c58014af4"
+    },
+    {
+     "sig": "finance.pnl_save_budget_draft(uuid,uuid,integer,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "9555179179418fdc606729e9a0a95da6"
+    },
+    {
+     "sig": "finance.pnl_save_monthly_figures(uuid,uuid,text,integer,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "f684563eb1387d52d29b0520c80ff138"
+    },
+    {
+     "sig": "finance.pnl_set_access_grant(uuid,uuid,text,text)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "b7e6e4acb407a062334a67ac91a5a18e"
+    },
+    {
+     "sig": "finance.pnl_set_amortization_status(uuid,uuid,integer,text,text)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "effe8c1e10a8630da1390289f120d33a"
+    },
+    {
+     "sig": "finance.pnl_set_contract_component_status(uuid,uuid,integer,text)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "13e4a945b78278a4b81f4245e8244a82"
+    },
+    {
+     "sig": "finance.pnl_set_month_status(uuid,uuid,text,integer,text,text)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "80e148d73e08a22d84038e2f7ff32063"
+    },
+    {
+     "sig": "finance.pnl_set_site_access(uuid,uuid,uuid,text)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "bb4cc4a32474132ef0c03ddbbf3cec0d"
+    },
+    {
+     "sig": "finance.pnl_set_site_active(uuid,uuid,integer,boolean)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "3a51a208464ed3d9e4b7b301babf15ef"
+    },
+    {
+     "sig": "finance.pnl_site_type_scope()",
+     "vol": "s",
+     "config": "search_path=public, pg_temp;row_security=off",
+     "result": "text[]",
+     "secdef": true,
+     "src_md5": "d682e80b8b86e1a58077a796c7d6436e"
+    },
+    {
+     "sig": "finance.pnl_update_contract(uuid,uuid,integer,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "282f5438ce6b95c018dd5a0ec3cbec19"
+    },
+    {
+     "sig": "finance.pnl_update_library_component(uuid,uuid,integer,text,boolean)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "2b302dab7e2ca9325a118ca80232bccc"
+    },
+    {
+     "sig": "finance.pnl_update_settings(uuid,integer,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "36b7fac04f342e2fd3f34df0e7da8bdc"
+    },
+    {
+     "sig": "finance.pnl_update_site(uuid,uuid,integer,jsonb)",
+     "vol": "v",
+     "config": "search_path=public, pg_temp",
+     "result": "jsonb",
+     "secdef": true,
+     "src_md5": "dd1ae07886031d2aeee16dd0606af98b"
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "v": [
+    {
+     "fn": "pnl__amortization_check",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__apply_default_structure",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__apply_privileges",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__audit_event",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__audit_immutable",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__audit_row",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__begin_request",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__budget_lines_check",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__budget_versions_check",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__budget_versions_no_delete",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__build_installments",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__bump_contract",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__can_edit_any_site",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__check_version",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__check_window",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__choice",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__contract_components_check",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__contract_for_update",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__contracts_no_overlap",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__fail",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__figure_lines_check",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__finish_request",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__first_closed_month",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__library_component",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__money",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__month",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__monthly_figures_check",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__require",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__text",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl__touch",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_add_contract_component",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_add_contract_component",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_budget_version_for_month",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_budget_version_for_month",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_can_create_sites",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_can_create_sites",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_can_edit_contract",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_can_edit_contract",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_can_edit_site",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_can_edit_site",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_can_view_contract",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_can_view_contract",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_can_view_site",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_can_view_site",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_create_contract",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_create_contract",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_create_library_component",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_create_library_component",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_create_site",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_create_site",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_current_actor_name",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_current_actor_name",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_discard_budget_draft",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_discard_budget_draft",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_has_module_access",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_has_module_access",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_is_administrator",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_is_administrator",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_list_access",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_list_access",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_log_client_error",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_log_client_error",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_month_totals",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_month_totals",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_publish_budget_version",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_publish_budget_version",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_renew_contract",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_renew_contract",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_reorder_contract_components",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_reorder_contract_components",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_save_amortization_schedule",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_save_amortization_schedule",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_save_budget_draft",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_save_budget_draft",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_save_monthly_figures",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_save_monthly_figures",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_set_access_grant",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_set_access_grant",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_set_amortization_status",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_set_amortization_status",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_set_contract_component_status",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_set_contract_component_status",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_set_month_status",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_set_month_status",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_set_site_access",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_set_site_access",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_set_site_active",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_set_site_active",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_site_type_scope",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_site_type_scope",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_update_contract",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_update_contract",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_update_library_component",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_update_library_component",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_update_settings",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_update_settings",
+     "grantee": "service_role"
+    },
+    {
+     "fn": "pnl_update_site",
+     "grantee": "authenticated"
+    },
+    {
+     "fn": "pnl_update_site",
+     "grantee": "service_role"
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "v": [
+    {
+     "tbl": "pnl_access_grants",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_access_grants",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_access_grants",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_access_grants",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_access_grants",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_access_grants",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_access_grants",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_access_grants",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_effective",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_amortization_effective",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_effective",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_effective",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_effective",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_effective",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_effective",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_effective",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_installments",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_amortization_installments",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_installments",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_installments",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_installments",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_installments",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_installments",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_installments",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_schedules",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_amortization_schedules",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_schedules",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_schedules",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_schedules",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_schedules",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_schedules",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_amortization_schedules",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_audit_log",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_audit_log",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_audit_log",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_audit_log",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_audit_log",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_audit_log",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_audit_log",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_audit_log",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_audit_log_id_seq",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_audit_log_id_seq",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_audit_log_id_seq",
+     "priv": "USAGE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_expense_lines",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_budget_expense_lines",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_expense_lines",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_expense_lines",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_expense_lines",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_expense_lines",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_expense_lines",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_expense_lines",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_revenue_lines",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_budget_revenue_lines",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_revenue_lines",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_revenue_lines",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_revenue_lines",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_revenue_lines",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_revenue_lines",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_revenue_lines",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_versions",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_budget_versions",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_versions",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_versions",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_versions",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_versions",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_versions",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_budget_versions",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_client_errors",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_client_errors",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_client_errors",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_client_errors",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_client_errors",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_client_errors",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_client_errors",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_client_errors",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_client_errors_id_seq",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_client_errors_id_seq",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_client_errors_id_seq",
+     "priv": "USAGE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_library",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_component_library",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_library",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_library",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_library",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_library",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_library",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_library",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_month",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_component_month",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_month",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_month",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_month",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_month",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_month",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_component_month",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contract_components",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_contract_components",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contract_components",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contract_components",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contract_components",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contract_components",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contract_components",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contract_components",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contracts",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_contracts",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contracts",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contracts",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contracts",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contracts",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contracts",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_contracts",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_expense_lines",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_expense_lines",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_expense_lines",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_expense_lines",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_expense_lines",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_expense_lines",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_expense_lines",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_expense_lines",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_month_summary",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_month_summary",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_month_summary",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_month_summary",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_month_summary",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_month_summary",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_month_summary",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_month_summary",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_monthly_figures",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_monthly_figures",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_monthly_figures",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_monthly_figures",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_monthly_figures",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_monthly_figures",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_monthly_figures",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_monthly_figures",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_request_log",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_request_log",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_request_log",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_request_log",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_request_log",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_request_log",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_request_log",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_request_log",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_revenue_lines",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_revenue_lines",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_revenue_lines",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_revenue_lines",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_revenue_lines",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_revenue_lines",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_revenue_lines",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_revenue_lines",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_settings",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_settings",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_settings",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_settings",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_settings",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_settings",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_settings",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_settings",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_site_access",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_site_access",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_site_access",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_site_access",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_site_access",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_site_access",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_site_access",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_site_access",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_sites",
+     "priv": "SELECT",
+     "grantee": "authenticated"
+    },
+    {
+     "tbl": "pnl_sites",
+     "priv": "DELETE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_sites",
+     "priv": "INSERT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_sites",
+     "priv": "REFERENCES",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_sites",
+     "priv": "SELECT",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_sites",
+     "priv": "TRIGGER",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_sites",
+     "priv": "TRUNCATE",
+     "grantee": "service_role"
+    },
+    {
+     "tbl": "pnl_sites",
+     "priv": "UPDATE",
+     "grantee": "service_role"
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "v": [
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_access_grants",
+     "name": "pnl_access_grants_read",
+     "qual": "((user_id = auth.uid()) OR finance.pnl_is_administrator())",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_amortization_installments",
+     "name": "pnl_amortization_installments_read",
+     "qual": "(EXISTS ( SELECT 1\n   FROM finance.pnl_amortization_schedules s\n  WHERE ((s.id = pnl_amortization_installments.schedule_id) AND finance.pnl_can_view_contract(s.contract_id))))",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_amortization_schedules",
+     "name": "pnl_amortization_schedules_read",
+     "qual": "finance.pnl_can_view_contract(contract_id)",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_audit_log",
+     "name": "pnl_audit_log_read",
+     "qual": "(finance.pnl_is_administrator() OR ((site_id IS NOT NULL) AND finance.pnl_can_view_site(site_id)))",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_budget_expense_lines",
+     "name": "pnl_budget_expense_lines_read",
+     "qual": "(EXISTS ( SELECT 1\n   FROM finance.pnl_budget_versions v\n  WHERE ((v.id = pnl_budget_expense_lines.budget_version_id) AND finance.pnl_can_view_contract(v.contract_id))))",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_budget_revenue_lines",
+     "name": "pnl_budget_revenue_lines_read",
+     "qual": "(EXISTS ( SELECT 1\n   FROM finance.pnl_budget_versions v\n  WHERE ((v.id = pnl_budget_revenue_lines.budget_version_id) AND finance.pnl_can_view_contract(v.contract_id))))",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_budget_versions",
+     "name": "pnl_budget_versions_read",
+     "qual": "finance.pnl_can_view_contract(contract_id)",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_client_errors",
+     "name": "pnl_client_errors_read",
+     "qual": "finance.pnl_is_administrator()",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_component_library",
+     "name": "pnl_component_library_read",
+     "qual": "finance.pnl_has_module_access()",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_contract_components",
+     "name": "pnl_contract_components_read",
+     "qual": "finance.pnl_can_view_contract(contract_id)",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_contracts",
+     "name": "pnl_contracts_read",
+     "qual": "finance.pnl_can_view_site(site_id)",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_expense_lines",
+     "name": "pnl_expense_lines_read",
+     "qual": "(EXISTS ( SELECT 1\n   FROM finance.pnl_monthly_figures m\n  WHERE ((m.id = pnl_expense_lines.monthly_figure_id) AND finance.pnl_can_view_contract(m.contract_id))))",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_monthly_figures",
+     "name": "pnl_monthly_figures_read",
+     "qual": "finance.pnl_can_view_contract(contract_id)",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_request_log",
+     "name": "pnl_request_log_read",
+     "qual": "(user_id = auth.uid())",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_revenue_lines",
+     "name": "pnl_revenue_lines_read",
+     "qual": "(EXISTS ( SELECT 1\n   FROM finance.pnl_monthly_figures m\n  WHERE ((m.id = pnl_revenue_lines.monthly_figure_id) AND finance.pnl_can_view_contract(m.contract_id))))",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_settings",
+     "name": "pnl_settings_read",
+     "qual": "finance.pnl_has_module_access()",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_site_access",
+     "name": "pnl_site_access_read",
+     "qual": "((user_id = auth.uid()) OR finance.pnl_is_administrator())",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    },
+    {
+     "cmd": "SELECT",
+     "tbl": "pnl_sites",
+     "name": "pnl_sites_read",
+     "qual": "finance.pnl_can_view_site(id)",
+     "roles": "{authenticated}",
+     "permissive": "PERMISSIVE",
+     "with_check": ""
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "v": [
+    {
+     "name": "pnl_amortization_effective",
+     "def_md5": "6c0ed8c61befcfa891ba393568ef53fa"
+    },
+    {
+     "name": "pnl_component_month",
+     "def_md5": "119131ee925096570c522b45dd8bd0cf"
+    },
+    {
+     "name": "pnl_month_summary",
+     "def_md5": "0f9fbeeb1ad925ce7c0a027d8e71ff34"
+    }
+   ]
+  }
+ ],
+ [
+  {
+   "v": {
+    "library": [
+     {
+      "kind": "child",
+      "name": "Bank Charges/ BD/BG/Labour License Expense",
+      "parent": "Admin & Other Misc. Expenses",
+      "template_sort": 2
+     },
+     {
+      "kind": "child",
+      "name": "Bank charges / BG",
+      "parent": "Admin & Other Misc. Expenses",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Bonus",
+      "parent": "Salary Cost",
+      "template_sort": 3
+     },
+     {
+      "kind": "child",
+      "name": "Business Promotion",
+      "parent": "Admin & Other Misc. Expenses",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Communication Expenses",
+      "parent": "Admin & Other Misc. Expenses",
+      "template_sort": 0
+     },
+     {
+      "kind": "child",
+      "name": "Cook Salary",
+      "parent": "Facilities & Site Keep-up",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "ESI / WC",
+      "parent": "Employee Benefit",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "ESIC",
+      "parent": "Employee Benefit",
+      "template_sort": 1
+     },
+     {
+      "kind": "child",
+      "name": "Employee welfare / benefit",
+      "parent": "Employee Benefit",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Equipment / Tools purchase",
+      "parent": "Fire Tender & Utility Vehicle",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "FT/Vehicle EMI",
+      "parent": "Fire Tender & Utility Vehicle",
+      "template_sort": 2
+     },
+     {
+      "kind": "child",
+      "name": "Fire Tender Rent",
+      "parent": "Fire Tender & Utility Vehicle",
+      "template_sort": 0
+     },
+     {
+      "kind": "child",
+      "name": "GMC/GPA/WC",
+      "parent": "Employee Benefit",
+      "template_sort": 2
+     },
+     {
+      "kind": "child",
+      "name": "Gratuity",
+      "parent": "Salary Cost",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Gross Salary",
+      "parent": "Salary Cost",
+      "template_sort": 0
+     },
+     {
+      "kind": "child",
+      "name": "House Rent",
+      "parent": "Facilities & Site Keep-up",
+      "template_sort": 0
+     },
+     {
+      "kind": "child",
+      "name": "Housekeeping & Furnishing Items",
+      "parent": "Facilities & Site Keep-up",
+      "template_sort": 2
+     },
+     {
+      "kind": "child",
+      "name": "Housekeeping salary & material",
+      "parent": "Facilities & Site Keep-up",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Indirect expenses",
+      "parent": "Admin & Other Misc. Expenses",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Insurance / Mediclaim",
+      "parent": "Employee Benefit",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Labour Licence fees",
+      "parent": "Admin & Other Misc. Expenses",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Medical Expense",
+      "parent": "Employee Benefit",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Medical Reimbursement/PME",
+      "parent": "Employee Benefit",
+      "template_sort": 4
+     },
+     {
+      "kind": "child",
+      "name": "National / Public Holiday Payment",
+      "parent": "Salary Cost",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Operational Cost",
+      "parent": "Employee Benefit",
+      "template_sort": 3
+     },
+     {
+      "kind": "child",
+      "name": "Overtime Payment",
+      "parent": "Salary Cost",
+      "template_sort": 1
+     },
+     {
+      "kind": "child",
+      "name": "PF",
+      "parent": "Employee Benefit",
+      "template_sort": 0
+     },
+     {
+      "kind": "child",
+      "name": "Petrol & Diesel",
+      "parent": "Fire Tender & Utility Vehicle",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Provident Fund (PF)",
+      "parent": "Employee Benefit",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Purchase / repair & maint.",
+      "parent": "Fire Tender & Utility Vehicle",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Repair & Maint. Equipments",
+      "parent": "Facilities & Site Keep-up",
+      "template_sort": 3
+     },
+     {
+      "kind": "child",
+      "name": "Travelling & Conveyance Expenses",
+      "parent": "Admin & Other Misc. Expenses",
+      "template_sort": 1
+     },
+     {
+      "kind": "child",
+      "name": "Uniform / PPE",
+      "parent": "Uniform/PPE's",
+      "template_sort": 0
+     },
+     {
+      "kind": "child",
+      "name": "Vehicle Rent",
+      "parent": "Facilities & Site Keep-up",
+      "template_sort": 1
+     },
+     {
+      "kind": "child",
+      "name": "Vehicle Repair & Maintenance",
+      "parent": "Fire Tender & Utility Vehicle",
+      "template_sort": 1
+     },
+     {
+      "kind": "child",
+      "name": "Vehicle rent (temporary)",
+      "parent": "Fire Tender & Utility Vehicle",
+      "template_sort": null
+     },
+     {
+      "kind": "child",
+      "name": "Voucher Payment",
+      "parent": "Salary Cost",
+      "template_sort": 2
+     },
+     {
+      "kind": "parent",
+      "name": "Admin & Other Misc. Expenses",
+      "parent": null,
+      "template_sort": 4
+     },
+     {
+      "kind": "parent",
+      "name": "Employee Benefit",
+      "parent": null,
+      "template_sort": 1
+     },
+     {
+      "kind": "parent",
+      "name": "Facilities & Site Keep-up",
+      "parent": null,
+      "template_sort": 2
+     },
+     {
+      "kind": "parent",
+      "name": "Fire Tender & Utility Vehicle",
+      "parent": null,
+      "template_sort": 5
+     },
+     {
+      "kind": "parent",
+      "name": "Salary Cost",
+      "parent": null,
+      "template_sort": 0
+     },
+     {
+      "kind": "parent",
+      "name": "Uniform/PPE's",
+      "parent": null,
+      "template_sort": 3
+     }
+    ],
+    "settings": [
+     {
+      "target": 12,
+      "warning": 8,
+      "currency": "INR"
+     }
+    ]
+   }
+  }
+ ]
+]

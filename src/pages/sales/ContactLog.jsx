@@ -1,6 +1,7 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { History, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useBilling } from '../../contexts/BillingContext';
+import { resolveCommercialOcNo, useFinanceOcDetailsMap } from '../../components/commercial/FinanceOcDetails';
 
 const PAGE_SIZE = 10;
 
@@ -21,16 +22,23 @@ const ContactLog = () => {
     );
   };
 
+  // Same single OC No. as Contract Management: Finance-owned first, stored PO value for history.
+  const financeOcMap = useFinanceOcDetailsMap(useMemo(() => commercialPOs.map((p) => p.id), [commercialPOs]));
+  const displayOcNo = useCallback(
+    (po) => resolveCommercialOcNo(po, financeOcMap[po?.id]).value,
+    [financeOcMap]
+  );
+
   const filteredList = useMemo(() => {
     if (!searchTerm.trim()) return commercialPOs;
     const s = searchTerm.toLowerCase();
     return commercialPOs.filter(
       (p) =>
-        p.ocNumber?.toLowerCase().includes(s) ||
+        displayOcNo(p).toLowerCase().includes(s) ||
         p.legalName?.toLowerCase().includes(s) ||
         p.currentCoordinator?.toLowerCase().includes(s)
     );
-  }, [commercialPOs, searchTerm]);
+  }, [commercialPOs, searchTerm, displayOcNo]);
 
   const [page, setPage] = useState(1);
   useEffect(() => { setPage(1); }, [searchTerm]);
@@ -97,7 +105,7 @@ const ContactLog = () => {
                         {start + idx + 1}
                       </td>
                       <td className="px-1.5 sm:px-2 py-2 text-[10px] sm:text-xs text-gray-900 min-w-0 text-center">
-                        <TextCell value={po.ocNumber} className="text-center font-semibold font-mono" />
+                        <TextCell value={displayOcNo(po)} className="text-center font-semibold font-mono" />
                       </td>
                       <td className="px-1.5 sm:px-2 py-2 text-[10px] sm:text-xs text-gray-700 min-w-0 text-center">
                         <TextCell value={po.legalName} className="text-center" />
@@ -165,7 +173,7 @@ const ContactLog = () => {
       {viewHistoryPoId && poForHistory && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">Contact History – {poForHistory.ocNumber}</h3>
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">Contact History – {displayOcNo(poForHistory) || '–'}</h3>
             <p className="text-sm text-gray-500 mb-4">Names/numbers of previous coordinators</p>
             <div className="rounded-lg border border-gray-300 overflow-hidden bg-info-soft p-2">
               <div className="bg-white rounded-md overflow-hidden">

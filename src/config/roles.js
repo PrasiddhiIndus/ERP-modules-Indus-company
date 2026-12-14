@@ -113,6 +113,7 @@ export function getAccessibleSubModulePaths(profile, userMetadata = null) {
     paths.add(PROJECTS_ENQUIRY_KPI_PATH);
     paths.add(FINANCE_MASTER_PO_AT_GLANCE_PATH);
     paths.add(PETTY_CASH_APP_PATH);
+    paths.add(PNL_APP_PATH);
     for (const tabKey of ADMIN_RECRUITMENT_WORKFLOW_KEYS) {
       const tabPath = ADMIN_RECRUITMENT_TAB_PATHS[tabKey];
       if (tabPath) paths.add(tabPath);
@@ -242,6 +243,12 @@ function collectSubModulePaths(profile, userMetadata = null) {
       const moduleDef = NAV_MODULE_TREE.find((m) => m.value === "admin");
       const subDef = moduleDef?.subModules?.find((s) => s.value === subKey);
       if (subDef?.pathPrefix) paths.add(subDef.pathPrefix);
+      continue;
+    }
+
+    // P&L module keys (pnl, pnl.fire, pnl.safety) → the P&L page only
+    if (isPnlAccessKey(subKey)) {
+      paths.add(PNL_APP_PATH);
       continue;
     }
 
@@ -440,6 +447,8 @@ export function getPartialAccessModuleKeys(profile, userMetadata = null) {
   for (const subKey of getEffectiveAllowedSubModules(profile, userMetadata)) {
     const mod = String(subKey).split(".")[0];
     if (mod && !full.has(mod) && isRoutableModuleKey(mod)) partial.add(mod);
+    // P&L keys live under Finance in the sidebar.
+    if (isPnlAccessKey(subKey) && !full.has("finance") && isRoutableModuleKey("finance")) partial.add("finance");
     // Fleet page key is still `operations.fleet` — also expose top-level `fleet` in the sidebar.
     if (
       (subKey === FLEET_SUBMODULE_KEY || String(subKey).startsWith(`${FLEET_SUBMODULE_KEY}.`)) &&
@@ -555,6 +564,15 @@ export function isConferenceRoomsKey(key) {
 /** Finance → Master PO At Glance: opt-in page (Super Admins always; otherwise User Management tick only). */
 export const FINANCE_MASTER_PO_AT_GLANCE_SUBMODULE_KEY = "finance.po-at-glance";
 export const FINANCE_MASTER_PO_AT_GLANCE_PATH = "/app/accounts-finance/po-at-glance";
+/**
+ * P&L module (finance.pnl_* backend). Its own page key `pnl` plus opt-in site-type scopes
+ * `pnl.fire` / `pnl.safety` — independent of Finance and of Site Ledger's finance.pl keys.
+ * The database decides what each user sees (finance.pnl_has_module_access); these keys only open the page.
+ */
+export const PNL_SUBMODULE_KEY = "pnl";
+export const PNL_SCOPE_KEYS = ["pnl.fire", "pnl.safety"];
+export const PNL_APP_PATH = "/app/accounts-finance/pl-redesign";
+export const isPnlAccessKey = (key) => key === PNL_SUBMODULE_KEY || String(key || "").startsWith(`${PNL_SUBMODULE_KEY}.`);
 
 export const CRM_OUTREACH_CLIENT_SUBMODULE_KEY = "crmOutreach.client";
 export const CRM_OUTREACH_INHOUSE_SUBMODULE_KEY = "crmOutreach.inhouse";
@@ -1350,7 +1368,6 @@ export const NAV_MODULE_TREE = [
       { value: "commercialMt.po-entry",          label: "Contract Management",        pathPrefix: "/app/commercial/manpower-training/po-entry" },
       { value: "commercialMt.contact-log",       label: "Contact Log",                pathPrefix: "/app/commercial/manpower-training/contact-log" },
       { value: "commercialMt.fire-tender-management", label: "Fire Tender Management", pathPrefix: "/app/commercial/manpower-training/fire-tender-management" },
-      { value: "commercialMt.po-at-glance",      label: "PO At Glance",               pathPrefix: "/app/commercial/manpower-training/po-at-glance" },
     ],
   },
   {
@@ -1513,6 +1530,17 @@ export const NAV_MODULE_TREE = [
         tabModules: [
           { value: "finance.pl.fire", label: "Fire", optIn: true, badge: "sites" },
           { value: "finance.pl.safety", label: "Safety", optIn: true, badge: "sites" },
+        ],
+      },
+      {
+        // Opt-in: never implied by the Finance module or "all pages" (the database grants P&L only with these keys).
+        value: PNL_SUBMODULE_KEY,
+        label: "P&L (new module)",
+        pathPrefix: PNL_APP_PATH,
+        optIn: true,
+        tabModules: [
+          { value: "pnl.fire", label: "Fire", optIn: true, badge: "sites" },
+          { value: "pnl.safety", label: "Safety", optIn: true, badge: "sites" },
         ],
       },
       {
@@ -2360,6 +2388,18 @@ export function getNavPageKeyForPath(pathname) {
  * Paths no navigation page owns fall back to the route guard alone.
  * Read-only: never changes what the route guard allows.
  */
+/**
+ * The P&L (new module) page: Super Admin / Super Admin Pro, or any of the `pnl`, `pnl.fire`,
+ * `pnl.safety` keys. One rule for the sidebar and every navigation list.
+ */
+export function canSeePnlPage(profile, accessibleModules, userMetadata = null) {
+  const role = normalizeAppRole(profile?.role);
+  if (role === ROLES.SUPER_ADMIN || role === ROLES.SUPER_ADMIN_PRO) return true;
+  return [PNL_SUBMODULE_KEY, ...PNL_SCOPE_KEYS].some((k) =>
+    canSeeSubModule(profile, accessibleModules || new Set(), k, userMetadata)
+  );
+}
+
 export function canSeeNavPath(pathname, { profile, accessibleModules, subModulePaths, userMetadata = null } = {}) {
   const mods = accessibleModules || new Set();
   const email = userMetadata?.email || profile?.email || "";
@@ -2370,6 +2410,7 @@ export function canSeeNavPath(pathname, { profile, accessibleModules, subModuleP
   const keys = getNavPageKeysForPath(path);
   if (!keys.length) return true;
   return keys.some((key) => {
+    if (key === PNL_SUBMODULE_KEY || PNL_SCOPE_KEYS.includes(key)) return canSeePnlPage(profile, mods, meta);
     if (key === HR_RECRUITMENT_FAMILY.parentKey) return hasAnyRecruitmentTabAccess(profile, mods, meta, "hr");
     if (key === ADMIN_RECRUITMENT_FAMILY.parentKey) return hasAnyRecruitmentTabAccess(profile, mods, meta, "admin");
     // Task Allotment still opens for Project Dashboard holders (its original access rule).

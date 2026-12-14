@@ -19,7 +19,9 @@ import {
   PROBATION_REVIEWS_APP_PATH,
   RULES_CONSOLE_SUBMODULE_KEY,
   PETTY_CASH_SUBMODULE_KEY,
+  PNL_SUBMODULE_KEY,
   canSeeNavPath,
+  canSeePnlPage,
   canSeeSubModule,
   getNavVisibleModuleKeys,
   getOpenableIevCostingTabs,
@@ -162,6 +164,7 @@ function expandTreeSubmodule(modValue, sub) {
   else if (sub.value === "projects.po") gate = "contract";
   else if (sub.value === "fireTender.costing") gate = "ievCosting";
   else if (sub.value === "finance.pl") gate = "financePl";
+  else if (sub.value === PNL_SUBMODULE_KEY) gate = "pnl";
   else if (sub.value === HR_RECRUITMENT_FAMILY.parentKey) gate = "hrRecruitment";
   else if (sub.value === ADMIN_RECRUITMENT_SUBMODULE_KEY) gate = "adminRecruitment";
   else if (sub.value === RULES_CONSOLE_SUBMODULE_KEY) gate = "rulesConsole";
@@ -242,6 +245,8 @@ export function canSeeSidebarPage(page, ctx) {
       return getOpenableProjectsContractTabs(ctx.profile, ctx.accessibleModules, ctx.subModulePaths).length > 0;
     case "ievCosting":
       return getOpenableIevCostingTabs(ctx.profile, ctx.accessibleModules, ctx.subModulePaths).length > 0;
+    case "pnl":
+      return canSeePnlPage(ctx.profile, ctx.accessibleModules, meta);
     case "financePl": {
       const hasPl = canSeeSubModule(ctx.profile, ctx.accessibleModules, "finance.pl", meta);
       const hasScope =

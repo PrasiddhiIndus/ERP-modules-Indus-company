@@ -1,0 +1,28 @@
+{
+ "audit_log_seq_last": 43,
+ "pnl_rows": {
+  "access_grants": 0,
+  "amortization_schedules": 0,
+  "audit_log": 43,
+  "budget_versions": 0,
+  "client_errors": 0,
+  "component_library": 43,
+  "contract_components": 0,
+  "contracts": 0,
+  "expense_lines": 0,
+  "monthly_figures": 0,
+  "request_log": 0,
+  "revenue_lines": 0,
+  "site_access": 0,
+  "sites": 0
+ },
+ "profiles": {
+  "admin_or_hod": 3,
+  "super_admin": 9,
+  "super_admin_pro": 1,
+  "total": 252,
+  "with_finance_module_not_admin": 2,
+  "with_finance_pl_key_not_admin": 1,
+  "with_finance_pnl_key": 0
+ }
+}

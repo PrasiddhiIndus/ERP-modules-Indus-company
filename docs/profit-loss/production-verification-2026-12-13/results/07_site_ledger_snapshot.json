@@ -1,0 +1,179 @@
+{
+ "q_slcat": {
+  "catalog_md5": "41fa52434c00baf3d3ac573497239dd1",
+  "finance_default_acl": [
+   "r:authenticated=arwdDxtm/postgres;service_role=arwdDxtm/postgres",
+   "S:authenticated=rwU/postgres;service_role=rwU/postgres"
+  ],
+  "functions": 31,
+  "grants_authenticated_on_site_ledger": {
+   "DELETE": 9,
+   "INSERT": 10,
+   "REFERENCES": 19,
+   "SELECT": 22,
+   "TRIGGER": 19,
+   "TRUNCATE": 9,
+   "UPDATE": 10
+  },
+  "policies": 29,
+  "tables": 22,
+  "triggers": 33,
+  "views": 2
+ },
+ "q_slsnap": [
+  {
+   "changed_since_pnl": 0,
+   "max_updated_at": null,
+   "md5": "d41d8cd98f00b204e9800998ecf8427e",
+   "rows": 0,
+   "table": "bank_format_lines"
+  },
+  {
+   "changed_since_pnl": 0,
+   "max_updated_at": null,
+   "md5": "d41d8cd98f00b204e9800998ecf8427e",
+   "rows": 0,
+   "table": "bank_format_sheets"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "2211e18c365bd43b798f7062abae6127",
+   "rows": 156,
+   "table": "budget_expense_lines"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "bda769e4c0cdecedb481e4d187404c5c",
+   "rows": 18,
+   "table": "budget_revenue_lines"
+  },
+  {
+   "changed_since_pnl": 0,
+   "max_updated_at": "2026-11-30T05:39:25.318673+00:00",
+   "md5": "692c6a3490aef8f9249936c1b810fd8c",
+   "rows": 17,
+   "table": "budget_versions"
+  },
+  {
+   "changed_since_pnl": 0,
+   "max_updated_at": "2026-11-19T05:59:56.944776+00:00",
+   "md5": "188d87a50435cc39926071282558b5f2",
+   "rows": 13,
+   "table": "cost_allocations"
+  },
+  {
+   "changed_since_pnl": 0,
+   "max_updated_at": "2026-11-26T07:01:14.828276+00:00",
+   "md5": "b11a169472ef9bb8df6427b49103c987",
+   "rows": 123,
+   "table": "expense_child_heads"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "38c155619b4af1740ef80fd3fd13c012",
+   "rows": 2649,
+   "table": "expense_entry_lines"
+  },
+  {
+   "changed_since_pnl": 0,
+   "max_updated_at": "2026-11-23T10:10:13.86097+00:00",
+   "md5": "2883b549496f72597e8afc5146c4c43a",
+   "rows": 6,
+   "table": "expense_parent_heads"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "d41d8cd98f00b204e9800998ecf8427e",
+   "rows": 0,
+   "table": "figure_change_history"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "d41d8cd98f00b204e9800998ecf8427e",
+   "rows": 0,
+   "table": "import_export_logs"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "6361680384d474551cc78549d489bdf1",
+   "rows": 25,
+   "table": "ledger_change_history"
+  },
+  {
+   "changed_since_pnl": 0,
+   "max_updated_at": "2026-11-30T05:39:25.318673+00:00",
+   "md5": "37a48c49c94cadb07aabeb349269b736",
+   "rows": 148,
+   "table": "period_entries"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "521f6a131daa70d0e93c27086482f56b",
+   "rows": 296,
+   "table": "period_entry_snapshots"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "d41d8cd98f00b204e9800998ecf8427e",
+   "rows": 0,
+   "table": "period_save_requests"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "73fb9a7536ff1343aae81fc9b22b2cef",
+   "rows": 1,
+   "table": "pl_occ_state"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "59691dbf6f610a37da076490f60786be",
+   "rows": 192,
+   "table": "revenue_entry_lines"
+  },
+  {
+   "changed_since_pnl": 0,
+   "max_updated_at": "2026-11-23T10:11:15.990774+00:00",
+   "md5": "67b98e204a717c9ed250275866d0e413",
+   "rows": 10,
+   "table": "revenue_heads"
+  },
+  {
+   "changed_since_pnl": 0,
+   "max_updated_at": "2026-06-10T05:33:54.60282+00:00",
+   "md5": "58709ebef680336609ebe2ab9be38bf6",
+   "rows": 2,
+   "table": "settings"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "4677388c77e1e82292b5db73f41c1970",
+   "rows": 539,
+   "table": "site_expense_structure"
+  },
+  {
+   "changed_since_pnl": 0,
+   "max_updated_at": "2026-11-30T05:39:25.318673+00:00",
+   "md5": "7365f18932d38fd25dcfaf3c275816bb",
+   "rows": 30,
+   "table": "sites"
+  },
+  {
+   "changed_since_pnl": null,
+   "max_updated_at": null,
+   "md5": "d41d8cd98f00b204e9800998ecf8427e",
+   "rows": 0,
+   "table": "user_site_access"
+  }
+ ]
+}

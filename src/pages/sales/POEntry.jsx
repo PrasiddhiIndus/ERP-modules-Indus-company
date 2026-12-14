@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { readCommercialDashboardView } from '../commercial/commercialDashboardNav';
 import { Plus, Search, Pencil, Trash2, History, ChevronLeft, ChevronRight, Paperclip, Eye, Share2, Link2, Download } from 'lucide-react';
@@ -33,6 +33,23 @@ import {
 import ClientLegalNameAutocomplete from '../../components/commercial/ClientLegalNameAutocomplete';
 import PoClientPincodeFields from '../../components/PoClientPincodeFields';
 import FormDateInput from "../../components/FormDateInput";
+import FinanceOcDetailsFields, {
+  financeOcNote,
+  financeOcValues,
+  resolveCommercialOcNo,
+  useFinanceOcDetails,
+  useFinanceOcDetailsMap,
+} from '../../components/commercial/FinanceOcDetails';
+import PoWoSignaturePanel from './poWorkflow/PoWoSignaturePanel';
+import { CommercialOcNoCell } from './poWorkflow/CommercialOcNoCell';
+import ReimbursementMultiSelect from '../../components/commercial/ReimbursementMultiSelect';
+import {
+  parsePoReimbursementTypes,
+  poReimbursementHasOther,
+  poReimbursementLabel,
+  serializePoReimbursementTypes,
+} from '../../utils/poReimbursement';
+import { listPoWfStatus, poWfErrorMessage, submitPoWf } from './poWorkflow/poWfApi';
 
 import {
   deriveBillToShipToPinSameFromPo,
@@ -328,28 +345,7 @@ const emptyRateCategoryRow = () => ({
   rateEscalation4: '',
 });
 
-/** Reimbursement options on Manpower PO / Financials. */
-const PO_REIMBURSEMENT_OTHER = 'other';
-const PO_REIMBURSEMENT_OPTIONS = [
-  { value: 'gratuity', label: 'Gratuity' },
-  { value: 'bonus', label: 'Bonus' },
-  { value: 'nh_ph', label: 'NH/PH' },
-  { value: 'arrears', label: 'Arrears' },
-  { value: 'pf_esic', label: 'PF/ESIC' },
-  { value: 'accommodation', label: 'Accommodation' },
-  { value: 'transportation', label: 'Transportation' },
-  { value: PO_REIMBURSEMENT_OTHER, label: 'Other' },
-];
-
-function poReimbursementLabel(type, otherText) {
-  const key = String(type || '').trim();
-  if (!key) return '';
-  if (key === PO_REIMBURSEMENT_OTHER) {
-    const other = String(otherText || '').trim();
-    return other ? `Other — ${other}` : 'Other';
-  }
-  return PO_REIMBURSEMENT_OPTIONS.find((o) => o.value === key)?.label || key;
-}
+// Reimbursement options on Manpower PO / Financials (multi-select): src/utils/poReimbursement.js.
 
 /** Max Rate Escalation columns shown in PO Entry when Price Escalation = Yes. */
 const RATE_ESCALATION_MAX = 4;
@@ -735,16 +731,6 @@ function getFinancialYear() {
   const y = d.getFullYear();
   const m = d.getMonth();
   return m >= 3 ? `${y.toString().slice(2)}/${(y + 1).toString().slice(2)}` : `${(y - 1).toString().slice(2)}/${y.toString().slice(2)}`;
-}
-
-function generateOCNumber(vertical, series) {
-  const fy = getFinancialYear();
-  const seq = String(series).padStart(5, '0');
-  return `IFSPL-${vertical}-OC-${fy}-${seq}`;
-}
-
-function buildOcBase(verticalLabel, fy) {
-  return `IFSPL-${verticalLabel}-OC-${fy}`;
 }
 
 function parseStructuredOcMt(ocNumber) {
@@ -1378,7 +1364,7 @@ const initialForm = {
   revisedPO: false, renewalPending: false,
   poBasis: PO_BASIS_WITH_PO,
   poEffectiveDate: '',
-  reimbursementType: '',
+  reimbursementType: [],
   reimbursementOther: '',
   priceEscalationEnabled: false,
   rateEscalationCount: 1,
@@ -1404,13 +1390,16 @@ const POEntry = () => {
   const [gstTypeError, setGstTypeError] = useState('');
   const [saveError, setSaveError] = useState('');
   const [savingPo, setSavingPo] = useState(false);
+  // PO/WO approval workflow (Creator → Commercial Manager → Commercial HOD → Finance).
+  const [formWfState, setFormWfState] = useState(null);
+  const submitAfterSaveRef = useRef(false);
+  const formWfLocked = Boolean(editId && formWfState?.in_workflow && formWfState.status === 'pending');
   const [siteOcSaveConfirmOpen, setSiteOcSaveConfirmOpen] = useState(false);
   const skipSiteOcConfirmRef = useRef(false);
   const pendingCreateIdRef = useRef(null);
   const renewalAlertShownRef = useRef(false);
   const [sortConfig, setSortConfig] = useState({ key: 'modified', direction: 'desc' });
 
-  const fyForOc = formData.ocFyEdit || getFinancialYear();
 
   const currentActorName = getCommercialPoActorDisplayName(userProfile, user);
   const poFieldAclLabel = poEntryAclDepartmentLabel(userProfile);
@@ -1630,6 +1619,25 @@ const POEntry = () => {
     navigate(location.pathname, { replace: true, state: null });
   };
 
+  // Single OC No. shown in Contract Management: Finance-owned (cm_oc_master) first, stored PO value for history.
+  const financeOcMap = useFinanceOcDetailsMap(useMemo(() => commercialPOs.map((p) => p.id), [commercialPOs]));
+  const displayOcNo = useCallback(
+    (po) => resolveCommercialOcNo(po, financeOcMap[po?.id]).value,
+    [financeOcMap]
+  );
+
+  const [poWfStatusMap, setPoWfStatusMap] = useState({});
+  const poWfIdsKey = useMemo(() => commercialPOs.map((p) => p.id).filter(Boolean).sort().join(','), [commercialPOs]);
+  useEffect(() => {
+    let alive = true;
+    listPoWfStatus(poWfIdsKey ? poWfIdsKey.split(',') : [])
+      .then((m) => alive && setPoWfStatusMap(m))
+      .catch(() => alive && setPoWfStatusMap({}));
+    return () => {
+      alive = false;
+    };
+  }, [poWfIdsKey, showForm, viewPoId]);
+
   const filteredList = useMemo(() => {
     // Hide supplementary/mock POs from PO Entry UI — only manage the parent PO here.
     const base = commercialPOs.filter((p) => !p.isSupplementary);
@@ -1652,20 +1660,20 @@ const POEntry = () => {
     const s = searchTerm.toLowerCase();
     return list.filter(
       (p) =>
-        p.ocNumber?.toLowerCase().includes(s) ||
+        displayOcNo(p).toLowerCase().includes(s) ||
         p.poWoNumber?.toLowerCase().includes(s) ||
         p.legalName?.toLowerCase().includes(s) ||
         p.locationName?.toLowerCase().includes(s) ||
         p.siteId?.toLowerCase().includes(s)
     );
-  }, [commercialPOs, searchTerm, departmentFilter, manpowerBillingTypeFilter, listPoBasisFilter, dashboardView]);
+  }, [commercialPOs, searchTerm, departmentFilter, manpowerBillingTypeFilter, listPoBasisFilter, dashboardView, displayOcNo]);
 
   const sortedFilteredList = useMemo(() => {
     const dir = sortConfig.direction === 'asc' ? 1 : -1;
     return [...filteredList].sort((a, b) => {
       const getValue = (po) => {
         switch (sortConfig.key) {
-          case 'ocNumber': return String(po.ocNumber || '').toLowerCase();
+          case 'ocNumber': return displayOcNo(po).toLowerCase();
           case 'siteLocation': return String(po.locationName || '').toLowerCase();
           case 'client': return String(po.legalName || '').toLowerCase();
           case 'poWo': return String(po.poWoNumber || '').toLowerCase();
@@ -1708,7 +1716,7 @@ const POEntry = () => {
       .slice(0, 3)
       .map((po) => {
         const days = renewalDaysLeftFromEnd(po.endDate || po.end_date);
-        const oc = po.ocNumber || po.oc_number || 'PO/WO';
+        const oc = displayOcNo(po) || 'PO/WO';
         return `${oc} (${days}d)`;
       })
       .join(', ');
@@ -1756,7 +1764,13 @@ const POEntry = () => {
     const fy = getFinancialYear();
     const sameFy = commercialPOs.filter((p) => p.ocNumber && p.ocNumber.includes(fy));
     const nums = sameFy.map((p) => parseInt(p.ocNumber?.split('-').pop() || '0', 10));
-    return (Math.max(0, ...nums) + 1).toString().padStart(5, '0');
+    // New POs no longer carry an OC entered here, so Without-PO WOPO-<fy>-NNNNN serials keep the sequence unique.
+    const wopoPrefix = `WOPO-${fy.replace(/\//g, '-')}-`.toLowerCase();
+    commercialPOs.forEach((p) => {
+      const wo = String(p.poWoNumber || p.po_wo_number || '').trim().toLowerCase();
+      if (wo.startsWith(wopoPrefix)) nums.push(parseInt(wo.slice(wopoPrefix.length), 10) || 0);
+    });
+    return (Math.max(0, ...nums.filter(Number.isFinite)) + 1).toString().padStart(5, '0');
   }, [commercialPOs]);
 
   const handleOpenAdd = () => {
@@ -1775,7 +1789,7 @@ const POEntry = () => {
       ocSeries: nextSeries,
       ocFyEdit: null,
       vendorCodeDigits: '',
-      ocNumber: useWithout ? dummies.ocNumber : '',
+      ocNumber: '',
       poWoNumber: dummies.poWoNumber,
       poBasis: useWithout ? PO_BASIS_WITHOUT_PO : PO_BASIS_WITH_PO,
     });
@@ -1870,7 +1884,7 @@ const POEntry = () => {
       ...resolveMtPaymentTermsForForm(po.paymentTerms || ''),
       poDate: po.poDate || '',
       poEffectiveDate: po.poEffectiveDate || po.po_effective_date || po.startDate || po.start_date || '',
-      reimbursementType: po.reimbursementType || po.reimbursement_type || '',
+      reimbursementType: parsePoReimbursementTypes(po.reimbursementType ?? po.reimbursement_type),
       reimbursementOther: po.reimbursementOther || po.reimbursement_other || '',
       priceEscalationEnabled: po.priceEscalationEnabled === true || po.price_escalation_enabled === true,
       rateEscalationCount: clampRateEscalationCount(
@@ -2075,6 +2089,11 @@ const POEntry = () => {
 
   const savePO = async () => {
     if (savingPo) return;
+    if (formWfLocked) {
+      submitAfterSaveRef.current = false;
+      toast.warning('This PO/WO is waiting for approval and cannot be changed until it is approved or returned.');
+      return;
+    }
     if (canGstin && formData.gstin && !validateGSTIN(formData.gstin)) {
       setGstinError('Fix GSTIN before saving');
       toast.warning('Fix GSTIN before saving.');
@@ -2114,21 +2133,11 @@ const POEntry = () => {
       verticalLabel: formData.vertical || 'Manpower',
       ocSeries: formData.ocSeries || nextSeries,
     });
-    let ocNum = '';
-    let paddedVendorForSave = '';
-    if (!isWithoutPo) {
-      const trimmedManualOc = (formData.ocNumber || '').trim();
-      if (canOcNumber && !trimmedManualOc) {
-        setSaveError('Enter OC number.');
-        toast.warning('Enter OC number.');
-        return;
-      }
-      ocNum = trimmedManualOc;
-      paddedVendorForSave = String(formData.vendorCodeDigits ?? '').trim();
-    } else {
-      const effectiveOc = (formData.ocNumber || '').trim() || dummies.ocNumber;
-      ocNum = effectiveOc || generateOCNumber(formData.vertical || 'Manpower', formData.ocSeries || nextSeries);
-    }
+    // OC No. is Finance-owned (Finance → Master PO At Glance). Commercial never enters or changes it:
+    // a new PO/WO saves none, an existing one keeps exactly the billing.po_wo.oc_number it already has.
+    const storedPoForOc = editId ? commercialPOs.find((p) => p.id === editId) : null;
+    const ocNum = String(storedPoForOc?.ocNumber ?? storedPoForOc?.oc_number ?? '').trim();
+    const paddedVendorForSave = !isWithoutPo ? String(formData.vendorCodeDigits ?? '').trim() : '';
     const priorActivePo =
       !editId ? getLatestPoForSiteOc(commercialPOs, formData.siteId.trim(), ocNum) : null;
     const newPoWo = String(formData.newCyclePoWoNumber || '').trim();
@@ -2144,7 +2153,7 @@ const POEntry = () => {
     const conflictPoWo = canPoFinancials
       ? trimmedPoWoNumber
       : (prevPo?.poWoNumber || prevPo?.po_wo_number || trimmedPoWoNumber);
-    const conflictOc = canOcNumber ? ocNum : (prevPo?.ocNumber || prevPo?.oc_number || ocNum);
+    const conflictOc = ocNum;
     if (canPoFinancials || canOcNumber || canStartDate || canEndDate || !editId) {
       const poSaveConflict = findCommercialPoSaveConflict(
         commercialPOs,
@@ -2344,11 +2353,10 @@ const POEntry = () => {
         (formData.poEffectiveDate && String(formData.poEffectiveDate).trim()) ||
         formData.startDate ||
         null,
-      reimbursementType: String(formData.reimbursementType || '').trim() || null,
-      reimbursementOther:
-        String(formData.reimbursementType || '').trim() === PO_REIMBURSEMENT_OTHER
-          ? String(formData.reimbursementOther || '').trim() || null
-          : null,
+      reimbursementType: serializePoReimbursementTypes(formData.reimbursementType),
+      reimbursementOther: poReimbursementHasOther(formData.reimbursementType)
+        ? String(formData.reimbursementOther || '').trim() || null
+        : null,
       priceEscalationEnabled: formData.priceEscalationEnabled === true,
       rateEscalationCount:
         formData.priceEscalationEnabled === true
@@ -2470,7 +2478,17 @@ const POEntry = () => {
       setEditId(null);
       setFormData(initialForm);
       toast.success(editId ? 'PO/WO updated.' : 'PO/WO saved.');
+      if (submitAfterSaveRef.current) {
+        submitAfterSaveRef.current = false;
+        try {
+          await submitPoWf(poToSave.id);
+          toast.success('Submitted to the Commercial Manager for approval.');
+        } catch (wfErr) {
+          toast.warning(`Saved, but not submitted: ${poWfErrorMessage(wfErr)}`);
+        }
+      }
     } catch (err) {
+      submitAfterSaveRef.current = false;
       const msg = err?.message || 'Could not save PO/WO to the database.';
       setSaveError(msg);
       toast.warning(msg);
@@ -2482,6 +2500,10 @@ const POEntry = () => {
   const deletePO = async (id) => { if (await confirmDialog({ title: "Delete PO", message: 'Delete this PO? Billing may be affected.', confirmLabel: "Delete", tone: "danger" })) setCommercialPOs((prev) => prev.filter((p) => p.id !== id)); };
   const poForHistory = viewHistoryPoId ? commercialPOs.find((p) => p.id === viewHistoryPoId) : null;
   const poForView = viewPoId ? commercialPOs.find((p) => p.id === viewPoId) : null;
+  /** Finance-owned OC details for the PO being viewed (read-only; see FinanceOcDetails). */
+  const financeOcForView = useFinanceOcDetails(poForView?.id);
+  const financeOcViewValues = financeOcValues(financeOcForView.details);
+  const poForViewOcNo = poForView ? resolveCommercialOcNo(poForView, financeOcForView.details).value : '';
   const poRatesHistorySnapshots = useMemo(() => {
     if (!poForHistory) return [];
     const snapshots = collectRatesHistorySnapshots(poForHistory);
@@ -2662,7 +2684,7 @@ const POEntry = () => {
           >
             <option value="modified">Last modified</option>
             <option value="created">Last created</option>
-            <option value="ocNumber">OC number</option>
+            <option value="ocNumber">OC No.</option>
             <option value="client">Client</option>
             <option value="siteLocation">Location</option>
             <option value="poWo">PO/WO</option>
@@ -2701,7 +2723,7 @@ const POEntry = () => {
                     </th>
                     <th className="px-1.5 sm:px-2 py-2 sm:py-2.5 text-center text-[10px] sm:text-xs font-bold text-black border-b border-gray-200 bg-info-soft min-w-0 w-[20%] md:w-[13%] lg:w-[12%]">
                       <button type="button" onClick={() => toggleSort('ocNumber')} className="inline-flex items-center text-[10px] sm:text-xs font-bold text-black">
-                        OC Number {renderSortIndicator('ocNumber')}
+                        OC No. {renderSortIndicator('ocNumber')}
                       </button>
                     </th>
                     <th className="hidden lg:table-cell px-1.5 sm:px-2 py-2 sm:py-2.5 text-center text-[10px] sm:text-xs font-bold text-black border-b border-gray-200 bg-info-soft min-w-0 w-[17%]">
@@ -2773,9 +2795,10 @@ const POEntry = () => {
                           </span>
                         </td>
                         <td className="px-1.5 sm:px-2 py-2 text-[10px] sm:text-xs text-gray-900 min-w-0 text-center">
-                          <TextCell
-                            value={po.ocNumber}
-                            className="text-center font-semibold font-mono"
+                          <CommercialOcNoCell
+                            ocNo={displayOcNo(po)}
+                            wf={poWfStatusMap[po.id]}
+                            approvalStatus={po.approvalStatus ?? po.approval_status}
                           />
                         </td>
                         <td className="hidden lg:table-cell px-1.5 sm:px-2 py-2 text-[10px] sm:text-xs text-gray-700 min-w-0 text-center">
@@ -3270,9 +3293,17 @@ const POEntry = () => {
               {showPoFinancialsSection ? (
               <section className={PO_FORM_SECTION}>
                 <h4 className={PO_FORM_SECTION_TITLE}>
-                  {canPoFinancials || canBillingBasic || canPoDate ? '3. PO / Financials' : '3. OC Number'}
+                  {canPoFinancials || canBillingBasic || canPoDate ? '3. PO / Financials' : '3. OC Details'}
                 </h4>
                 <div className={PO_FORM_GRID}>
+                {/* Finance-owned OC details (Master PO At Glance) — read-only, never saved from this form. */}
+                <FinanceOcDetailsFields
+                  poId={editId || undefined}
+                  storedOcNo={editId ? formData.ocNumber : ''}
+                  spanClass={PO_SPAN.third}
+                  inputClass={PO_INPUT_MUTED}
+                  hintClass={PO_FORM_HINT}
+                />
                 {canBillingBasic ? (
                   <div className={PO_SPAN.sixth}>
                     <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="sales-po-billing-basis">
@@ -3291,7 +3322,6 @@ const POEntry = () => {
                           setFormData((p) => ({
                             ...p,
                             poBasis: v,
-                            ocNumber: canOcNumber ? (p.ocNumber?.trim() || d.ocNumber) : p.ocNumber,
                             poWoNumber: canPoFinancials ? (p.poWoNumber?.trim() || d.poWoNumber) : p.poWoNumber,
                           }));
                         } else {
@@ -3304,22 +3334,15 @@ const POEntry = () => {
                       <option value={PO_BASIS_WITHOUT_PO}>Without PO</option>
                     </select>
                     <p className={PO_FORM_HINT}>
-                      Without PO: OC and WOPO identifiers are prefilled for tracking (editable). Customer PO/WO can stay blank until you add one.
+                      Without PO: a WOPO identifier is prefilled for tracking (editable). The OC No. comes from Finance.
                     </p>
                   </div>
                 ) : null}
                   {canOcNumber && formData.poBasis === PO_BASIS_WITHOUT_PO ? (
                     <>
                       <div className={PO_SPAN.third}>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">OC Number</label>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Line</label>
                         <div className="flex gap-2 min-w-0">
-                          <input
-                            type="text"
-                            value={formData.ocNumber}
-                            onChange={(e) => setFormData((p) => ({ ...p, ocNumber: e.target.value }))}
-                            className={`${PO_INPUT} flex-1 min-w-0 font-mono text-sm`}
-                            placeholder={`IFSPL-Manpower-OC-${getFinancialYear()}-00001`}
-                          />
                           <select
                             value={formData.vertical}
                             onChange={(e) => {
@@ -3332,13 +3355,12 @@ const POEntry = () => {
                                 return {
                                   ...p,
                                   vertical: nv,
-                                  ocNumber: d.ocNumber,
                                   ...(canPoFinancials ? { poWoNumber: d.poWoNumber } : {}),
                                 };
                               });
                             }}
-                            className="border border-gray-300 rounded-lg px-2 py-2 shrink-0 bg-white min-w-[7.5rem] text-sm"
-                            aria-label="OC line (Manpower, Training, or Fire Tender)"
+                            className={`${PO_INPUT} text-sm`}
+                            aria-label="Line (Manpower, Training, or Fire Tender)"
                           >
                             {VERTICALS.map((v) => (
                               <option key={v} value={v}>
@@ -3364,18 +3386,9 @@ const POEntry = () => {
                     <>
                       <div className={PO_SPAN.third}>
                         <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="sales-po-oc-line">
-                          OC Number
+                          Line
                         </label>
                         <div className="flex gap-2 items-stretch min-w-0">
-                          <input
-                            id="sales-po-oc-full"
-                            type="text"
-                            value={formData.ocNumber}
-                            onChange={(e) => setFormData((p) => ({ ...p, ocNumber: e.target.value }))}
-                            className={`${PO_INPUT} flex-1 min-w-0 font-mono text-sm`}
-                            placeholder={buildOcBase(formData.vertical || 'Manpower', fyForOc)}
-                            aria-label="Full OC number"
-                          />
                           <select
                             id="sales-po-oc-line"
                             value={formData.vertical}
@@ -3385,10 +3398,9 @@ const POEntry = () => {
                                 ...p,
                                 vertical: line,
                                 vendorCodeDigits: p.vendorCodeDigits,
-                                ocNumber: p.ocNumber,
                               }));
                             }}
-                            className="border border-gray-300 rounded-lg px-2 py-2 shrink-0 bg-white text-sm min-w-[7.5rem]"
+                            className={`${PO_INPUT} text-sm`}
                             aria-label="Manpower, Training, or Fire Tender"
                           >
                             {VERTICALS.map((line) => (
@@ -3419,9 +3431,7 @@ const POEntry = () => {
                           aria-label="Vendor serial for OC line"
                         />
                         <p className={PO_FORM_HINT}>
-                          {editId
-                            ? `FY segment stays as saved (${fyForOc}). Vendor digits are optional.`
-                            : 'Enter the full OC above. Multiple POs may share the same Site and OC when PO/WO numbers differ and service periods do not overlap.'}
+                          Optional. The OC No. is entered by Finance in Master PO At Glance.
                         </p>
                       </div>
                     </>
@@ -3580,28 +3590,18 @@ const POEntry = () => {
                     <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="sales-po-reimbursement">
                       Reimbursement
                     </label>
-                    <select
+                    <ReimbursementMultiSelect
                       id="sales-po-reimbursement"
-                      value={formData.reimbursementType || ''}
-                      onChange={(e) => {
-                        const next = e.target.value;
+                      value={formData.reimbursementType}
+                      onChange={(next) =>
                         setFormData((p) => ({
                           ...p,
                           reimbursementType: next,
-                          reimbursementOther:
-                            next === PO_REIMBURSEMENT_OTHER ? p.reimbursementOther : '',
-                        }));
-                      }}
-                      className={PO_INPUT}
-                    >
-                      <option value="">Select</option>
-                      {PO_REIMBURSEMENT_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                    {formData.reimbursementType === PO_REIMBURSEMENT_OTHER ? (
+                          reimbursementOther: poReimbursementHasOther(next) ? p.reimbursementOther : '',
+                        }))
+                      }
+                    />
+                    {poReimbursementHasOther(formData.reimbursementType) ? (
                       <input
                         type="text"
                         value={formData.reimbursementOther || ''}
@@ -4247,8 +4247,24 @@ const POEntry = () => {
                 </div>
               </section>
               ) : null}
+              <PoWoSignaturePanel
+                key={editId || 'new'}
+                poId={editId || undefined}
+                isNew={!editId}
+                onStateChange={setFormWfState}
+                onSaveAndSubmit={() => {
+                  submitAfterSaveRef.current = true;
+                  savePO();
+                }}
+                saving={savingPo}
+              />
             </div>
             <div className="px-6 py-4 border-t border-gray-200 flex justify-end gap-2 bg-white sticky bottom-0">
+              {formWfLocked ? (
+                <p className="text-sm text-amber-700 mr-auto self-center max-w-[55%]">
+                  Waiting for approval — this PO/WO is locked until it is approved or returned.
+                </p>
+              ) : null}
               {(saveError || billingError) && (
                 <p className="text-sm text-red-600 mr-auto self-center max-w-[55%]">
                   {saveError || billingError}
@@ -4271,7 +4287,7 @@ const POEntry = () => {
               <button
                 type="button"
                 onClick={savePO}
-                disabled={savingPo}
+                disabled={savingPo || formWfLocked}
                 className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {savingPo ? 'Saving…' : editId ? 'Update' : 'Save'} PO/WO
@@ -4292,7 +4308,7 @@ const POEntry = () => {
               Existing PO/WO found
             </h3>
             <p className="text-sm text-gray-700 mb-5">
-              A PO/WO already exists for this Site and OC Number. Do you want to continue?
+              A PO/WO already exists for this Site and OC No. Do you want to continue?
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -4337,8 +4353,8 @@ const POEntry = () => {
                     View PO/WO
                   </h3>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <span className="inline-flex max-w-full items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs sm:text-sm text-slate-800 truncate" title={poForView.ocNumber || ''}>
-                      {poForView.ocNumber || '–'}
+                    <span className="inline-flex max-w-full items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs sm:text-sm text-slate-800 truncate" title={poForViewOcNo || ''}>
+                      {poForViewOcNo || '–'}
                     </span>
                     {canPoFinancials ? (
                       <span className="inline-flex max-w-full items-center rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 font-mono text-xs sm:text-sm text-blue-900 truncate" title={poForView.poWoNumber || poForView.po_wo_number || ''}>
@@ -4369,6 +4385,7 @@ const POEntry = () => {
             </div>
 
             <div className="flex-1 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4 space-y-3 sm:space-y-3.5">
+              <PoWoSignaturePanel key={`view-${poForView.id}`} poId={poForView.id} />
               {(canLegalName || canGstin || canPlaceOfSupply || canBillingAddress || canShippingAddress) ? (
               <PoViewSection title="Client & site">
                 <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-3.5">
@@ -4398,6 +4415,12 @@ const POEntry = () => {
               {(canOcNumber || canPoFinancials || canPoDate || canManpowerDetails || canRelieverScope || canAccommodationScope || canTransportationScope || canWithFireTender || canBillingType || canPaymentTerms || canTaxInvoicePrint) ? (
               <PoViewSection title="PO / financials">
                 <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-3.5">
+                  <PoViewField label="OC No. Date" value={financeOcViewValues.ocDate} />
+                  <PoViewField label="OC No." value={poForViewOcNo} className="text-sm font-mono font-medium text-gray-900" />
+                  <PoViewField label="Cost Center in Tally" value={financeOcViewValues.costCenter} />
+                  <p className="sm:col-span-2 lg:col-span-3 -mt-1 text-[11px] text-gray-500">
+                    {financeOcNote(poForView.id, financeOcForView, { storedOcNo: poForView.ocNumber || poForView.oc_number })}
+                  </p>
                   {canOcNumber ? <PoViewField label="Line" value={poDepartmentLabel(poForView)} /> : null}
                   {canPoFinancials ? <PoViewField label="PO / WO number" value={poForView.poWoNumber || poForView.po_wo_number} className="text-sm font-mono font-medium text-gray-900" /> : null}
                   {canOcNumber ? <PoViewField label="Vendor code" value={poForView.vendorCode || poForView.vendor_code} /> : null}
@@ -4645,8 +4668,8 @@ const POEntry = () => {
                   <h3 id="sales-po-history-title" className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">
                     History
                   </h3>
-                  <p className="mt-1 font-mono text-xs sm:text-sm text-slate-600 truncate" title={poForHistory.ocNumber || ''}>
-                    {poForHistory.ocNumber || '–'}
+                  <p className="mt-1 font-mono text-xs sm:text-sm text-slate-600 truncate" title={displayOcNo(poForHistory) || ''}>
+                    {displayOcNo(poForHistory) || '–'}
                   </p>
                 </div>
                 <button

@@ -1,4 +1,6 @@
 import { supabase } from "../../../lib/supabase";
+import { listPoWfFinance, poWfNotInstalled } from "../../sales/poWorkflow/poWfApi";
+import { COMMERCIAL_FINANCE_DEPARTMENT } from "./financePoDepartments";
 
 /** User-facing message; technical detail goes to the console. */
 export function friendlyFinancePoError(error, fallback = "Something went wrong. Please try again.") {
@@ -47,6 +49,58 @@ export async function listFinancePos() {
   const { data, error } = await supabase.rpc("finance_po_glance_list");
   if (error) throw error;
   return data || [];
+}
+
+/**
+ * A Commercial PO/WO (cm_po_wf_finance_list) in the same row shape as finance_po_glance_list, so it uses
+ * the same filters, search, sort, approval and OC status columns. Workflow fields are kept (wf_*).
+ */
+export function commercialPoWfToFinanceRow(r) {
+  return {
+    department: COMMERCIAL_FINANCE_DEPARTMENT,
+    id: r.po_id,
+    po_wo_no: r.po_wo_number || "",
+    po_date: r.po_date || r.start_date || null,
+    client_name: r.legal_name || "",
+    project_description: r.location_name || "",
+    contract_value: r.total_contract_value ?? null,
+    currency: "INR",
+    signed_slots: Array.isArray(r.signed_slots) ? r.signed_slots : r.status === "approved" ? ["CREATOR", "COMMERCIAL_MANAGER", "COMMERCIAL_HOD", "FINANCE"] : [],
+    total_slots: 4,
+    oc_no: r.oc_no || "",
+    oc_date: r.oc_date || null,
+    cost_center_tally: r.cost_center_tally || "",
+    submitted_by_name: r.submitted_by_name || "",
+    wf_status: r.status,
+    wf_stage: r.current_stage,
+    wf_round: r.round,
+  };
+}
+
+/**
+ * Every department's POs for Finance, Commercial included, one row per (department, id).
+ * A Commercial load problem does not hide the other departments: it is returned in `warning`.
+ */
+export async function listFinancePosAllDepartments() {
+  const [deptResult, cmResult] = await Promise.allSettled([listFinancePos(), listPoWfFinance()]);
+  if (deptResult.status === "rejected") throw deptResult.reason;
+  let warning = "";
+  let commercial = [];
+  if (cmResult.status === "fulfilled") {
+    commercial = (cmResult.value || []).map(commercialPoWfToFinanceRow);
+  } else if (!poWfNotInstalled(cmResult.reason)) {
+    console.error("[Master PO At Glance] Commercial PO/WOs", cmResult.reason);
+    warning = "Commercial PO/WOs could not be loaded. Other departments are shown.";
+  }
+  const seen = new Set();
+  const rows = [];
+  for (const row of [...(deptResult.value || []), ...commercial]) {
+    const key = `${row.department}:${row.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push(row);
+  }
+  return { rows, warning };
 }
 
 /** Sets only the OC No. / OC date; rejected when the PO changed after `expectedUpdatedAt`. */

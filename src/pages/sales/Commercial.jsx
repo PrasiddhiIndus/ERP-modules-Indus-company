@@ -5,8 +5,12 @@ import { COMMERCIAL_MODULE_MANPOWER_TRAINING } from '../../constants/commercialM
 import CommercialMtDashboard from '../manpowerProject/CommercialMtDashboard';
 import POEntry from './POEntry';
 import ContactLog from './ContactLog';
+import PoWoSignoffAssignmentTab from './poWorkflow/PoWoSignoffAssignmentTab';
 
-const TAB_IDS = ['po-entry', 'contact-log'];
+const TAB_IDS = ['po-entry', 'contact-log', 'signoff-assignment'];
+/** URL segment per tab. Sign-off Assignment lives under Contract Management (same access rule). */
+const TAB_PATHS = { 'signoff-assignment': 'po-entry/signoff-assignment' };
+const tabFromPath = (rest) => (rest === TAB_PATHS['signoff-assignment'] ? 'signoff-assignment' : rest);
 
 /** Commercial PO + Contact sub-routes for Manpower / Training commercial line. */
 const COMMERCIAL_MT_BASE = '/app/commercial/manpower-training';
@@ -19,18 +23,19 @@ const CommercialInner = () => {
     ? location.pathname.slice(COMMERCIAL_MT_BASE.length).replace(/^\//, '') || 'po-entry'
     : 'po-entry';
   const isDashboardRoute = pathRest === 'dashboard';
-  const [activeTab, setActiveTab] = useState(TAB_IDS.includes(pathRest) ? pathRest : 'po-entry');
+  const [activeTab, setActiveTab] = useState(TAB_IDS.includes(tabFromPath(pathRest)) ? tabFromPath(pathRest) : 'po-entry');
 
   useEffect(() => {
     const rest = location.pathname.startsWith(COMMERCIAL_MT_BASE)
       ? location.pathname.slice(COMMERCIAL_MT_BASE.length).replace(/^\//, '') || 'po-entry'
       : 'po-entry';
-    if (TAB_IDS.includes(rest)) setActiveTab(rest);
+    if (TAB_IDS.includes(tabFromPath(rest))) setActiveTab(tabFromPath(rest));
   }, [location.pathname]);
 
   const tabs = [
     { id: 'po-entry', label: 'Contract Management', component: POEntry },
     { id: 'contact-log', label: 'Contact Log', component: ContactLog },
+    { id: 'signoff-assignment', label: 'Sign-off Assignment', component: PoWoSignoffAssignmentTab },
   ];
 
   const ActiveComponent = isDashboardRoute
@@ -39,7 +44,7 @@ const CommercialInner = () => {
 
   const handleTabChange = (tabId) => {
     setActiveTab(tabId);
-    navigate(`${COMMERCIAL_MT_BASE}/${tabId}`);
+    navigate(`${COMMERCIAL_MT_BASE}/${TAB_PATHS[tabId] || tabId}`);
   };
 
   return (

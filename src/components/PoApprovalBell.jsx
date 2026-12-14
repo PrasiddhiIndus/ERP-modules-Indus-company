@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { Bell, CheckCircle, XCircle, X, AlertTriangle, Clock3 } from 'lucide-react';
+import { Bell, CheckCircle, XCircle, X, AlertTriangle, Clock3, FileSignature, CornerUpLeft } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { isStagingSupabaseProject } from '../lib/stagingProject';
@@ -119,7 +119,17 @@ function labelPo(po) {
   return po?.ocNumber || po?.oc_number || po?.poWoNumber || po?.po_wo_number || 'PO';
 }
 
-function buildNotifications(pos, user, userProfile, accessibleModules) {
+/**
+ * Commercial → PO/WO Management POs (Manpower / Training line). Their approval notifications come only
+ * from the PO/WO approval workflow (cm_po_wf_notifications: the PO Creator and the assigned approvers),
+ * so they are not also built here from approval_status — that path notified every Super Admin / approver
+ * role and would duplicate the workflow notifications.
+ */
+export function isCommercialPoWoWorkflowPo(po) {
+  return approverKeysForPo(po) === COMMERCIAL_MT_APPROVER_MODULE_KEYS;
+}
+
+export function buildNotifications(pos, user, userProfile, accessibleModules) {
   const role = userProfile?.role;
   const isExecutive = role === ROLES.EXECUTIVE;
   const isApproverRole =
@@ -134,6 +144,7 @@ function buildNotifications(pos, user, userProfile, accessibleModules) {
   const notifications = [];
   (pos || []).forEach((po) => {
     if (!po || po.isSupplementary || po.is_supplementary) return;
+    if (isCommercialPoWoWorkflowPo(po)) return;
     const status = String(po.approvalStatus || po.approval_status || 'draft').toLowerCase();
     const poLabel = labelPo(po);
     const poNo = po.poWoNumber || po.po_wo_number || '';
@@ -186,6 +197,46 @@ function buildNotifications(pos, user, userProfile, accessibleModules) {
   });
 }
 
+/**
+ * Commercial PO/WO approval workflow notifications (cm_po_wf_notifications, migration 20261214200000).
+ * Read state lives on the server (read_at), so it follows the user across devices.
+ */
+const CM_WF_ICONS = {
+  action_required: { icon: FileSignature, iconClass: 'text-amber-800 bg-amber-100' },
+  approved: { icon: CheckCircle, iconClass: 'text-emerald-700 bg-emerald-100' },
+  completed: { icon: CheckCircle, iconClass: 'text-emerald-700 bg-emerald-100' },
+  returned: { icon: CornerUpLeft, iconClass: 'text-red-700 bg-red-100' },
+  info: { icon: Bell, iconClass: 'text-slate-700 bg-slate-100' },
+};
+
+export function cmWorkflowRoute(row) {
+  if (row.kind === 'action_required' && /waiting for Finance/i.test(row.title || '')) {
+    // Finance processes Commercial PO/WOs in the shared department list of Master PO At Glance.
+    return row.po_id
+      ? `/app/accounts-finance/po-at-glance?department=commercial&open=${encodeURIComponent(row.po_id)}`
+      : '/app/accounts-finance/po-at-glance?department=commercial';
+  }
+  return row.po_id
+    ? `/app/commercial/manpower-training/po-entry?highlightPoId=${encodeURIComponent(row.po_id)}`
+    : '/app/commercial/manpower-training/po-entry';
+}
+
+function toCmWorkflowNotification(row) {
+  const look = CM_WF_ICONS[row.kind] || CM_WF_ICONS.info;
+  return {
+    key: `cmwf:${row.id}`,
+    cmwfId: row.id,
+    readAt: row.read_at,
+    at: row.created_at,
+    source: 'cmwf',
+    icon: look.icon,
+    iconClass: look.iconClass,
+    title: row.title,
+    message: row.body || '',
+    route: cmWorkflowRoute(row),
+  };
+}
+
 const PoApprovalBell = () => {
   const navigate = useNavigate();
   const { user, userProfile, accessibleModules } = useAuth();
@@ -193,6 +244,7 @@ const PoApprovalBell = () => {
   const [pos, setPos] = useState([]);
   const [fleetDocs, setFleetDocs] = useState([]);
   const [purpleNotifications, setPurpleNotifications] = useState([]);
+  const [cmWorkflowNotifications, setCmWorkflowNotifications] = useState([]);
   const [seen, setSeen] = useState(() => readSeen(user?.id));
   const [purpleSeen, setPurpleSeen] = useState(() => readPurplePresentSeen(user?.id));
   const [purpleDismissedPopups, setPurpleDismissedPopups] = useState(() =>
@@ -217,6 +269,8 @@ const PoApprovalBell = () => {
     });
 
   const canShowPurple = Boolean(user?.id) && isAdminModuleUser(accessibleModules, userProfile);
+  /** Every signed-in user: only their own Commercial OC approval notifications are returned. */
+  const canShowCmWorkflow = Boolean(user?.id);
 
   useEffect(() => {
     setSeen(readSeen(user?.id));
@@ -282,18 +336,35 @@ const PoApprovalBell = () => {
     }
   }, [canShowPurple]);
 
+  const refreshCmWorkflow = useCallback(async () => {
+    if (!canShowCmWorkflow) {
+      setCmWorkflowNotifications([]);
+      return;
+    }
+    try {
+      const { data, error } = await supabase.rpc('cm_po_wf_my_notifications', { p_limit: 40 });
+      if (error) throw error;
+      setCmWorkflowNotifications((data || []).map(toCmWorkflowNotification));
+    } catch {
+      // Workflow not installed yet, or offline: show nothing from this source.
+      setCmWorkflowNotifications([]);
+    }
+  }, [canShowCmWorkflow]);
+
   useEffect(() => {
     if (!user?.id) return undefined;
-    if (!canShowPoBell && !canShowFleet && !canShowPurple) return undefined;
+    if (!canShowPoBell && !canShowFleet && !canShowPurple && !canShowCmWorkflow) return undefined;
 
     if (canShowPoBell) refreshPos();
     if (canShowFleet) refreshFleet();
     if (canShowPurple) refreshPurple();
+    if (canShowCmWorkflow) refreshCmWorkflow();
 
     const interval = window.setInterval(() => {
       if (canShowPoBell) refreshPos();
       if (canShowFleet) refreshFleet();
       if (canShowPurple) refreshPurple();
+      if (canShowCmWorkflow) refreshCmWorkflow();
     }, 30000);
 
     if (!canShowPoBell || import.meta.env.MODE === 'staging' || isStagingSupabaseProject()) {
@@ -308,7 +379,7 @@ const PoApprovalBell = () => {
       window.clearInterval(interval);
       channel.unsubscribe();
     };
-  }, [refreshPos, refreshFleet, refreshPurple, canShowPoBell, canShowFleet, canShowPurple, user?.id]);
+  }, [refreshPos, refreshFleet, refreshPurple, refreshCmWorkflow, canShowPoBell, canShowFleet, canShowPurple, canShowCmWorkflow, user?.id]);
 
   const poNotifications = useMemo(
     () => (canShowPoBell ? buildNotifications(pos, user, userProfile, accessibleModules) : []),
@@ -321,8 +392,8 @@ const PoApprovalBell = () => {
   );
 
   const notifications = useMemo(() => {
-    return [...fleetNotifications, ...purpleNotifications, ...poNotifications];
-  }, [fleetNotifications, purpleNotifications, poNotifications]);
+    return [...cmWorkflowNotifications, ...fleetNotifications, ...purpleNotifications, ...poNotifications];
+  }, [cmWorkflowNotifications, fleetNotifications, purpleNotifications, poNotifications]);
 
   const fleetSummary = useMemo(
     () => summarizeFleetDueNotifications(fleetNotifications),
@@ -330,6 +401,7 @@ const PoApprovalBell = () => {
   );
 
   const isUnread = (n) => {
+    if (n.source === 'cmwf') return !n.readAt;
     if (n.source === 'purple') return !purpleSeen.has(n.key);
     return !seen.has(n.key);
   };
@@ -363,9 +435,18 @@ const PoApprovalBell = () => {
   const markSeen = (keys) => {
     const poKeys = [];
     const purpleKeys = [];
+    const cmIds = [];
     for (const key of keys) {
-      if (String(key).startsWith('purple-p:')) purpleKeys.push(key);
+      if (String(key).startsWith('cmwf:')) cmIds.push(Number(String(key).slice(5)));
+      else if (String(key).startsWith('purple-p:')) purpleKeys.push(key);
       else poKeys.push(key);
+    }
+    if (cmIds.length) {
+      const now = new Date().toISOString();
+      setCmWorkflowNotifications((prev) => prev.map((n) => (cmIds.includes(n.cmwfId) ? { ...n, readAt: n.readAt || now } : n)));
+      supabase.rpc('cm_po_wf_mark_notifications_read', { p_ids: cmIds }).then(({ error }) => {
+        if (error) console.warn('[Commercial OC approvals] mark read failed', error);
+      });
     }
     if (poKeys.length) {
       const next = new Set([...seen, ...poKeys]);
@@ -390,7 +471,7 @@ const PoApprovalBell = () => {
     markSeen([key]);
   };
 
-  const shouldRenderBell = canShowPoBell || canShowFleet || canShowPurple;
+  const shouldRenderBell = canShowPoBell || canShowFleet || canShowPurple || canShowCmWorkflow;
   if (!shouldRenderBell) return null;
 
   const showPurplePopup = Boolean(purplePopupItem) && !fleetPopupOpen;
@@ -404,14 +485,18 @@ const PoApprovalBell = () => {
       ? 'Fleet due alerts'
       : sources.has('purple')
         ? 'Purple Present alerts'
-        : 'PO notifications';
+        : sources.has('cmwf')
+          ? 'Commercial OC approvals'
+          : 'PO notifications';
   const panelSubtitle = multiSource
     ? 'Fleet, attendance, and PO updates'
     : sources.has('fleet')
       ? 'Red: within 7 days · Yellow: within 15 days'
       : sources.has('purple')
         ? 'First punch 12:00–15:00 or last punch before 12:00'
-        : role === ROLES.EXECUTIVE
+        : sources.has('cmwf')
+          ? 'Approvals, returns and completed OCs'
+          : role === ROLES.EXECUTIVE
           ? 'Accepted and rejected PO updates'
           : 'Approval and rejection updates';
 

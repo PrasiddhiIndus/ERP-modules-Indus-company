@@ -26,27 +26,27 @@ export default function SiteWorkspaceView() {
 
   return (
     <>
-      <button type="button" className="plr-link-back" onClick={() => goView("all-sites")}>← Back to All Sites</button>
+      <button type="button" className="plr-link-back" onClick={() => goView("all-sites")}>← Sites</button>
       <PageHead
-        title={<>{site.name} <span className="plr-pill neutral">v{site.version}</span></>}
-        sub={<>{site.code} · {site.location} · Contract <b>{site.contractNo}</b> · {site.contractStart} → {site.contractEnd}</>}
+        title={<>{site.name} <SiteStatusPill status={site.status} /></>}
+        sub={<>{site.client} · {site.code} v{site.version} · {site.location} · Contract {site.contractNo}, {site.contractStart} → {site.contractEnd}</>}
       >
-        <button type="button" className="plr-btn" onClick={() => openSetup(site.id)}>Site Setup</button>
-        <button type="button" className="plr-btn plr-btn-primary" onClick={() => gotoEnter(site.id)}>Enter Figures →</button>
+        <button type="button" className="plr-btn" onClick={() => openSetup(site.id)}>Setup</button>
+        <button type="button" className="plr-btn plr-btn-primary" onClick={() => gotoEnter(site.id)}>Monthly Figures</button>
       </PageHead>
 
       <div className="plr-stat-grid">
-        <Stat label="Client" value={site.client} size="sm" foot={<SiteStatusPill status={site.status} />} />
         <Stat label="Contract Value" value={inr(site.contractValue)} foot={`${contractMonths(site)} months`} />
-        <Stat label={`Total Budget (v${site.budgetVersion})`} value={inr(budget)} foot={`Direct ${inr(siteDirectBudget(site))} + Spreads ${inr(siteSpreadBudget(site))}`} />
-        <Stat label="Est. Revenue" value={inr(estRev)} foot={`Est. margin ${fmtPct(estMargin)}`} />
+        <Stat label={site.budgetVersion ? `Budget (v${site.budgetVersion})` : "Budget (none published)"} value={inr(budget)} foot={`Direct ${inr(siteDirectBudget(site))} · Spreads ${inr(siteSpreadBudget(site))}`} />
+        <Stat label="Estimated Revenue" value={inr(estRev)} />
+        <Stat label="Estimated Profit" value={inrSigned(estProfit)} tone={estProfit < 0 ? "neg" : ""} foot={`${fmtPct(estMargin)} estimated margin`} />
       </div>
 
-      <Card title={`Financial History · FY ${fy}`} desc="Monthly + cumulative view">
+      <Card title={`Financial History · FY ${fy}`} desc="Click View to open that month in Monthly Figures">
         <div className="plr-table-wrap">
           <table className="plr-table">
             <thead>
-              <tr><th>Month</th><th className="num">Revenue (₹)</th><th className="num">Direct (₹)</th><th className="num">Amort (₹)</th><th className="num">Total (₹)</th><th className="num">Profit (₹)</th><th>Margin</th><th /></tr>
+              <tr><th>Month</th><th className="num">Revenue</th><th className="num">Direct</th><th className="num">Amortized</th><th className="num">Expenses</th><th className="num">Profit / Loss</th><th>Margin</th><th /></tr>
             </thead>
             <tbody>
               {fyMonths(fy).map((m) => {
@@ -59,12 +59,10 @@ export default function SiteWorkspaceView() {
                     <td className="num">{has ? inr(f.direct) : dash}</td>
                     <td className="num">{has ? inr(f.amort) : dash}</td>
                     <td className="num">{has ? inr(f.totalExp) : dash}</td>
-                    <td className={`num ${f.profit < 0 ? "neg" : "pos"}`}>{has ? inrSigned(f.profit) : dash}</td>
+                    <td className={`num ${f.profit < 0 ? "neg" : ""}`}>{has ? inrSigned(f.profit) : dash}</td>
                     <td>{has ? <MarginChip margin={f.margin} /> : dash}</td>
                     <td className="num">
-                      {has ? (
-                        <button type="button" className="plr-btn plr-btn-sm" onClick={() => gotoEnter(site.id, m.key)}>Edit</button>
-                      ) : null}
+                      <button type="button" className="plr-btn-link" onClick={() => gotoEnter(site.id, m.key)}>View</button>
                     </td>
                   </tr>
                 );
@@ -74,19 +72,6 @@ export default function SiteWorkspaceView() {
         </div>
       </Card>
 
-      <Card title="Contract & Budget Overview" desc={`Version ${site.budgetVersion} · ${site.budgetHistory.length} version(s) · ${site.spreads.length} spread(s)`}>
-        <div className="plr-card-body">
-          <div className="plr-stat-grid" style={{ marginBottom: 0 }}>
-            <Stat label="Estimated Revenue" value={inr(estRev)} />
-            <Stat label="Estimated Direct Expenses" value={inr(siteDirectBudget(site))} />
-            <Stat label="Estimated Spreads" value={inr(siteSpreadBudget(site))} foot="Amortized over contract" />
-            <Stat label="Estimated Profit" value={inrSigned(estProfit)} tone={estProfit < 0 ? "neg" : "pos"} />
-            <Stat label="Estimated Margin">
-              <div className="plr-stat-value md"><MarginChip margin={estMargin} /></div>
-            </Stat>
-          </div>
-        </div>
-      </Card>
     </>
   );
 }

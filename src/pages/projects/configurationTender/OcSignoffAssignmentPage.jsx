@@ -27,7 +27,8 @@ export default function OcSignoffAssignmentPage() {
 }
 
 /** Assignment table for one department's sign-off boxes (IEV by default). */
-export function OcSignoffAssignmentPanel({ canConfigure, department = IEV_OC_DEPARTMENT }) {
+/** `title` / `description` are optional; without them the PO At Glance wording is shown (unchanged). */
+export function OcSignoffAssignmentPanel({ canConfigure, department = IEV_OC_DEPARTMENT, title, description }) {
   const SIGNOFF_SLOTS = department.slots.filter((slot) => slot.slot !== department.autoCreatorSlot);
   const [employees, setEmployees] = useState([]);
   const [saved, setSaved] = useState({});
@@ -101,7 +102,8 @@ export function OcSignoffAssignmentPanel({ canConfigure, department = IEV_OC_DEP
       <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">PO At Glance Sign-off Assignment</h2>
+            <h2 className="text-base font-semibold text-slate-900">{title || "PO At Glance Sign-off Assignment"}</h2>
+            {description ? <p className="mt-0.5 text-xs text-slate-500">{description}</p> : (
             <p className="mt-0.5 text-xs text-slate-500">
               Choose who signs each box under “{OC_SIGNOFF_HEADING}”. On a PO At Glance, each person can sign only the box assigned
               to them; every other box is grey and read-only. A box with no one assigned cannot be signed.
@@ -109,6 +111,7 @@ export function OcSignoffAssignmentPanel({ canConfigure, department = IEV_OC_DEP
                 ? " OC Creation is signed automatically by the person who creates the OC and is not assigned here. Each later stage opens only after the previous stage is approved."
                 : ""}
             </p>
+            )}
           </div>
           {canConfigure && (
             <button

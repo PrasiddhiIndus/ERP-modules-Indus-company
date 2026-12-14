@@ -1,0 +1,264 @@
+[
+ [
+  {
+   "v": [
+    {
+     "md5": "4c852f18a88b5d52110c21d54a2ece10",
+     "sig": "finance.pnl__amortization_check()"
+    },
+    {
+     "md5": "87de4008d66d6e60a0f3690b6acc9f2d",
+     "sig": "finance.pnl__apply_default_structure(uuid)"
+    },
+    {
+     "md5": "5f8e7d4da3f013d7ab6b6d12fe9c7e22",
+     "sig": "finance.pnl__apply_privileges()"
+    },
+    {
+     "md5": "2f788c86cbe0248cf11e37decc431329",
+     "sig": "finance.pnl__audit_event(text,text,uuid,uuid,uuid,date,jsonb,jsonb,text)"
+    },
+    {
+     "md5": "5c5b6144417d6812fdce814ca30afab8",
+     "sig": "finance.pnl__audit_immutable()"
+    },
+    {
+     "md5": "ebed21924012a9687df6b2d57ae9349c",
+     "sig": "finance.pnl__audit_row()"
+    },
+    {
+     "md5": "35c0b0eb173c1bb3842042f8c7c8bf38",
+     "sig": "finance.pnl__begin_request(uuid,text)"
+    },
+    {
+     "md5": "93da42e90ac3ae0158d0fed2d9a0dce3",
+     "sig": "finance.pnl__budget_lines_check()"
+    },
+    {
+     "md5": "6132e24c0120d901567df852ef554bee",
+     "sig": "finance.pnl__budget_versions_check()"
+    },
+    {
+     "md5": "0da9a11e2c38ca52b4805fa1531e28c0",
+     "sig": "finance.pnl__budget_versions_no_delete()"
+    },
+    {
+     "md5": "e85a4a0dcc8b6aff62bf140054384eb7",
+     "sig": "finance.pnl__build_installments(uuid)"
+    },
+    {
+     "md5": "0aff5ab4658f84aff78c3ebe7c8c4ec9",
+     "sig": "finance.pnl__bump_contract(uuid)"
+    },
+    {
+     "md5": "82e4aad53ca5b36e301f2395c2cb69b5",
+     "sig": "finance.pnl__can_edit_any_site()"
+    },
+    {
+     "md5": "98065e02d4fe1fdcbda486fc8a2c8cae",
+     "sig": "finance.pnl__check_version(text,integer,integer,timestamp with time zone,uuid)"
+    },
+    {
+     "md5": "5c6e4a13a0ce8ade7b049eca1683072a",
+     "sig": "finance.pnl__check_window(date,date)"
+    },
+    {
+     "md5": "8acaa00870d6b50c11ff36db875e1179",
+     "sig": "finance.pnl__choice(text,text[],text,text)"
+    },
+    {
+     "md5": "ec8433b8c13ee2561f34510271290390",
+     "sig": "finance.pnl__contract_components_check()"
+    },
+    {
+     "md5": "d4019d0a0a3016b3853c91fd94c2838b",
+     "sig": "finance.pnl__contract_for_update(uuid)"
+    },
+    {
+     "md5": "d6a5559159b56803a9580df6e0761ecb",
+     "sig": "finance.pnl__contracts_no_overlap()"
+    },
+    {
+     "md5": "a7968351e278bfc62c22e0e7e12f4240",
+     "sig": "finance.pnl__fail(text,text,jsonb)"
+    },
+    {
+     "md5": "5df4bb8f7e5d5211a3182c83637ea838",
+     "sig": "finance.pnl__figure_lines_check()"
+    },
+    {
+     "md5": "2d1e1283516583871ecd1bb167945d24",
+     "sig": "finance.pnl__finish_request(uuid,text,jsonb)"
+    },
+    {
+     "md5": "5b312e3f65c43ad1f83bc7aa45305eae",
+     "sig": "finance.pnl__first_closed_month(uuid,date,date)"
+    },
+    {
+     "md5": "369e7fd758e9162b01cf23c271d231d1",
+     "sig": "finance.pnl__library_component(text,text,uuid)"
+    },
+    {
+     "md5": "92aec135ed3119b41fabf52dbfffc65b",
+     "sig": "finance.pnl__money(jsonb,text,boolean)"
+    },
+    {
+     "md5": "cf362dfb23e7da3bd8f4023b6b1bbf61",
+     "sig": "finance.pnl__month(text,text)"
+    },
+    {
+     "md5": "6045c7bc04f39d09b8726e43f544065e",
+     "sig": "finance.pnl__monthly_figures_check()"
+    },
+    {
+     "md5": "f1c6bbd7856c40140782739a55698786",
+     "sig": "finance.pnl__require(boolean,text)"
+    },
+    {
+     "md5": "8e612cb57453ad24920b0120b9e0275a",
+     "sig": "finance.pnl__text(text,text,boolean,integer)"
+    },
+    {
+     "md5": "5de624e2f0cd268e6075438259ce8220",
+     "sig": "finance.pnl__touch()"
+    },
+    {
+     "md5": "0fe925921263a93114d52dac8c712a34",
+     "sig": "finance.pnl_add_contract_component(uuid,uuid,integer,jsonb)"
+    },
+    {
+     "md5": "184a98fa9c9d7b21a4754601402f43f2",
+     "sig": "finance.pnl_budget_version_for_month(uuid,date)"
+    },
+    {
+     "md5": "68156d9c032335a90341ac27c7f5d106",
+     "sig": "finance.pnl_can_create_sites()"
+    },
+    {
+     "md5": "0b0a54c8b61538b731fba6a4bba90d09",
+     "sig": "finance.pnl_can_edit_contract(uuid)"
+    },
+    {
+     "md5": "5cfba8781baf6807581a7b089b3275c4",
+     "sig": "finance.pnl_can_edit_site(uuid)"
+    },
+    {
+     "md5": "56a615776fdac12c9589aa2cced83617",
+     "sig": "finance.pnl_can_view_contract(uuid)"
+    },
+    {
+     "md5": "10f2d6847a622c7be20ff725bc7ed260",
+     "sig": "finance.pnl_can_view_site(uuid)"
+    },
+    {
+     "md5": "298136b253468c9861073f359ec85ea5",
+     "sig": "finance.pnl_create_contract(uuid,uuid,jsonb)"
+    },
+    {
+     "md5": "dba80a1c69ebe8bdabee2928fe5f1540",
+     "sig": "finance.pnl_create_library_component(uuid,text,text,uuid)"
+    },
+    {
+     "md5": "5a5922bcd8a884dea9fce5c9b6cb772f",
+     "sig": "finance.pnl_create_site(uuid,jsonb)"
+    },
+    {
+     "md5": "9715f5c48c485f70451d1901d7ee6178",
+     "sig": "finance.pnl_current_actor_name()"
+    },
+    {
+     "md5": "3f98efed5a9efe338d0d475c6af02bca",
+     "sig": "finance.pnl_discard_budget_draft(uuid,uuid,integer)"
+    },
+    {
+     "md5": "975054aaf205f91e4eaafef52be1f957",
+     "sig": "finance.pnl_has_module_access()"
+    },
+    {
+     "md5": "f26bb27362dc020b585a7b5848798e41",
+     "sig": "finance.pnl_is_administrator()"
+    },
+    {
+     "md5": "c28fef7303e62abaeef107842a0717ee",
+     "sig": "finance.pnl_list_access()"
+    },
+    {
+     "md5": "b14fd5ae993fd45a7a347b033532cd53",
+     "sig": "finance.pnl_log_client_error(text,text,text,uuid,jsonb)"
+    },
+    {
+     "md5": "71fb8dd2ac4c9b7b09ea00df479169d0",
+     "sig": "finance.pnl_month_totals(uuid,date)"
+    },
+    {
+     "md5": "6e06b92b5efb978163e66bcbfcce2faf",
+     "sig": "finance.pnl_publish_budget_version(uuid,uuid,integer)"
+    },
+    {
+     "md5": "f5afb7c65e265cc44f4219c16f8a5cf7",
+     "sig": "finance.pnl_renew_contract(uuid,uuid,integer,jsonb)"
+    },
+    {
+     "md5": "4b2a1cc189216d82f14782cb6a64e735",
+     "sig": "finance.pnl_reorder_contract_components(uuid,uuid,integer,uuid[])"
+    },
+    {
+     "md5": "4ea0de8a18b5837740e2553c58014af4",
+     "sig": "finance.pnl_save_amortization_schedule(uuid,uuid,uuid,integer,jsonb)"
+    },
+    {
+     "md5": "9555179179418fdc606729e9a0a95da6",
+     "sig": "finance.pnl_save_budget_draft(uuid,uuid,integer,jsonb)"
+    },
+    {
+     "md5": "f684563eb1387d52d29b0520c80ff138",
+     "sig": "finance.pnl_save_monthly_figures(uuid,uuid,text,integer,jsonb)"
+    },
+    {
+     "md5": "b7e6e4acb407a062334a67ac91a5a18e",
+     "sig": "finance.pnl_set_access_grant(uuid,uuid,text,text)"
+    },
+    {
+     "md5": "effe8c1e10a8630da1390289f120d33a",
+     "sig": "finance.pnl_set_amortization_status(uuid,uuid,integer,text,text)"
+    },
+    {
+     "md5": "13e4a945b78278a4b81f4245e8244a82",
+     "sig": "finance.pnl_set_contract_component_status(uuid,uuid,integer,text)"
+    },
+    {
+     "md5": "80e148d73e08a22d84038e2f7ff32063",
+     "sig": "finance.pnl_set_month_status(uuid,uuid,text,integer,text,text)"
+    },
+    {
+     "md5": "bb4cc4a32474132ef0c03ddbbf3cec0d",
+     "sig": "finance.pnl_set_site_access(uuid,uuid,uuid,text)"
+    },
+    {
+     "md5": "3a51a208464ed3d9e4b7b301babf15ef",
+     "sig": "finance.pnl_set_site_active(uuid,uuid,integer,boolean)"
+    },
+    {
+     "md5": "d682e80b8b86e1a58077a796c7d6436e",
+     "sig": "finance.pnl_site_type_scope()"
+    },
+    {
+     "md5": "282f5438ce6b95c018dd5a0ec3cbec19",
+     "sig": "finance.pnl_update_contract(uuid,uuid,integer,jsonb)"
+    },
+    {
+     "md5": "2b302dab7e2ca9325a118ca80232bccc",
+     "sig": "finance.pnl_update_library_component(uuid,uuid,integer,text,boolean)"
+    },
+    {
+     "md5": "36b7fac04f342e2fd3f34df0e7da8bdc",
+     "sig": "finance.pnl_update_settings(uuid,integer,jsonb)"
+    },
+    {
+     "md5": "dd1ae07886031d2aeee16dd0606af98b",
+     "sig": "finance.pnl_update_site(uuid,uuid,integer,jsonb)"
+    }
+   ]
+  }
+ ]
+]

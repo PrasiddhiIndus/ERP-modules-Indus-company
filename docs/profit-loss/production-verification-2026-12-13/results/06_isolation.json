@@ -1,0 +1,31 @@
+{
+ "current_user_can_access_module_fn": "(definition read; see report \u00a74.3)",
+ "event_triggers": [
+  "issue_pg_graphql_access:ddl_command_end",
+  "issue_graphql_placeholder:sql_drop",
+  "pgrst_ddl_watch:ddl_command_end",
+  "pgrst_drop_watch:sql_drop",
+  "issue_pg_cron_access:ddl_command_end",
+  "issue_pg_net_access:ddl_command_end"
+ ],
+ "fk_non_pnl_to_pnl": [],
+ "fk_pnl_to_non_pnl": [],
+ "non_pnl_depending_on_pnl": [],
+ "non_pnl_functions_mentioning_pnl": [],
+ "non_pnl_policies_mentioning_pnl": [],
+ "non_pnl_triggers_calling_pnl_fns": [],
+ "pnl_applied_at": "2026-12-13T07:56:17.943355+00:00",
+ "pnl_rows_after_smoke": {
+  "access_grants": 0,
+  "audit_log": 43,
+  "audit_seq_last": 187,
+  "contracts": 0,
+  "monthly_figures": 0,
+  "request_log": 0,
+  "site_access": 0,
+  "sites": 0
+ },
+ "schema_migrations_after_pnl": [],
+ "schema_migrations_pnl": [],
+ "site_ledger_finance_admin_fn": "(definition read; see report \u00a74.3)"
+}

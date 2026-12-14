@@ -187,7 +187,7 @@ export async function resolveOutreachSender(db, senderMailboxId, callerEmails = 
   return preferred || rows[0];
 }
 
-async function resolveAssigneeEmail(db, employeeCode) {
+export async function resolveAssigneeEmail(db, employeeCode) {
   const code = String(employeeCode || '').trim();
   if (!code) return '';
 
@@ -378,14 +378,14 @@ export function resolveOcMailEvent(department, event) {
 /** Projects: pj_oc_mail_thread (one row per PO). Other departments: oc_mail_thread keyed by (department, PO). */
 export const DEPT_MAIL_THREAD_TABLE = 'oc_mail_thread';
 
-function isMissingTable(error, table) {
+export function isMissingTable(error, table) {
   const code = String(error?.code || '');
   const msg = String(error?.message || '');
   if (code === '42P01' || code === 'PGRST205') return true;
   return msg.includes(table) && /does not exist|schema cache/i.test(msg);
 }
 
-async function loadMailThread(db, department, ocId) {
+export async function loadMailThread(db, department, ocId) {
   if (department === 'projects') {
     const { data, error } = await db.from('pj_oc_mail_thread').select('*').eq('oc_id', ocId).maybeSingle();
     if (error) throw httpError(500, 'Could not load the email thread.');
@@ -408,7 +408,7 @@ async function loadMailThread(db, department, ocId) {
   return data || null;
 }
 
-async function saveMailThread(db, department, row) {
+export async function saveMailThread(db, department, row) {
   const updatedAt = new Date().toISOString();
   if (department === 'projects') {
     const { error } = await db.from('pj_oc_mail_thread').upsert(
