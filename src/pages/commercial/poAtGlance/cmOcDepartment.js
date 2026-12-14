@@ -1,5 +1,9 @@
 /**
- * Commercial (Manpower / Training) PO At Glance profile.
+ * Commercial (Manpower / Training) sign-off profile.
+ * The PO At Glance pages were removed from Commercial (PO/WO Management now carries the approval workflow);
+ * this profile stays because Commercial → PO/WO Management → Sign-off Assignment reuses its assignment
+ * records (cm_oc_signoff_assignees), Employee Master options and permission rules. The cm_oc_* tables are
+ * kept for historical PO At Glance records, signatures and attachments.
  * Own records and sign-off assignment (cm_oc_* tables, migration 20261116120000), Commercial access,
  * the Commercial OC format's sign-off boxes (IFSPL/C&B/06) and its Word layout.
  * Fully independent of IEV, Maintenance, Projects and R&M PO At Glance.
@@ -124,12 +128,4 @@ export const COMMERCIAL_OC_DEPARTMENT = {
   accessDeniedMessage: "You do not have access to Commercial PO At Glance.",
   canEdit: cmOcCanEdit,
   canDelete: cmOcCanDelete,
-  /** Word export with every signed stage's own signature image, name, and signing date and time. */
-  buildDocx: async (form) => {
-    const [{ buildCmOcDocx }, { loadCmSignatureImages }] = await Promise.all([
-      import("./cmWordExport"),
-      import("./cmSignatureImages"),
-    ]);
-    return buildCmOcDocx(form, { signatures: await loadCmSignatureImages(form) });
-  },
 };

@@ -1,0 +1,290 @@
+{
+  "kind": "production_run",
+  "export_sha256": "2d86f20f0d323da460787a58e2f54de08eb1015871e1c3348450b225cc056929",
+  "at": "2026-12-14T06:47:05.584Z",
+  "ok": true,
+  "problems": [],
+  "counts": {
+    "sites": [
+      30,
+      30
+    ],
+    "months": [
+      148,
+      148
+    ]
+  },
+  "source": {
+    "sale": 211413351,
+    "credit": 1284589.2,
+    "reimb": 2543254,
+    "exp": 95608316,
+    "zero_expense_lines_not_kept": 1991
+  },
+  "target": {
+    "sale": 211413351,
+    "credit": 1284589.2,
+    "reimb": 2543254,
+    "exp": 95608316
+  },
+  "budget": {
+    "source_revenue": 31394222.57,
+    "target_revenue": 31394222.57,
+    "source_expense": 29018028.68,
+    "target_expense": 29018028.68
+  },
+  "spreads": {
+    "source": 881446,
+    "target": 881446,
+    "source_count": 13,
+    "target_count": 13
+  },
+  "excluded": {
+    "site_code_shortened: longer than 40 characters; full code kept in site remarks": 2,
+    "empty_reimbursement_breakdown: breakdown adds up to 0 and has no revenue line; nothing to migrate": 2,
+    "contract_no_shortened: longer than 60 characters; full number kept in contract notes": 3
+  },
+  "differences": [],
+  "sites": [
+    {
+      "siteId": "01a1d36c-27f2-46f7-ba29-27279bcce331",
+      "contractId": "690294ca-c5ec-44b2-9ceb-435db0ed297b",
+      "start": "2024-04",
+      "end": "2027-03",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "6efc5e8c-9bce-452b-9b13-00d02a51809c",
+      "contractId": "6b9aead7-f742-4cee-bdef-f1560fae10e8",
+      "start": "2026-01",
+      "end": "2026-12",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "4c2602a3-c592-4597-871b-de76fa8a461e",
+      "contractId": "7431fa45-459c-4c7f-b8f6-273794c8018d",
+      "start": "2026-04",
+      "end": "2026-09",
+      "datesFrom": "last_saved_month",
+      "widened": false
+    },
+    {
+      "siteId": "2058c591-05c9-486a-808d-ac4b31cb7610",
+      "contractId": "54a4d9d3-2c35-42ee-b488-f1e0e655eaeb",
+      "start": "2026-04",
+      "end": "2026-08",
+      "datesFrom": "last_saved_month",
+      "widened": false
+    },
+    {
+      "siteId": "2ee0a977-6157-4e3f-87ee-541578f3d026",
+      "contractId": "a8b870c3-8a0e-459b-8a78-29f86dd4ede3",
+      "start": "2026-04",
+      "end": "2026-10",
+      "datesFrom": "last_saved_month",
+      "widened": false
+    },
+    {
+      "siteId": "0a9d16d5-45b5-48e4-bba9-b78d055fe9e2",
+      "contractId": "05cbe2fa-9466-4b90-8982-6f8286686bab",
+      "start": "2026-04",
+      "end": "2026-08",
+      "datesFrom": "last_saved_month",
+      "widened": false
+    },
+    {
+      "siteId": "ac889913-167c-48b7-a4dc-09da604d0115",
+      "contractId": "8fc21543-2846-40db-83ad-9beb08959a73",
+      "start": "2026-04",
+      "end": "2026-10",
+      "datesFrom": "last_saved_month",
+      "widened": false
+    },
+    {
+      "siteId": "e680b77c-fa6a-4e7a-9352-49ab9741ceaa",
+      "contractId": "fcd7a7ff-78f1-47da-a610-c240c7e77fd8",
+      "start": "2026-03",
+      "end": "2026-07",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "7b9f7e21-3d3e-46c1-9649-61e720d9d651",
+      "contractId": "92782351-ec6b-4529-96b1-a2d79a815a0c",
+      "start": "2026-04",
+      "end": "2026-10",
+      "datesFrom": "last_saved_month",
+      "widened": false
+    },
+    {
+      "siteId": "9bee447d-d7ff-4a41-aef8-c31760f439a2",
+      "contractId": "31879458-e847-40c8-83dd-71863ff1ea2b",
+      "start": "2026-02",
+      "end": "2026-05",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "c40016d0-8bf2-4fb6-bf9c-4361f73d1644",
+      "contractId": "d5e555aa-49da-4d84-8710-d2d030aa6c68",
+      "start": "2026-04",
+      "end": "2027-03",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "c479f2a8-155b-4374-b373-ee7dea6d8465",
+      "contractId": "5312a07f-1b6f-4c13-8c5b-18f1af880022",
+      "start": "2025-12",
+      "end": "2026-04",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "f70f04ba-93f7-43d1-a5d9-20175230c000",
+      "contractId": "dd4b0c3c-79db-438c-a344-571d63d435a0",
+      "start": "2026-04",
+      "end": "2027-03",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "a24a8813-d70f-40b6-a17f-8aa2f7267138",
+      "contractId": "31679b8d-e8a1-4b44-b1e2-b5d72cfe4b42",
+      "start": "2025-06",
+      "end": "2027-03",
+      "datesFrom": "site_ledger",
+      "widened": true
+    },
+    {
+      "siteId": "0e1dae96-788e-418d-ac43-93ad4088d562",
+      "contractId": "6b40dae4-60e7-496d-924e-3dfdd6797ab0",
+      "start": "2026-03",
+      "end": "2026-05",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "fb3ffd45-e891-4970-9d76-76b60ca457fc",
+      "contractId": "b308989e-979e-4f6e-840b-7b543a8c62d9",
+      "start": "2026-04",
+      "end": "2027-03",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "95445760-80ec-41c2-9263-726fa950d658",
+      "contractId": "a602238e-1266-467c-a116-7e3d41475c3a",
+      "start": "2025-05",
+      "end": "2027-03",
+      "datesFrom": "site_ledger",
+      "widened": true
+    },
+    {
+      "siteId": "61c56bcf-1fed-4ba4-b71b-abee06263ca4",
+      "contractId": "2da20d85-df08-4dcf-a88b-899de8b460a1",
+      "start": "2022-09",
+      "end": "2027-09",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "c60c2ddc-40fe-4840-b3ce-e63ddfc664cc",
+      "contractId": "2921ad26-83fe-4085-8686-4148a14d7f99",
+      "start": "2026-04",
+      "end": "2029-07",
+      "datesFrom": "site_ledger",
+      "widened": true
+    },
+    {
+      "siteId": "f95c4868-e601-4e6d-8e7e-5c07de58afe6",
+      "contractId": "509d4da4-75a7-4859-b6ea-097e1751026c",
+      "start": "2025-08",
+      "end": "2026-09",
+      "datesFrom": "site_ledger",
+      "widened": true
+    },
+    {
+      "siteId": "1227f9f8-29e1-4e2f-846e-d292cdec0000",
+      "contractId": "82fd0249-f526-48f3-b715-f5da4175c852",
+      "start": "2025-09",
+      "end": "2026-09",
+      "datesFrom": "site_ledger",
+      "widened": true
+    },
+    {
+      "siteId": "eb78f238-46da-4d1d-a553-1e8f0b697956",
+      "contractId": "58f1eb20-3fe8-4537-94d8-c9b639c4b0c7",
+      "start": "2026-07",
+      "end": "2027-03",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "d7656453-d0a5-453c-809d-caddfb651eec",
+      "contractId": "7ae3625f-c1b2-4fb6-b61c-bab051730549",
+      "start": "2026-04",
+      "end": "2029-03",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "4481f832-112c-4022-88a9-ddab038a3748",
+      "contractId": "b672aeed-3f50-49e1-8d70-10fc36ec1d22",
+      "start": "2026-04",
+      "end": "2027-03",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "ce07c497-e0a0-4dd7-a985-0465fcbe2ece",
+      "contractId": "c3dba1ce-40dc-447d-85ac-113a3709675f",
+      "start": "2026-04",
+      "end": "2026-09",
+      "datesFrom": "site_ledger",
+      "widened": true
+    },
+    {
+      "siteId": "b024dfba-9726-4534-b302-ba5ec134c66f",
+      "contractId": "db0de701-b1f2-421d-9233-607802f7d276",
+      "start": "2025-10",
+      "end": "2027-09",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "0c0865ce-26e6-4bcf-9f50-ccdcd80de29e",
+      "contractId": "47089ad8-c24c-4f51-90d1-4bd170e9ab1e",
+      "start": "2025-04",
+      "end": "2027-10",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "0d400460-5b5b-40c2-b5c2-45403e504292",
+      "contractId": "cdebc3a0-9e65-4c5d-9925-551190cbe9d7",
+      "start": "2026-04",
+      "end": "2027-03",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "468f3eec-0bc9-494a-9b13-39cc8acbbeab",
+      "contractId": "b4b3b59b-514d-48d5-917e-e46cb15d97b1",
+      "start": "2024-04",
+      "end": "2027-03",
+      "datesFrom": "site_ledger",
+      "widened": false
+    },
+    {
+      "siteId": "64baaacc-d7f3-4a4c-baf7-d9ad89420f36",
+      "contractId": "2d9169fb-4c28-4f41-bb56-f4c8c2655944",
+      "start": "2025-05",
+      "end": "2029-04",
+      "datesFrom": "site_ledger",
+      "widened": false
+    }
+  ]
+}

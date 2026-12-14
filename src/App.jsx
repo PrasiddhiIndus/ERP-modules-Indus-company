@@ -257,8 +257,6 @@ import {
   ProjectsSignatureConfig,
   RmPoAtGlance,
   RmSignatureConfig,
-  CommercialPoAtGlance,
-  CommercialSignatureConfig,
   CommercialFireTenderManagement,
   MaintenanceExpoSeminar,
   MaintenanceGSTUpload,
@@ -673,8 +671,9 @@ function App() {
             <Route path="commercial/manpower-training/po-entry" element={<Commercial />} />
             <Route path="commercial/manpower-training/contact-log" element={<Commercial />} />
             <Route path="commercial/manpower-training/fire-tender-management" element={<CommercialFireTenderManagement />} />
-            <Route path="commercial/manpower-training/po-at-glance" element={<CommercialPoAtGlance />} />
-            <Route path="commercial/manpower-training/po-at-glance/signature-config" element={<CommercialSignatureConfig />} />
+            {/* Commercial PO At Glance was removed (PO/WO Management carries the approval workflow); old links land on Contract Management. */}
+            <Route path="commercial/manpower-training/po-at-glance/*" element={<Navigate to="/app/commercial/manpower-training/po-entry" replace />} />
+            <Route path="commercial/manpower-training/po-entry/signoff-assignment" element={<Commercial />} />
 
             {/* Commercial — R&M */}
             <Route path="commercial/rm-mm-amc-iev" element={<CommercialRmMmAmcIev />} />

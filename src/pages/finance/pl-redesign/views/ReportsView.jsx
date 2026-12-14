@@ -1,20 +1,20 @@
 import React from "react";
-import { FY_LIST } from "../mockData";
 import {
-  amortizedActual, childrenOf, compEstimate, compSpreadTotal, directActual, figFor, financialSummary, fyMonths, getSite,
-  hasChildren, inr, inrSigned, monthLabel, num, spreadMonthlyAmount, totalRevenue, visibleTree,
+  childrenOf, compEstimate, compSpreadTotal, figFor, financialSummary, fyListOf, fyMonths, getSite,
+  hasChildren, inr, inrSigned, monthLabel, spreadMonthlyAmount, visibleTree,
 } from "../calc";
-import { Empty, InfoNote, MarginChip, PageHead, TreeLabel, usePlr } from "../ui";
+import { Card, Empty, MarginChip, PageHead, TreeLabel, usePlr } from "../ui";
+import { compBva, downloadCsv, hasFigures } from "../analysis";
 
 const PRESETS = [
-  { key: "portfolio", label: "Portfolio P&L", siteScoped: false },
-  { key: "ie", label: "Income & Expenditure", siteScoped: true },
-  { key: "bva", label: "Budget vs Actual", siteScoped: true },
-  { key: "trend", label: "Monthly Trend", siteScoped: true },
-  { key: "heads", label: "Expense by Head", siteScoped: true },
-  { key: "under", label: "Underperforming Sites", siteScoped: false },
-  { key: "spreads", label: "Spread Schedule", siteScoped: true },
-  { key: "status", label: "Data Entry Status", siteScoped: false },
+  { key: "portfolio", label: "Portfolio P&L", siteScoped: false, desc: "All active sites for the “To” month" },
+  { key: "ie", label: "Income & Expenditure", siteScoped: true, desc: "Component estimates and actuals for the “To” month" },
+  { key: "bva", label: "Budget vs Actual", siteScoped: true, desc: "Component budget against actuals (direct + amortized) for the selected months that have figures" },
+  { key: "trend", label: "Monthly Trend", siteScoped: true, desc: "Month-by-month P&L for the selected months" },
+  { key: "heads", label: "Expense by Head", siteScoped: true, desc: "Contract budget by parent head" },
+  { key: "under", label: "Underperforming Sites", siteScoped: false, desc: "Sites below the warning margin for the “To” month" },
+  { key: "spreads", label: "Spread Schedule", siteScoped: true, desc: "Amortized costs configured for the site" },
+  { key: "status", label: "Data Entry Status", siteScoped: false, desc: "Which sites have figures for each month" },
 ];
 
 const dash = <span className="muted">—</span>;
@@ -47,7 +47,7 @@ function ReportPortfolio({ S, r }) {
   return (
     <Table
       head={<><th>Site</th><th>Type</th><th className="num">Revenue (₹)</th><th className="num">Direct (₹)</th><th className="num">Amort (₹)</th><th className="num">Total Exp (₹)</th><th className="num">Profit (₹)</th><th>Margin</th></>}
-      foot={<><td>Portfolio Total · {monthLabel(r.toMonth)}</td><td /><td className="num">{inr(rev)}</td><td className="num">{inr(tot("direct"))}</td><td className="num">{inr(tot("amort"))}</td><td className="num">{inr(tot("totalExp"))}</td><td className={`num ${profit < 0 ? "neg" : "pos"}`}>{inrSigned(profit)}</td><td><MarginChip margin={rev > 0 ? (profit / rev) * 100 : 0} /></td></>}
+      foot={<><td>Portfolio Total · {monthLabel(r.toMonth)}</td><td /><td className="num">{inr(rev)}</td><td className="num">{inr(tot("direct"))}</td><td className="num">{inr(tot("amort"))}</td><td className="num">{inr(tot("totalExp"))}</td><td className={`num ${profit < 0 ? "neg" : ""}`}>{inrSigned(profit)}</td><td><MarginChip margin={rev > 0 ? (profit / rev) * 100 : 0} /></td></>}
     >
       {rows.map((rw) => (
         <tr key={rw.site.id}>
@@ -57,7 +57,7 @@ function ReportPortfolio({ S, r }) {
           <td className="num">{inr(rw.direct)}</td>
           <td className="num">{inr(rw.amort)}</td>
           <td className="num">{inr(rw.totalExp)}</td>
-          <td className={`num ${rw.profit < 0 ? "neg" : "pos"}`}>{inrSigned(rw.profit)}</td>
+          <td className={`num ${rw.profit < 0 ? "neg" : ""}`}>{inrSigned(rw.profit)}</td>
           <td><MarginChip margin={rw.margin} /></td>
         </tr>
       ))}
@@ -76,7 +76,7 @@ function ReportIE({ S, site, r }) {
             <td><TreeLabel depth={depth}><span className={isParent ? "strong" : ""}>{comp.name}</span></TreeLabel></td>
             <td className="num">{inr(compEstimate(site, comp))}</td>
             <td className="num">{inr(compSpreadTotal(site, comp))}</td>
-            <td className="num">{isParent ? dash : inr((fig.actuals || {})[comp.id])}</td>
+            <td className="num">{isParent ? dash : inrSigned((fig.actuals || {})[comp.id])}</td>
           </tr>
         );
       })}
@@ -85,24 +85,18 @@ function ReportIE({ S, site, r }) {
 }
 
 function ReportBvA({ S, site, r }) {
-  const months = rangeMonths(r);
-  const leafAct = (id) => months.reduce((s, m) => s + num((figFor(S, site.id, m.key).actuals || {})[id]), 0);
-  const actOf = (comp) => {
-    const kids = childrenOf(site, comp.id);
-    return kids.length ? kids.reduce((s, k) => s + actOf(k), 0) : leafAct(comp.id);
-  };
+  const reported = rangeMonths(r).filter((m) => hasFigures(S, site.id, m.key));
   return (
-    <Table head={<><th>Component</th><th className="num">Budget (₹)</th><th className="num">Actual · {months.length} mo (₹)</th><th className="num">Variance (₹)</th></>}>
+    <Table head={<><th>Component</th><th className="num">Budget · {reported.length} mo (₹)</th><th className="num">Actual · {reported.length} mo (₹)</th><th className="num">Variance (₹)</th></>}>
       {visibleTree(site, {}).map(({ comp, depth }) => {
         const isParent = hasChildren(site, comp.id);
-        const est = compEstimate(site, comp);
-        const act = actOf(comp);
-        const variance = est - act;
+        const { budget, actual } = compBva(S, site, comp, reported);
+        const variance = budget - actual;
         return (
           <tr key={comp.id}>
             <td><TreeLabel depth={depth}><span className={isParent ? "strong" : ""}>{comp.name}</span></TreeLabel></td>
-            <td className="num">{inr(est)}</td>
-            <td className={`num ${isParent ? "strong" : ""}`}>{inr(act)}</td>
+            <td className="num">{inr(budget)}</td>
+            <td className={`num ${isParent ? "strong" : ""}`}>{inrSigned(actual)}</td>
             <td className={`num ${variance < 0 ? "neg" : "pos"}`}>{inrSigned(variance)}</td>
           </tr>
         );
@@ -123,7 +117,7 @@ function ReportTrend({ S, site, r }) {
             <td className="num">{inr(f.direct)}</td>
             <td className="num">{inr(f.amort)}</td>
             <td className="num">{inr(f.totalExp)}</td>
-            <td className={`num ${f.profit < 0 ? "neg" : "pos"}`}>{inrSigned(f.profit)}</td>
+            <td className={`num ${f.profit < 0 ? "neg" : ""}`}>{inrSigned(f.profit)}</td>
             <td><MarginChip margin={f.margin} /></td>
           </tr>
         );
@@ -162,7 +156,7 @@ function ReportUnder({ S, r }) {
             <td><b>{rw.site.name}</b></td>
             <td className="num">{inr(rw.revenue)}</td>
             <td className="num">{inr(rw.totalExp)}</td>
-            <td className={`num ${rw.profit < 0 ? "neg" : "pos"}`}>{inrSigned(rw.profit)}</td>
+            <td className={`num ${rw.profit < 0 ? "neg" : ""}`}>{inrSigned(rw.profit)}</td>
             <td><MarginChip margin={rw.margin} /></td>
           </tr>
         ))
@@ -182,12 +176,12 @@ function ReportSpreads({ site }) {
           return (
             <tr key={sp.id}>
               <td>{sp.expenseHead}</td>
-              <td><span className="plr-pill info">{comp ? comp.name : "—"}</span></td>
+              <td>{comp ? comp.name : "—"}</td>
               <td className="num">{inr(sp.totalAmount)}</td>
               <td>{monthLabel(sp.startMonth)}</td>
               <td className="num">{sp.months}</td>
               <td className="num">{inr(spreadMonthlyAmount(sp))}</td>
-              <td>{sp.active ? <span className="plr-pill ok">Active</span> : <span className="plr-pill muted">Paused</span>}</td>
+              <td>{sp.active ? "Active" : <span className="muted">{sp.status === "cancelled" ? "Cancelled" : "Paused"}</span>}</td>
             </tr>
           );
         })
@@ -206,9 +200,10 @@ function ReportStatus({ S, r }) {
         <tr key={site.id}>
           <td><b>{site.name}</b></td>
           {months.map((m) => {
-            const fig = figFor(S, site.id, m.key);
-            const has = totalRevenue(fig) || directActual(site, fig) || amortizedActual(site, m.key);
-            return <td key={m.key} className="num">{has ? <span className="plr-pill ok">Entered</span> : <span className="plr-pill muted">Missing</span>}</td>;
+            const fig = (S.figures[site.id] || {})[m.key];
+            const inContract = m.key >= site.contractStart.slice(0, 7) && m.key <= site.contractEnd.slice(0, 7);
+            if (!inContract) return <td key={m.key} className="num muted">·</td>;
+            return <td key={m.key} className="num">{fig ? (fig.status === "closed" ? "✓ Closed" : "✓ Saved") : <span className="neg">Missing</span>}</td>;
           })}
         </tr>
       ))}
@@ -216,16 +211,11 @@ function ReportStatus({ S, r }) {
   );
 }
 
-function csvCell(v) {
-  const s = String(v ?? "");
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
 export default function ReportsView() {
   const { S, update, toast } = usePlr();
   const r = S.ui.reports;
   const site = getSite(S, r.siteId) || S.sites[0];
-  if (!site) return <div className="plr-card"><Empty title="No sites" /></div>;
+  if (!site) return <div className="plr-card"><Empty title="No contracts to report on" /></div>;
   const preset = PRESETS.find((p) => p.key === r.preset) || PRESETS[0];
   const setR = (fn) => update((d) => fn(d.ui.reports));
 
@@ -243,14 +233,8 @@ export default function ReportsView() {
         lines.push([m.label, f.revenue, f.direct, f.amort, f.totalExp, f.profit, f.margin.toFixed(2)]);
       });
     }
-    const csv = ["# MOCK DATA — P&L redesign prototype, not ERP figures", ...lines.map((l) => l.map(csvCell).join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `pl-redesign-mock-${r.preset}-${preset.siteScoped ? site.code : "portfolio"}-${r.fy}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    toast("Report exported as CSV (mock data).");
+    downloadCsv(`${r.preset}-${preset.siteScoped ? `${site.code}-${site.contractNo}` : "portfolio"}-${r.fromMonth}-${r.toMonth}`, lines);
+    toast("Report exported as CSV.");
   };
 
   let body;
@@ -265,21 +249,26 @@ export default function ReportsView() {
 
   const months = fyMonths(r.fy);
 
+  const field = (label, control) => (
+    <div className="plr-field"><label>{label}</label>{control}</div>
+  );
+
   return (
     <>
-      <PageHead title="Reports" sub="Site-wise P&L reports using the same calculation model as Enter Figures.">
-        <button type="button" className="plr-btn" onClick={exportCSV}>Export CSV</button>
-      </PageHead>
-      <div className="plr-card">
-        <div className="plr-card-head">
-          <select className="plr-input" style={{ maxWidth: 240 }} value={r.preset} onChange={(e) => { const v = e.target.value; setR((x) => (x.preset = v)); }} aria-label="Report preset">
+      <PageHead title="Reports" sub="Pick a report and period. Every report uses the same calculations as Enter Figures." />
+      <div className="plr-toolbar">
+        {field("Report", (
+          <select className="plr-input" style={{ minWidth: 200 }} value={r.preset} onChange={(e) => { const v = e.target.value; setR((x) => (x.preset = v)); }}>
             {PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
           </select>
-          <select className="plr-input" style={{ maxWidth: 240 }} value={site.id} disabled={!preset.siteScoped} title={preset.siteScoped ? "" : "This report covers all active sites"}
-            onChange={(e) => { const v = e.target.value; setR((x) => (x.siteId = v)); }} aria-label="Site">
-            {S.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        ))}
+        {preset.siteScoped && field("Site", (
+          <select className="plr-input" style={{ minWidth: 180 }} value={site.id} onChange={(e) => { const v = e.target.value; setR((x) => (x.siteId = v)); }}>
+            {S.sites.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.contractNo}</option>)}
           </select>
-          <select className="plr-input" style={{ maxWidth: 140 }} value={r.fy} aria-label="Financial year"
+        ))}
+        {field("Financial year", (
+          <select className="plr-input" value={r.fy}
             onChange={(e) => {
               const v = e.target.value;
               setR((x) => {
@@ -289,22 +278,25 @@ export default function ReportsView() {
                 if (!ms.some((m) => m.key === x.toMonth)) x.toMonth = ms[ms.length - 1].key;
               });
             }}>
-            {FY_LIST.map((f) => <option key={f} value={f}>FY {f}</option>)}
+            {fyListOf(S).map((f) => <option key={f} value={f}>FY {f}</option>)}
           </select>
-          <select className="plr-input" style={{ maxWidth: 160 }} value={r.fromMonth} aria-label="From month"
-            onChange={(e) => { const v = e.target.value; setR((x) => { x.fromMonth = v; if (x.toMonth < v) x.toMonth = v; }); }}>
-            {months.map((m) => <option key={m.key} value={m.key}>From {m.label}</option>)}
+        ))}
+        {field("From", (
+          <select className="plr-input" value={r.fromMonth} onChange={(e) => { const v = e.target.value; setR((x) => { x.fromMonth = v; if (x.toMonth < v) x.toMonth = v; }); }}>
+            {months.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
           </select>
-          <select className="plr-input" style={{ maxWidth: 160 }} value={r.toMonth} aria-label="To month"
-            onChange={(e) => { const v = e.target.value; setR((x) => { x.toMonth = v; if (x.fromMonth > v) x.fromMonth = v; }); }}>
-            {months.map((m) => <option key={m.key} value={m.key}>To {m.label}</option>)}
+        ))}
+        {field("To", (
+          <select className="plr-input" value={r.toMonth} onChange={(e) => { const v = e.target.value; setR((x) => { x.toMonth = v; if (x.fromMonth > v) x.fromMonth = v; }); }}>
+            {months.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
           </select>
-        </div>
-        <div className="plr-card-body">{body}</div>
+        ))}
+        <span className="grow" />
+        <button type="button" className="plr-btn" onClick={exportCSV}>Export CSV</button>
       </div>
-      <InfoNote tone="info" icon="ℹ️">
-        <b>Reports use the same calculation model as Enter Figures and Dashboard.</b> Portfolio P&amp;L and Underperforming reports iterate all active sites for the “To” month. Export provides a CSV snapshot of the mock data; a production ERP would share this exact calculation stack with exports and PDFs.
-      </InfoNote>
+      <Card title={preset.siteScoped ? `${preset.label} · ${site.name}` : preset.label} desc={preset.desc}>
+        {body}
+      </Card>
     </>
   );
 }

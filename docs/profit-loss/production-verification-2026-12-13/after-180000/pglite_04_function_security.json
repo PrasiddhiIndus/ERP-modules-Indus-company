@@ -1,0 +1,34 @@
+[
+ [
+  {
+   "v": {
+    "owners": [
+     "postgres"
+    ],
+    "secdef_count": 46,
+    "create_on_public": {
+     "anon": false,
+     "authenticated": false
+    },
+    "create_on_finance": {
+     "anon": false,
+     "authenticated": false
+    },
+    "search_path_values": [
+     "search_path=public, pg_temp",
+     "search_path=public, pg_temp;row_security=off"
+    ],
+    "profit_loss_schema_exists": false,
+    "profit_loss_text_in_views": 0,
+    "secdef_without_search_path": [],
+    "pnl_objects_outside_finance": [],
+    "pnl_functions_outside_finance": [],
+    "profit_loss_text_in_functions": 0,
+    "non_prefixed_objects_named_pnl": [],
+    "qualified_refs_to_non_pnl_finance": [],
+    "unqualified_refs_to_finance_objects": [],
+    "non_pnl_tables_referenced_in_pnl_policies": []
+   }
+  }
+ ]
+]

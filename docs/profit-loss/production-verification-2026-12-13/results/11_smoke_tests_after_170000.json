@@ -1,0 +1,173 @@
+{
+ "H_edit": {
+  "save_ok": true,
+  "may_rows": 1,
+  "stale_save": "PL409",
+  "replay_flag": true,
+  "same_version": true,
+  "three_decimals": "PL400",
+  "save_closed_month": "PL423",
+  "close_by_non_admin": "PL403",
+  "reopen_with_reason": "open",
+  "close_by_super_admin": "closed",
+  "reopen_without_reason": "PL400"
+ },
+ "L_anon_rpc": "42501",
+ "B_admin_hod": {
+  "april": {
+   "profit": 45999.5,
+   "revenue": 101000.0,
+   "expenses": 55000.5,
+   "margin_pct": 45.5441,
+   "est_revenue": 104000.0,
+   "est_expenses": 50000.0,
+   "expense_variance": 5000.5,
+   "budget_version_no": 1
+  },
+  "aug_amortized": 333.34,
+  "summary_months": 12,
+  "contract_visible": 1,
+  "components_visible": 26,
+  "smoke_sites_visible": 2,
+  "april_salary_component": {
+   "est": 50000.0,
+   "direct": 55000.5
+  },
+  "june_uniform_component": {
+   "parent": "Uniform/PPE's",
+   "amortized": 333.33
+  },
+  "published_budget_visible": 1,
+  "audit_rows_for_smoke_site": 40
+ },
+ "C_no_profile": {
+  "sites": 0,
+  "contracts": 0,
+  "audit_rows": 0,
+  "create_site": "PL403",
+  "library_rows": 0,
+  "save_figures": "PL404",
+  "summary_rows": 0,
+  "settings_rows": 0,
+  "has_module_access": false
+ },
+ "P_population": {
+  "profiles": 252,
+  "admins_with_access": 13,
+  "admins_without_access": 0,
+  "non_admins_with_access": 0
+ },
+ "actors_found": {
+  "admin_hod": true,
+  "super_admin": true,
+  "finance_pl_only": true,
+  "super_admin_pro": true,
+  "finance_module_only": true
+ },
+ "A_save_totals": {
+  "direct": 55000.5,
+  "profit": 45999.5,
+  "revenue": 101000.0,
+  "expenses": 55000.5,
+  "amortized": 0.0,
+  "margin_pct": 45.5441
+ },
+ "B_super_admin": {
+  "april": {
+   "profit": 45999.5,
+   "revenue": 101000.0,
+   "expenses": 55000.5,
+   "margin_pct": 45.5441,
+   "est_revenue": 104000.0,
+   "est_expenses": 50000.0,
+   "expense_variance": 5000.5,
+   "budget_version_no": 1
+  },
+  "aug_amortized": 333.34,
+  "summary_months": 12,
+  "contract_visible": 1,
+  "components_visible": 26,
+  "smoke_sites_visible": 2,
+  "april_salary_component": {
+   "est": 50000.0,
+   "direct": 55000.5
+  },
+  "june_uniform_component": {
+   "parent": "Uniform/PPE's",
+   "amortized": 333.33
+  },
+  "published_budget_visible": 1,
+  "audit_rows_for_smoke_site": 40
+ },
+ "L_anon_select": "42501",
+ "A_installments": [
+  "333.33",
+  "333.33",
+  "333.34"
+ ],
+ "K_direct_insert": "42501",
+ "K_direct_update": "42501",
+ "F_all_sites_view": {
+  "smoke_sites": 2,
+  "save_figures": "PL403",
+  "can_edit_site": false,
+  "summary_months": 12
+ },
+ "B_super_admin_pro": {
+  "april": {
+   "profit": 45999.5,
+   "revenue": 101000.0,
+   "expenses": 55000.5,
+   "margin_pct": 45.5441,
+   "est_revenue": 104000.0,
+   "est_expenses": 50000.0,
+   "expense_variance": 5000.5,
+   "budget_version_no": 1
+  },
+  "aug_amortized": 333.34,
+  "summary_months": 12,
+  "contract_visible": 1,
+  "components_visible": 26,
+  "smoke_sites_visible": 2,
+  "april_salary_component": {
+   "est": 50000.0,
+   "direct": 55000.5
+  },
+  "june_uniform_component": {
+   "parent": "Uniform/PPE's",
+   "amortized": 333.33
+  },
+  "published_budget_visible": 1,
+  "audit_rows_for_smoke_site": 40
+ },
+ "C_finance_pl_only": {
+  "sites": 0,
+  "contracts": 0,
+  "audit_rows": 0,
+  "create_site": "PL403",
+  "library_rows": 0,
+  "save_figures": "PL404",
+  "summary_rows": 0,
+  "settings_rows": 0,
+  "has_module_access": false
+ },
+ "K_internal_helper": "42501",
+ "K_apply_privileges": "42501",
+ "K_owner_update_audit": "PL403",
+ "C_finance_module_only": {
+  "sites": 0,
+  "contracts": 0,
+  "audit_rows": 0,
+  "create_site": "PL403",
+  "library_rows": 0,
+  "save_figures": "PL404",
+  "summary_rows": 0,
+  "settings_rows": 0,
+  "has_module_access": false
+ },
+ "K_direct_delete_audit": "42501",
+ "G_site_row_without_key": {
+  "sites": 0,
+  "can_view_site": false
+ }
+}

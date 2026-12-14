@@ -1,9 +1,19 @@
 import React, { createContext, useContext, useEffect, useRef } from "react";
 import { fmtPct, marginStatus } from "./calc";
 
-/** Prototype-local context: state, updaters, toasts and modals of the P&L redesign. */
+/** Screen context: state, updaters, toasts and modals of the P&L screens. */
 export const PlrContext = createContext(null);
 export const usePlr = () => useContext(PlrContext);
+
+export const READ_ONLY_NOTICE = "Read-only while P&L is being tested: creating, editing, saving and deleting are switched off.";
+/** Tooltip for a disabled write control. */
+export const RO_TITLE = "Switched off: P&L is read-only while it is being tested.";
+/** True while the screens are read-only (writes switched off in config.js). */
+export const useReadOnly = () => !!useContext(PlrContext)?.readOnly;
+/** Tooltip for a write control the user's P&L permission does not allow. */
+export const NO_EDIT_TITLE = "Your P&L access lets you view this site but not change it.";
+/** Tooltip for a control only P&L administrators may use. */
+export const ADMIN_ONLY_TITLE = "Only P&L administrators can do this.";
 
 export function MarginChip({ margin }) {
   const { S } = usePlr();
@@ -146,11 +156,39 @@ export function Toasts({ items }) {
   return (
     <div className="plr-toast-stack" aria-live="polite">
       {items.map((t) => (
-        <div key={t.id} className={`plr-toast ${t.type}`}>
+        <div key={t.id} className={`plr-toast ${t.type}`} role={t.type === "error" ? "alert" : undefined}>
           <span className="plr-toast-dot" />
           <span>{t.msg}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Compact in-app confirmation: message, Cancel, and one or more action buttons (Esc / backdrop = cancel). */
+export function ConfirmDialog({ title, message, actions, cancelLabel = "Cancel", resolve }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const btns = ref.current?.querySelectorAll("button[data-k]");
+    if (btns?.length) btns[btns.length - 1].focus();
+    const onKey = (e) => e.key === "Escape" && resolve(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [resolve]);
+  return (
+    <div className="plr-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && resolve(null)}>
+      <div ref={ref} className="plr-dialog" role="alertdialog" aria-modal="true" aria-label={title}>
+        <h3>{title}</h3>
+        {message && <p>{message}</p>}
+        <div className="plr-dialog-actions">
+          <button type="button" className="plr-btn" onClick={() => resolve(null)}>{cancelLabel}</button>
+          {actions.map((a) => (
+            <button key={a.key} type="button" data-k={a.key} className={`plr-btn ${a.kind === "danger" ? "plr-btn-danger" : a.kind === "primary" ? "plr-btn-primary" : ""}`} onClick={() => resolve(a.key)}>
+              {a.label}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

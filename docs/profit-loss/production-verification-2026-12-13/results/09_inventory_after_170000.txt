@@ -1,0 +1,58 @@
+relations: ref=23 prod=23 IDENTICAL
+columns: ref=225 prod=225 IDENTICAL
+indexes: ref=51 prod=51 IDENTICAL
+constraints: ref=108 prod=108 IDENTICAL
+triggers: ref=34 prod=34 IDENTICAL
+functions: ref=64 prod=64 DIFFERENT
+   only in ref : {"config": "", "result": "date", "secdef": false, "sig": "finance.pnl__month(text,text)", "src_md5": "cf362dfb23e7da3bd8f4023b6b1bbf61", "vol": "i"}
+   only in ref : {"config": "", "result": "numeric", "secdef": false, "sig": "finance.pnl__money(jsonb,text,boolean)", "src_md5": "92aec135ed3119b41fabf52dbfffc65b", "vol": "i"}
+   only in ref : {"config": "", "result": "text", "secdef": false, "sig": "finance.pnl__choice(text,text[],text,text)", "src_md5": "8acaa00870d6b50c11ff36db875e1179", "vol": "i"}
+   only in ref : {"config": "", "result": "text", "secdef": false, "sig": "finance.pnl__text(text,text,boolean,integer)", "src_md5": "8e612cb57453ad24920b0120b9e0275a", "vol": "i"}
+   only in ref : {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__amortization_check()", "src_md5": "4c852f18a88b5d52110c21d54a2ece10", "vol": "v"}
+   only in ref : {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__audit_immutable()", "src_md5": "5c5b6144417d6812fdce814ca30afab8", "vol": "v"}
+   only in ref : {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__budget_lines_check()", "src_md5": "93da42e90ac3ae0158d0fed2d9a0dce3", "vol": "v"}
+   only in ref : {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__budget_versions_check()", "src_md5": "6132e24c0120d901567df852ef554bee", "vol": "v"}
+   only in ref : {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__budget_versions_no_delete()", "src_md5": "0da9a11e2c38ca52b4805fa1531e28c0", "vol": "v"}
+   only in ref : {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__contract_components_check()", "src_md5": "ec8433b8c13ee2561f34510271290390", "vol": "v"}
+   only in ref : {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__contracts_no_overlap()", "src_md5": "d6a5559159b56803a9580df6e0761ecb", "vol": "v"}
+   only in ref : {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__figure_lines_check()", "src_md5": "5df4bb8f7e5d5211a3182c83637ea838", "vol": "v"}
+   only in ref : {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__monthly_figures_check()", "src_md5": "6045c7bc04f39d09b8726e43f544065e", "vol": "v"}
+   only in ref : {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__touch()", "src_md5": "5de624e2f0cd268e6075438259ce8220", "vol": "v"}
+   only in ref : {"config": "", "result": "void", "secdef": false, "sig": "finance.pnl__check_window(date,date)", "src_md5": "5c6e4a13a0ce8ade7b049eca1683072a", "vol": "i"}
+   only in prod: {"config": "", "result": "date", "secdef": false, "sig": "finance.pnl__month(text,text)", "src_md5": "e2e945796e42a421c9c283d7bfe54a54", "vol": "i"}
+   only in prod: {"config": "", "result": "numeric", "secdef": false, "sig": "finance.pnl__money(jsonb,text,boolean)", "src_md5": "f3290388a4d01122ded3803072a03624", "vol": "i"}
+   only in prod: {"config": "", "result": "text", "secdef": false, "sig": "finance.pnl__choice(text,text[],text,text)", "src_md5": "ef781549423a3f7870d6e0374f050fa3", "vol": "i"}
+   only in prod: {"config": "", "result": "text", "secdef": false, "sig": "finance.pnl__text(text,text,boolean,integer)", "src_md5": "90aecbba676749d124abe918756308f0", "vol": "i"}
+   only in prod: {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__amortization_check()", "src_md5": "0bb4f531ed36ed1ee43299323c977a7a", "vol": "v"}
+   only in prod: {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__audit_immutable()", "src_md5": "6c10f3026066a837ba38c76727e8edad", "vol": "v"}
+   only in prod: {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__budget_lines_check()", "src_md5": "a59eb1a4091b08e5b0c831e03242c90f", "vol": "v"}
+   only in prod: {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__budget_versions_check()", "src_md5": "4861e776ca60105c550e9a1c6faa861c", "vol": "v"}
+   only in prod: {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__budget_versions_no_delete()", "src_md5": "5072b7c4b5c43ce9e463ba5d09f7aff2", "vol": "v"}
+   only in prod: {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__contract_components_check()", "src_md5": "243bec7443b09d7965c87d782aa75cd6", "vol": "v"}
+   only in prod: {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__contracts_no_overlap()", "src_md5": "bfb9e69bf36ca63f4e8a09dff695b693", "vol": "v"}
+   only in prod: {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__figure_lines_check()", "src_md5": "0aa6f1fd69b1b3e1e409671344c5f260", "vol": "v"}
+   only in prod: {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__monthly_figures_check()", "src_md5": "4b2c920d6ca0adccc12d9b0658d1e72f", "vol": "v"}
+   only in prod: {"config": "", "result": "trigger", "secdef": false, "sig": "finance.pnl__touch()", "src_md5": "f60683fb7b6cd353e8f25b125add8029", "vol": "v"}
+   only in prod: {"config": "", "result": "void", "secdef": false, "sig": "finance.pnl__check_window(date,date)", "src_md5": "a0a0cfe1485aac5fa082603d41d1461d", "vol": "i"}
+function execute privileges: ref=98 prod=98 IDENTICAL
+table privileges: ref=174 prod=195 DIFFERENT
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_access_grants"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_amortization_effective"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_amortization_installments"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_amortization_schedules"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_audit_log"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_budget_expense_lines"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_budget_revenue_lines"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_budget_versions"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_client_errors"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_component_library"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_component_month"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_contract_components"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_contracts"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_expense_lines"}
+   only in prod: {"grantee": "service_role", "priv": "MAINTAIN", "tbl": "pnl_month_summary"}
+policies: ref=18 prod=18 IDENTICAL
+view definitions: ref=3 prod=3 IDENTICAL
+data: library + settings: DIFFERENT
+   field library ref: [{'kind': 'child', 'name': 'Bank Charges/ BD/BG/Labour License Expense', 'parent': 'Admin & Other Misc. Expenses', 'template_sort': 2}, {'kind': 'child', 'name': 'Bank charges / BG', 'parent': 'Admin & Other Misc. Expenses', 'template_sort': None}, {'kind': 'child', 'name': 'Bonus', 'parent': 'Salar 
+   prod: [{'kind': 'child', 'name': 'Bank charges / BG', 'parent': 'Admin & Other Misc. Expenses', 'template_sort': None}, {'kind': 'child', 'name': 'Bank Charges/ BD/BG/Labour License Expense', 'parent': 'Admin & Other Misc. Expenses', 'template_sort': 2}, {'kind': 'child', 'name': 'Bonus', 'parent': 'Salar

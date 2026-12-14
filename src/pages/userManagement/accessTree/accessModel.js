@@ -33,6 +33,8 @@ import {
   FLEET_SUBMODULE_KEY,
   TASK_ALLOTMENT_SUBMODULE_KEY,
   TASK_ALLOTMENT_MASTER_KEY,
+  PNL_SCOPE_KEYS,
+  PNL_SUBMODULE_KEY,
 } from "../../../config/roles";
 import { EMPLOYEE_MASTER_SUBMODULE_KEY } from "../../adminOperations/salaryAdmin/salaryAccess";
 import { CALLING_SITE_TYPE_KEYS } from "../../hr/callingMaster/callingSiteTypeAccess";
@@ -74,6 +76,8 @@ export const OPT_IN_SUB_MODULE_KEYS = new Set([
 /** Keys outside the "<module>." family that still belong to a module in the editor. */
 const MODULE_EXTRA_KEYS = {
   hr: [...SITE_ATTENDANCE_PAGE_KEYS, ...CALLING_SCOPE_KEYS],
+  // P&L module keys sit under Finance in the editor but are not `finance.*` keys.
+  finance: [PNL_SUBMODULE_KEY, ...PNL_SCOPE_KEYS],
   fireTender: IEV_CONFIG_KEYS,
   // Fleet page key predates the top-level `fleet` module (`operations.fleet`).
   [FLEET_MODULE_KEY]: [FLEET_SUBMODULE_KEY],

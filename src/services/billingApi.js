@@ -27,6 +27,7 @@ import {
 } from '../utils/poEntryFieldPermissions';
 import { newUuid } from '../utils/newUuid';
 import { isMaintenanceObjectMissing, maintenanceTable } from './maintenanceApi';
+import { poReimbursementHasOther, serializePoReimbursementTypes } from '../utils/poReimbursement';
 
 const BILLING_SCHEMA = 'billing';
 const MODULE_CONTEXT = {
@@ -939,11 +940,12 @@ function buildPoWoSavePayload(po, poIdInput, moduleContext, updateHistoryStamped
       isMp && po.poEffectiveDate && String(po.poEffectiveDate).trim()
         ? String(po.poEffectiveDate).trim()
         : null,
+    // Multi-select: comma-separated option codes in the existing text column (see utils/poReimbursement.js).
     reimbursement_type: isMp
-      ? String(po.reimbursementType || po.reimbursement_type || '').trim() || null
+      ? serializePoReimbursementTypes(po.reimbursementType ?? po.reimbursement_type)
       : null,
     reimbursement_other: isMp
-      ? String(po.reimbursementType || po.reimbursement_type || '').trim() === 'other'
+      ? poReimbursementHasOther(po.reimbursementType ?? po.reimbursement_type)
         ? String(po.reimbursementOther || po.reimbursement_other || '').trim() || null
         : null
       : null,

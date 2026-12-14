@@ -1652,10 +1652,11 @@ const POEntry = ({
                               <button
                                 type="button"
                                 onClick={() => sendToApproval(po.id)}
-                                className="inline-flex items-center justify-center w-6.5 h-6.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                                title="Send to approval"
+                                className="inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-[10px] font-semibold leading-tight text-indigo-700 hover:bg-indigo-100"
+                                title="Send for Approval"
                               >
-                                <Send className="w-4 h-4" />
+                                <Send className="w-3.5 h-3.5 shrink-0" />
+                                Send for Approval
                               </button>
                             )}
                             {canApproveCommercialPOs && po.approvalStatus === APPROVAL_STATUS.SENT && (

@@ -1,409 +1,468 @@
 /**
- * Modal forms for the P&L Redesign prototype. Every confirm action only changes
- * the prototype's local mock state.
+ * P&L modal forms. Each form validates on the client (validation.js) and then saves through the
+ * actions layer (actions.js → finance.pnl_* RPCs) using ctx.perform, which shows progress,
+ * success and errors, and reloads the data after a save. Field errors from the database
+ * (PnlError.field / detail.errors) are shown next to the field.
+ *
+ * Only BudgetHistoryModal (view-only) opens while the screens are read-only.
  */
 import React, { useState } from "react";
-import { SITE_STATUSES, SITE_TYPES, uid } from "./mockData";
-import { activeComps, childrenOf, ensureFig, getSite, inr, monthLabel, num, siteBudget, siteDirectBudget, siteSpreadBudget } from "./calc";
-import { InfoNote, Modal, ModalFooter, usePlr } from "./ui";
+import { inr, monthLabel } from "./calc";
+import { InfoNote, Modal, usePlr } from "./ui";
+import { SITE_TYPE_LABELS } from "./liveModel";
+import { isMonth, moneyError, siteCodeError, textError, windowError } from "./validation";
 
-function Field({ label, hint, children }) {
+function Field({ label, hint, error, required, children, htmlFor }) {
   return (
     <div className="plr-field">
-      <label>{label}</label>
+      <label htmlFor={htmlFor}>{label}{required && <span className="neg" aria-hidden> *</span>}</label>
       {children}
-      {hint && <div className="hint">{hint}</div>}
+      {error ? <div className="plr-field-error" role="alert">{error}</div> : hint && <div className="hint">{hint}</div>}
     </div>
   );
 }
 
-const useForm = (init) => {
+/**
+ * Form state: bind(k) wires value / onChange / aria-invalid; editing a field clears its error.
+ * check(rules) sets errors from { field: message | "" } and returns true when there are none.
+ */
+function useForm(init) {
   const [f, setF] = useState(init);
-  const bind = (k) => ({ value: f[k] ?? "", onChange: (e) => setF((p) => ({ ...p, [k]: e.target.value })) });
-  return [f, bind, setF];
+  const [errs, setErrs] = useState({});
+  const bind = (k, extra = {}) => ({
+    id: `plr-f-${k}`,
+    value: f[k] ?? "",
+    "aria-invalid": !!errs[k],
+    className: `plr-input ${errs[k] ? "invalid" : ""}`,
+    onChange: (e) => {
+      const v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+      setF((p) => ({ ...p, [k]: v }));
+      if (errs[k]) setErrs((p) => ({ ...p, [k]: null }));
+    },
+    ...extra,
+  });
+  const check = (rules) => {
+    const next = Object.fromEntries(Object.entries(rules).filter(([, m]) => m));
+    setErrs(next);
+    return !Object.keys(next).length;
+  };
+  return { f, setF, bind, errs, setErrs, check };
+}
+
+/** Map a failed save onto the form: the backend's field name (or client field errors) → that field. */
+function fieldErrorsOf(error, fieldMap = {}) {
+  if (!error) return {};
+  const out = {};
+  const listed = error.detail?.errors;
+  if (listed && typeof listed === "object") Object.assign(out, listed);
+  if (error.field) out[fieldMap[error.field] || error.field] = error.message;
+  return out;
+}
+
+/** Footer with Cancel and a primary button that shows progress and blocks a second click. */
+function Footer({ onClose, onConfirm, confirmText = "Save", busy, danger }) {
+  return (
+    <>
+      <button type="button" className="plr-btn" onClick={onClose} disabled={busy}>Cancel</button>
+      <button type="button" className={`plr-btn ${danger ? "plr-btn-danger" : "plr-btn-primary"}`} onClick={onConfirm} disabled={busy} aria-busy={busy}>
+        {busy ? <><span className="plr-spinner" />Saving…</> : confirmText}
+      </button>
+    </>
+  );
+}
+
+/** Runs one save: busy flag, perform (toast + reload), field errors on failure, close on success. */
+function useSubmit(setErrs, fieldMap) {
+  const { perform, closeModal } = usePlr();
+  const [busy, setBusy] = useState(false);
+  const submit = async (run, success) => {
+    if (busy) return null;
+    setBusy(true);
+    const res = await perform(run, { success });
+    setBusy(false);
+    if (res.ok) closeModal();
+    else setErrs((p) => ({ ...p, ...fieldErrorsOf(res.error, fieldMap) }));
+    return res;
+  };
+  return [busy, submit];
+}
+
+const SITE_STATUS_OPTIONS = [["active", "Active"], ["on_hold", "On Hold"], ["closed", "Closed"]];
+const CONTRACT_STATUS_OPTIONS = [["draft", "Draft"], ["active", "Active"], ["completed", "Completed"], ["terminated", "Terminated"]];
+const SITE_TYPE_OPTIONS = Object.entries(SITE_TYPE_LABELS);
+const monthAfter = (key) => {
+  if (!isMonth(key)) return "";
+  let [y, m] = key.split("-").map(Number);
+  if (m === 12) { y += 1; m = 1; } else m += 1;
+  return `${y}-${String(m).padStart(2, "0")}`;
+};
+const monthsLater = (key, n) => {
+  let [y, m] = key.split("-").map(Number);
+  m += n;
+  y += Math.floor((m - 1) / 12);
+  m = ((m - 1) % 12) + 1;
+  return `${y}-${String(m).padStart(2, "0")}`;
 };
 
-/* ───────── component helpers (validated against current state) ───────── */
-export function validateNewComponent(S, siteId, parentId, name) {
-  const site = getSite(S, siteId);
-  const n = (name || "").trim();
-  if (!site) return "Site not found.";
-  if (!n) return "Component name is required.";
-  const dupe = activeComps(site).some((c) => (c.parentId || null) === (parentId || null) && c.name.toLowerCase() === n.toLowerCase());
-  if (dupe) return "Component with this name already exists at this level.";
-  return null;
-}
-
-export function addComponentDraft(d, siteId, parentId, name, extra = {}) {
-  const site = d.sites.find((s) => s.id === siteId);
-  const n = name.trim();
-  const comp = { id: uid("c"), name: n, parentId: parentId || null, order: childrenOf(site, parentId || null).length + 1, estimate: 0, remarks: "", ...extra };
-  let lib = d.library.find((l) => l.name.toLowerCase() === n.toLowerCase());
-  if (!lib) {
-    lib = { id: uid("lib"), name: n };
-    d.library.push(lib);
-  }
-  comp.libId = lib.id;
-  site.components.push(comp);
-}
-
-/* ───────── site add / edit ───────── */
+/* ───────── site (create, with an optional first contract; edit) ───────── */
 export function SiteModal({ site }) {
-  const { update, toast, closeModal } = usePlr();
-  const s = site || {};
-  const [f, bind] = useForm({
-    name: s.name || "",
-    code: s.code || "",
-    client: s.client || "",
-    siteType: s.siteType || "Fire Safety",
-    contractNo: s.contractNo || "",
-    contractStart: s.contractStart || "",
-    contractEnd: s.contractEnd || "",
-    location: s.location || "",
-    contractValue: String(num(s.contractValue)),
-    estimatedRevenue: String(num(s.estimatedRevenue || num(s.contractValue) * 0.95)),
-    status: s.status || "Active",
+  const { closeModal, S } = usePlr();
+  const editing = !!site;
+  const { f, bind, errs, setErrs, check } = useForm({
+    code: site?.code || "",
+    name: site?.name || "",
+    client: site?.client || "",
+    siteType: site?.siteTypeKey || (S.user.siteTypeScope?.[0] ?? "regular"),
+    location: site?.location || "",
+    status: site?.statusKey || "active",
+    remarks: site?.remarks || "",
+    withContract: !editing,
+    contractNo: "",
+    start: "",
+    end: "",
+    value: "",
   });
+  const [busy, submit] = useSubmit(setErrs, { code: "code", name: "name", contract_no: "contractNo", start_month: "start", end_month: "end", contract_value: "value" });
+  const allowedTypes = S.user.siteTypeScope?.length ? SITE_TYPE_OPTIONS.filter(([k]) => S.user.siteTypeScope.includes(k)) : SITE_TYPE_OPTIONS;
 
-  const confirm = () => {
-    const name = f.name.trim();
-    if (!name) return toast("Site name is required.", "error");
-    if (f.contractStart && f.contractEnd && f.contractEnd < f.contractStart) return toast("Contract end must be after the start.", "error");
-    if (site) {
-      update((d) => {
-        const x = d.sites.find((y) => y.id === site.id);
-        Object.assign(x, {
-          name,
-          code: f.code.trim(),
-          client: f.client.trim(),
-          siteType: f.siteType,
-          contractNo: f.contractNo.trim(),
-          contractStart: f.contractStart,
-          contractEnd: f.contractEnd,
-          contractDate: f.contractStart,
-          location: f.location.trim(),
-          contractValue: num(f.contractValue),
-          estimatedRevenue: num(f.estimatedRevenue),
-          status: f.status,
-        });
-      });
-      toast("Site updated.");
+  const save = () => {
+    const ok = check({
+      code: !editing && siteCodeError(f.code),
+      name: textError(f.name, { label: "Site name", required: true, max: 200 }),
+      client: textError(f.client, { label: "Client", max: 200 }),
+      location: textError(f.location, { label: "Location", max: 200 }),
+      remarks: textError(f.remarks, { label: "Remarks", max: 2000 }),
+      contractNo: f.withContract && textError(f.contractNo, { label: "Contract number", required: true, max: 60 }),
+      end: f.withContract && windowError(f.start, f.end),
+      value: f.withContract && moneyError(f.value, { label: "Contract value" }),
+    });
+    if (!ok) return;
+    const data = {
+      name: f.name.trim(), client_name: f.client.trim() || null, location: f.location.trim() || null,
+      site_type: f.siteType, remarks: f.remarks.trim() || null,
+    };
+    if (editing) {
+      submit((a) => a.updateSite(site, { ...data, status: f.status }), "Site updated.");
     } else {
-      const today = new Date().toISOString().slice(0, 10);
-      const newSite = {
-        id: uid("site"),
-        name,
-        code: f.code.trim() || "NEW-SITE",
-        siteGroup: uid("group"),
-        version: 1,
-        siteType: f.siteType,
-        client: f.client.trim(),
-        contractNo: f.contractNo.trim() || "CTR-0000-000",
-        contractDate: f.contractStart || today,
-        contractStart: f.contractStart || today,
-        contractEnd: f.contractEnd || "2026-03-31",
-        location: f.location.trim(),
-        contractValue: num(f.contractValue),
-        estimatedRevenue: num(f.estimatedRevenue) || num(f.contractValue) * 0.95,
-        status: f.status,
-        active: true,
-        budgetVersion: 1,
-        budgetHistory: [],
-        spreads: [],
-        components: [],
-      };
-      update((d) => {
-        d.sites.push(newSite);
-        d.figures[newSite.id] = {};
-        if (!d.ui.enterFigures.siteId) d.ui.enterFigures.siteId = newSite.id;
-      });
-      toast(`Site “${name}” created (mock data).`);
+      submit(async (a) => {
+        const created = await a.createSite({ ...data, code: f.code.trim() });
+        if (f.withContract) {
+          await a.createContract(created.site.id, {
+            contract_no: f.contractNo.trim(), start_month: f.start, end_month: f.end, contract_value: Number(f.value || 0),
+          });
+        }
+        return created;
+      }, f.withContract ? "Site and contract created." : "Site created.");
     }
-    closeModal();
   };
 
   return (
-    <Modal
-      title={site ? "Edit Site" : "Add New Site"}
-      size="wide"
-      onClose={closeModal}
-      footer={<ModalFooter onClose={closeModal} onConfirm={confirm} confirmText={site ? "Save Changes" : "Create Site"} />}
-    >
+    <Modal title={editing ? `Edit site · ${site.name}` : "Add site"} size="wide" onClose={closeModal} footer={<Footer onClose={closeModal} onConfirm={save} busy={busy} confirmText={editing ? "Save site" : "Create"} />}>
       <div className="plr-form-grid">
-        <Field label="Site Name"><input className="plr-input" {...bind("name")} /></Field>
-        <Field label="Site Code"><input className="plr-input" {...bind("code")} /></Field>
-        <Field label="Client"><input className="plr-input" {...bind("client")} /></Field>
-        <Field label="Site Type">
-          <select className="plr-input" {...bind("siteType")}>{SITE_TYPES.map((t) => <option key={t}>{t}</option>)}</select>
+        <Field label="Site code" required={!editing} error={errs.code} htmlFor="plr-f-code" hint={editing ? "The code cannot change." : "Letters, digits and _ . / -"}>
+          <input {...bind("code")} disabled={editing} maxLength={40} />
         </Field>
-        <Field label="Contract No."><input className="plr-input" {...bind("contractNo")} /></Field>
-        <Field label="Location"><input className="plr-input" {...bind("location")} /></Field>
-        <Field label="Contract Start"><input className="plr-input" type="date" {...bind("contractStart")} /></Field>
-        <Field label="Contract End"><input className="plr-input" type="date" {...bind("contractEnd")} /></Field>
-        <Field label="Contract Value (₹)"><input className="plr-input" type="number" step="1000" {...bind("contractValue")} /></Field>
-        <Field label="Estimated Revenue (₹)"><input className="plr-input" type="number" step="1000" {...bind("estimatedRevenue")} /></Field>
-        <Field label="Status">
-          <select className="plr-input" {...bind("status")}>{SITE_STATUSES.map((t) => <option key={t}>{t}</option>)}</select>
+        <Field label="Site name" required error={errs.name} htmlFor="plr-f-name"><input {...bind("name")} maxLength={200} /></Field>
+        <Field label="Client" error={errs.client} htmlFor="plr-f-client"><input {...bind("client")} maxLength={200} /></Field>
+        <Field label="Site type" htmlFor="plr-f-siteType">
+          <select {...bind("siteType")}>{allowedTypes.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         </Field>
+        <Field label="Location" error={errs.location} htmlFor="plr-f-location"><input {...bind("location")} maxLength={200} /></Field>
+        {editing && (
+          <Field label="Status" htmlFor="plr-f-status">
+            <select {...bind("status")}>{SITE_STATUS_OPTIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          </Field>
+        )}
       </div>
+      <Field label="Remarks" error={errs.remarks} htmlFor="plr-f-remarks"><textarea {...bind("remarks")} rows={2} maxLength={2000} /></Field>
+      {!editing && (
+        <>
+          <label className="plr-check"><input type="checkbox" checked={f.withContract} onChange={bind("withContract").onChange} /> Add the first contract now</label>
+          {f.withContract && <ContractFields f={f} bind={bind} errs={errs} />}
+        </>
+      )}
+      {errs.form && <InfoNote tone="bad">{errs.form}</InfoNote>}
     </Modal>
   );
 }
 
-/* ───────── renew contract (new site version) ───────── */
-export function RenewModal({ siteId }) {
-  const { S, update, toast, closeModal } = usePlr();
-  const site = getSite(S, siteId);
-  const [f, bind] = useForm({
-    contractNo: "",
-    start: site?.contractEnd || "",
-    end: "2027-03-31",
-    value: String(num(site?.contractValue)),
-    estRev: String(num(site?.estimatedRevenue)),
+function ContractFields({ f, bind, errs, withStatus, statusOptions = CONTRACT_STATUS_OPTIONS, lockStart }) {
+  return (
+    <div className="plr-form-grid">
+      <Field label="Contract number" required error={errs.contractNo} htmlFor="plr-f-contractNo"><input {...bind("contractNo")} maxLength={60} /></Field>
+      <Field label="Contract value (₹)" error={errs.value} htmlFor="plr-f-value"><input {...bind("value")} inputMode="decimal" /></Field>
+      <Field label="First month" required error={errs.start} htmlFor="plr-f-start" hint={lockStart}>
+        <input {...bind("start")} type="month" />
+      </Field>
+      <Field label="Last month" required error={errs.end} htmlFor="plr-f-end"><input {...bind("end")} type="month" /></Field>
+      {withStatus && (
+        <Field label="Status" htmlFor="plr-f-status">
+          <select {...bind("status")}>{statusOptions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        </Field>
+      )}
+    </div>
+  );
+}
+
+/* ───────── contract (create for a site; edit) ───────── */
+export function ContractModal({ siteId, siteName, rec }) {
+  const { closeModal } = usePlr();
+  const editing = !!rec;
+  const { f, bind, errs, setErrs, check } = useForm({
+    contractNo: rec?.contractNo || "",
+    value: rec ? String(rec.contractValue) : "",
+    start: rec?.startMonth || "",
+    end: rec?.endMonth || "",
+    status: rec?.contractStatus || "active",
+    notes: rec?.contractNotes || "",
   });
-  if (!site) return null;
-  const confirm = () => {
-    if (!f.start || !f.end) return toast("Start and end dates are required.", "error");
-    const newId = uid("site");
-    const newVersion = (site.version || 1) + 1;
-    update((d) => {
-      const old = d.sites.find((x) => x.id === siteId);
-      const ns = JSON.parse(JSON.stringify(old));
-      Object.assign(ns, {
-        id: newId,
-        version: newVersion,
-        contractNo: f.contractNo.trim() || old.contractNo,
-        contractStart: f.start,
-        contractDate: f.start,
-        contractEnd: f.end,
-        contractValue: num(f.value),
-        estimatedRevenue: num(f.estRev),
-        budgetVersion: 1,
-        budgetHistory: [],
-        status: "Active",
-        active: true,
-      });
-      d.sites.push(ns);
-      d.figures[newId] = {};
-      old.active = false;
-      old.status = "Completed";
-      d.ui.siteSetup.selectedSiteId = newId;
-    });
-    toast(`Contract renewed as v${newVersion}.`);
-    closeModal();
+  const [busy, submit] = useSubmit(setErrs, { contract_no: "contractNo", start_month: "start", end_month: "end", contract_value: "value", status: "status" });
+  const save = () => {
+    if (!check({
+      contractNo: textError(f.contractNo, { label: "Contract number", required: true, max: 60 }),
+      end: windowError(f.start, f.end),
+      value: moneyError(f.value, { label: "Contract value" }),
+      notes: textError(f.notes, { label: "Notes", max: 2000 }),
+    })) return;
+    const data = {
+      contract_no: f.contractNo.trim(), start_month: f.start, end_month: f.end, contract_value: Number(f.value || 0),
+      status: f.status, notes: f.notes.trim() || null,
+    };
+    if (editing) submit((a) => a.updateContract(rec, data), "Contract updated.");
+    else submit((a) => a.createContract(siteId, data), "Contract created.");
   };
   return (
-    <Modal title="Renew Contract" onClose={closeModal} footer={<ModalFooter onClose={closeModal} onConfirm={confirm} confirmText="Renew" />}>
-      <InfoNote icon="📌" style={{ marginTop: 0, marginBottom: 12 }}>
-        Renewing creates a new version of this site with fresh contract dates. The prior version becomes inactive but its figures and setup are preserved for history.
-      </InfoNote>
-      <Field label="New Contract No."><input className="plr-input" placeholder="e.g. CTR-2026-001" {...bind("contractNo")} /></Field>
-      <Field label="New Start Date"><input className="plr-input" type="date" {...bind("start")} /></Field>
-      <Field label="New End Date"><input className="plr-input" type="date" {...bind("end")} /></Field>
-      <Field label="New Contract Value (₹)"><input className="plr-input" type="number" step="1000" {...bind("value")} /></Field>
-      <Field label="New Estimated Revenue (₹)"><input className="plr-input" type="number" step="1000" {...bind("estRev")} /></Field>
+    <Modal title={editing ? `Edit contract ${rec.contractNo}` : `Add contract · ${siteName}`} size="wide" onClose={closeModal}
+      footer={<Footer onClose={closeModal} onConfirm={save} busy={busy} confirmText={editing ? "Save contract" : "Create contract"} />}>
+      <ContractFields f={f} bind={bind} errs={errs} withStatus statusOptions={editing ? CONTRACT_STATUS_OPTIONS : CONTRACT_STATUS_OPTIONS.slice(0, 2)}
+        lockStart={editing ? "Cannot change once figures, published estimates or spreads exist." : undefined} />
+      <Field label="Notes" error={errs.notes} htmlFor="plr-f-notes"><textarea {...bind("notes")} rows={2} maxLength={2000} /></Field>
+      {!editing && <InfoNote>New contracts start with the standard component structure. Add estimates in Site Setup → Budget.</InfoNote>}
+    </Modal>
+  );
+}
+
+/* ───────── renew contract ───────── */
+export function RenewModal({ rec }) {
+  const { closeModal } = usePlr();
+  const start = monthAfter(rec.endMonth);
+  const { f, bind, errs, setErrs, check } = useForm({
+    contractNo: "", value: String(rec.contractValue), start, end: monthsLater(start, 11), notes: "",
+  });
+  const [busy, submit] = useSubmit(setErrs, { contract_no: "contractNo", start_month: "start", end_month: "end", contract_value: "value" });
+  const save = () => {
+    if (!check({
+      contractNo: textError(f.contractNo, { label: "Contract number", required: true, max: 60 }),
+      end: windowError(f.start, f.end) || (f.start <= rec.endMonth && "The renewal must start after the current contract ends."),
+      value: moneyError(f.value, { label: "Contract value" }),
+    })) return;
+    submit((a) => a.renewContract(rec, {
+      contract_no: f.contractNo.trim(), start_month: f.start, end_month: f.end, contract_value: Number(f.value || 0), notes: f.notes.trim() || null,
+    }), "Contract renewed.");
+  };
+  return (
+    <Modal title={`Renew ${rec.contractNo}`} size="wide" onClose={closeModal} footer={<Footer onClose={closeModal} onConfirm={save} busy={busy} confirmText="Renew" />}>
+      <InfoNote>The current contract ends {monthLabel(rec.endMonth)}. The renewal is a new contract of the same site with the same components; figures stay with each contract.</InfoNote>
+      <ContractFields f={f} bind={bind} errs={errs} />
+      <Field label="Notes" htmlFor="plr-f-notes"><textarea {...bind("notes")} rows={2} maxLength={2000} /></Field>
     </Modal>
   );
 }
 
 /* ───────── components ───────── */
-export function AddParentModal({ siteId }) {
-  const { S, update, toast, closeModal } = usePlr();
-  const [f, bind] = useForm({ name: "", remarks: "" });
-  const confirm = () => {
-    const err = validateNewComponent(S, siteId, null, f.name);
-    if (err) return toast(err, "error");
-    update((d) => addComponentDraft(d, siteId, null, f.name, { remarks: f.remarks.trim() }));
-    toast(`Component “${f.name.trim()}” added.`);
-    closeModal();
+export function AddComponentModal({ rec, parentId = null }) {
+  const { S, closeModal } = usePlr();
+  const parent = parentId ? rec.components.find((c) => c.id === parentId) : null;
+  const kind = parent ? "child" : "parent";
+  const used = new Set(rec.components.filter((c) => !c.retired).map((c) => c.libId));
+  const options = S.library.filter((l) => l.kind === kind && l.active && !used.has(l.id))
+    .sort((a, b) => (a.defaultParentId === parent?.libId ? -1 : 0) - (b.defaultParentId === parent?.libId ? -1 : 0) || a.name.localeCompare(b.name));
+  const { f, bind, errs, setErrs, check } = useForm({ libId: options[0]?.id || "", name: "", mode: options.length ? "library" : "new" });
+  const [busy, submit] = useSubmit(setErrs, { library_component_id: "libId" });
+  const save = () => {
+    if (!check({
+      libId: f.mode === "library" && !f.libId && "Choose a component.",
+      name: f.mode === "new" && textError(f.name, { label: "Name", required: true, max: 120 }),
+    })) return;
+    submit((a) => a.addComponent(rec, f.mode === "library" ? { parentId, libraryComponentId: f.libId } : { parentId, name: f.name.trim() }),
+      `${kind === "parent" ? "Parent" : "Item"} added.`);
   };
   return (
-    <Modal title="Add Parent Component" onClose={closeModal} footer={<ModalFooter onClose={closeModal} onConfirm={confirm} confirmText="Add Parent" />}>
-      <Field label="Component Name"><input className="plr-input" placeholder="e.g. Manpower Costs" {...bind("name")} /></Field>
-      <Field label="Remarks"><input className="plr-input" {...bind("remarks")} /></Field>
+    <Modal title={parent ? `Add item under ${parent.name}` : "Add parent component"} onClose={closeModal} footer={<Footer onClose={closeModal} onConfirm={save} busy={busy} confirmText="Add" />}>
+      <div className="plr-seg" role="tablist" style={{ marginBottom: 12 }}>
+        <button type="button" className={f.mode === "library" ? "active" : ""} onClick={() => bind("mode").onChange({ target: { value: "library" } })} disabled={!options.length}>From library</button>
+        <button type="button" className={f.mode === "new" ? "active" : ""} onClick={() => bind("mode").onChange({ target: { value: "new" } })}>New name</button>
+      </div>
+      {f.mode === "library" ? (
+        <Field label="Component" error={errs.libId} htmlFor="plr-f-libId">
+          <select {...bind("libId")}>{options.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
+        </Field>
+      ) : (
+        <Field label="Name" required error={errs.name} htmlFor="plr-f-name" hint="Added to the shared library so other sites can reuse it.">
+          <input {...bind("name")} maxLength={120} />
+        </Field>
+      )}
     </Modal>
   );
 }
 
-export function AddChildModal({ siteId, parentId }) {
-  const { S, update, toast, closeModal } = usePlr();
-  const parent = getSite(S, siteId)?.components.find((c) => c.id === parentId);
-  const [f, bind] = useForm({ name: "", estimate: "0" });
-  const confirm = () => {
-    const err = validateNewComponent(S, siteId, parentId, f.name);
-    if (err) return toast(err, "error");
-    update((d) => addComponentDraft(d, siteId, parentId, f.name, { estimate: Math.max(0, num(f.estimate)) }));
-    toast(`Component “${f.name.trim()}” added.`);
-    closeModal();
+/** Renames the shared library entry. comp: a contract component ({ name, libId }) or a library entry ({ id, name }). */
+export function RenameComponentModal({ comp }) {
+  const { S, closeModal } = usePlr();
+  const libId = comp.libId || comp.id;
+  const lib = S.library.find((l) => l.id === libId);
+  const usedAt = new Set(S.sites.filter((s) => s.components.some((c) => c.libId === libId)).map((s) => s.siteGroup)).size;
+  const { f, bind, errs, setErrs, check } = useForm({ name: comp.name });
+  const [busy, submit] = useSubmit(setErrs);
+  const save = () => {
+    if (!check({ name: textError(f.name, { label: "Name", required: true, max: 120 }) || (f.name.trim() === comp.name && "Enter a different name.") })) return;
+    submit((a) => a.renameLibraryComponent(lib, f.name.trim()), "Component renamed.");
   };
   return (
-    <Modal title={`Add Child under “${parent ? parent.name : ""}”`} onClose={closeModal} footer={<ModalFooter onClose={closeModal} onConfirm={confirm} confirmText="Add Child" />}>
-      <Field label="Child Component Name"><input className="plr-input" placeholder="e.g. Salary" {...bind("name")} /></Field>
-      <Field label="Estimated Amount (₹)"><input className="plr-input" type="number" step="1000" min="0" {...bind("estimate")} /></Field>
+    <Modal title={`Rename “${comp.name}”`} onClose={closeModal} footer={<Footer onClose={closeModal} onConfirm={save} busy={busy} confirmText="Rename" />}>
+      <Field label="New name" required error={errs.name} htmlFor="plr-f-name"><input {...bind("name")} maxLength={120} /></Field>
+      <InfoNote tone="warn">The name is shared: it changes at {usedAt} site(s) that use this component.</InfoNote>
     </Modal>
   );
 }
 
-export function RenameComponentModal({ siteId, compId }) {
-  const { S, update, toast, closeModal } = usePlr();
-  const comp = getSite(S, siteId)?.components.find((c) => c.id === compId);
-  const [f, bind] = useForm({ name: comp?.name || "" });
-  if (!comp) return null;
-  const confirm = () => {
-    const v = f.name.trim();
-    if (!v) return toast("Name is required.", "error");
-    update((d) => {
-      const c = d.sites.find((s) => s.id === siteId).components.find((x) => x.id === compId);
-      c.name = v;
-      const lib = d.library.find((l) => l.id === c.libId);
-      if (lib) lib.name = v;
-    });
-    toast("Component renamed.");
-    closeModal();
+/** New shared library entry (Components → Library). */
+export function LibraryComponentModal() {
+  const { S, closeModal } = usePlr();
+  const parents = S.library.filter((l) => l.kind === "parent" && l.active).sort((a, b) => a.name.localeCompare(b.name));
+  const { f, bind, errs, setErrs, check } = useForm({ kind: "child", name: "", parentId: parents[0]?.id || "" });
+  const [busy, submit] = useSubmit(setErrs, { default_parent_id: "parentId" });
+  const save = () => {
+    if (!check({ name: textError(f.name, { label: "Name", required: true, max: 120 }) })) return;
+    submit((a) => a.createLibraryComponent(f.kind, f.name.trim(), f.kind === "child" ? f.parentId || null : null), "Component added to the library.");
   };
   return (
-    <Modal title="Rename Component" onClose={closeModal} footer={<ModalFooter onClose={closeModal} onConfirm={confirm} />}>
-      <Field label="Component Name"><input className="plr-input" {...bind("name")} /></Field>
-      <InfoNote icon="ℹ️" style={{ marginTop: 0 }}>
-        Renaming updates the shared library entry. Other sites keep their own instance names and history.
-      </InfoNote>
-    </Modal>
-  );
-}
-
-export function ReuseModal({ siteId }) {
-  const { S, update, toast, closeModal } = usePlr();
-  const [parentId, setParentId] = useState("");
-  const site = getSite(S, siteId);
-  if (!site) return null;
-  const parents = activeComps(site).filter((c) => !c.parentId);
-  const used = new Set(activeComps(site).map((c) => c.name.toLowerCase()));
-  const available = S.library.filter((l) => !used.has(l.name.toLowerCase()));
-  const add = (lib) => {
-    const err = validateNewComponent(S, siteId, parentId || null, lib.name);
-    if (err) return toast(err, "error");
-    update((d) => addComponentDraft(d, siteId, parentId || null, lib.name));
-    toast(`Component “${lib.name}” added.`);
-  };
-  return (
-    <Modal
-      title="Reuse Component"
-      size="wide"
-      onClose={closeModal}
-      footer={<button type="button" className="plr-btn plr-btn-primary" onClick={closeModal}>Done</button>}
-    >
-      <Field label="Add under">
-        <select className="plr-input" value={parentId} onChange={(e) => setParentId(e.target.value)}>
-          <option value="">Top level (parent)</option>
-          {parents.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
+    <Modal title="New library component" onClose={closeModal} footer={<Footer onClose={closeModal} onConfirm={save} busy={busy} confirmText="Add" />}>
+      <Field label="Type" htmlFor="plr-f-kind">
+        <select {...bind("kind")}><option value="child">Item (child)</option><option value="parent">Parent group</option></select>
       </Field>
-      <div className="plr-reuse-list">
-        {available.length ? (
-          available.map((l) => (
-            <div key={l.id} className="plr-reuse-item">
-              <span>{l.name}</span>
-              <button type="button" className="plr-btn plr-btn-sm" onClick={() => add(l)}>+ Add</button>
-            </div>
-          ))
-        ) : (
-          <p className="muted small">All library components already used.</p>
-        )}
-      </div>
+      <Field label="Name" required error={errs.name} htmlFor="plr-f-name"><input {...bind("name")} maxLength={120} /></Field>
+      {f.kind === "child" && (
+        <Field label="Usual parent" htmlFor="plr-f-parentId" error={errs.parentId} hint="Suggested first when adding it to a contract.">
+          <select {...bind("parentId")}><option value="">None</option>{parents.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        </Field>
+      )}
     </Modal>
   );
 }
 
-/* ───────── spreads ───────── */
-export function SpreadModal({ siteId }) {
-  const { S, update, toast, closeModal } = usePlr();
-  const site = getSite(S, siteId);
-  const childComps = site ? activeComps(site).filter((c) => c.parentId) : [];
-  const [f, bind] = useForm({ head: "", compId: childComps[0]?.id || "", total: "0", start: S.ui.enterFigures.month, months: "12", notes: "" });
-  const confirm = () => {
-    const months = num(f.months);
-    if (!f.head.trim()) return toast("Expense head required.", "error");
-    if (!f.compId) return toast("Pick a linked child component.", "error");
-    if (!f.start) return toast("Start month required.", "error");
-    if (months < 1) return toast("Months must be ≥ 1.", "error");
-    update((d) => {
-      const s = d.sites.find((x) => x.id === siteId);
-      s.spreads = s.spreads || [];
-      s.spreads.push({ id: uid("sp"), expenseHead: f.head.trim(), componentId: f.compId, totalAmount: num(f.total), startMonth: f.start, months, active: true, notes: f.notes.trim() });
-    });
-    toast("Spread added.");
-    closeModal();
+/* ───────── spreads (amortization) ───────── */
+export function SpreadModal({ rec, spread }) {
+  const { closeModal } = usePlr();
+  const children = rec.components.filter((c) => c.parentId && !c.retired);
+  const editing = !!spread;
+  const { f, bind, errs, setErrs, check } = useForm({
+    componentId: spread?.componentId || children[0]?.id || "",
+    description: spread?.expenseHead || "",
+    total: spread ? String(spread.totalAmount) : "",
+    start: spread?.startMonth || rec.startMonth,
+    months: spread ? String(spread.months) : "12",
+    mode: spread?.mode || "fixed",
+  });
+  const [busy, submit] = useSubmit(setErrs, { component_id: "componentId", total_amount: "total", start_month: "start", months: "months", description: "description" });
+  const save = () => {
+    const months = Number(f.months);
+    if (!check({
+      componentId: !f.componentId && "Choose the item to charge.",
+      description: textError(f.description, { label: "Description", required: true, max: 200 }),
+      total: moneyError(f.total, { label: "Total", allowEmpty: false }) || (Number(f.total) <= 0 && "Total must be more than 0."),
+      start: !isMonth(f.start) && "Choose the first month.",
+      months: !(Number.isInteger(months) && months >= 1 && months <= 180) && "Use 1 to 180 months.",
+    })) return;
+    submit((a) => a.saveSpread(rec, spread || null, {
+      component_id: f.componentId, description: f.description.trim(), total_amount: Number(f.total), start_month: f.start, months, mode: f.mode,
+    }), editing ? "Spread updated." : "Spread added.");
   };
   return (
-    <Modal title="Add Spread / Cost Allocation" size="wide" onClose={closeModal} footer={<ModalFooter onClose={closeModal} onConfirm={confirm} confirmText="Add Spread" />}>
+    <Modal title={editing ? `Edit spread · ${spread.expenseHead}` : "Add spread"} size="wide" onClose={closeModal} footer={<Footer onClose={closeModal} onConfirm={save} busy={busy} />}>
       <div className="plr-form-grid">
-        <Field label="Expense Head"><input className="plr-input" placeholder="e.g. Insurance Premium" {...bind("head")} /></Field>
-        <Field label="Linked Child Component" hint="Amortized amount will be recognized on this head.">
-          <select className="plr-input" {...bind("compId")}>{childComps.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        <Field label="Charged to" required error={errs.componentId} htmlFor="plr-f-componentId">
+          <select {...bind("componentId")}>{children.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
         </Field>
-        <Field label="Total Amount (₹)"><input className="plr-input" type="number" step="1000" min="0" {...bind("total")} /></Field>
-        <Field label="Start Month"><input className="plr-input" type="month" {...bind("start")} /></Field>
-        <Field label="Number of Months" hint={num(f.months) > 0 ? `Monthly amount: ${inr(num(f.total) / num(f.months))}` : null}>
-          <input className="plr-input" type="number" min="1" max="60" {...bind("months")} />
+        <Field label="Description" required error={errs.description} htmlFor="plr-f-description"><input {...bind("description")} maxLength={200} /></Field>
+        <Field label="Total (₹)" required error={errs.total} htmlFor="plr-f-total"><input {...bind("total")} inputMode="decimal" /></Field>
+        <Field label="First month" required error={errs.start} htmlFor="plr-f-start"><input {...bind("start")} type="month" /></Field>
+        <Field label="Months" required error={errs.months} htmlFor="plr-f-months"><input {...bind("months")} inputMode="numeric" /></Field>
+        <Field label="Rounding" htmlFor="plr-f-mode" hint="Fixed: equal installments, the last one takes the rounding. Remaining: each month spreads what is left.">
+          <select {...bind("mode")}><option value="fixed">Fixed</option><option value="remaining">Remaining</option></select>
         </Field>
-        <Field label="Notes"><input className="plr-input" {...bind("notes")} /></Field>
       </div>
+      {Number(f.total) > 0 && Number(f.months) > 0 && <div className="small muted">About {inr(Number(f.total) / Number(f.months))} a month.</div>}
+      {editing && <InfoNote>Installments in closed months do not change.</InfoNote>}
     </Modal>
   );
 }
 
-/* ───────── budget versions ───────── */
-export function PublishBudgetModal({ siteId }) {
-  const { S, update, toast, closeModal } = usePlr();
-  const site = getSite(S, siteId);
-  const [f, bind] = useForm({ notes: "", from: S.ui.enterFigures.month });
-  if (!site) return null;
-  const next = site.budgetVersion + 1;
-  const confirm = () => {
-    update((d) => {
-      const s = d.sites.find((x) => x.id === siteId);
-      s.budgetVersion = next;
-      s.budgetHistory.push({ version: next, createdAt: new Date().toISOString(), effectiveFrom: f.from || d.ui.enterFigures.month, totalBudget: siteBudget(s), estimatedRevenue: num(s.estimatedRevenue), notes: f.notes.trim() || "No notes" });
-    });
-    toast(`Budget published as v${next}.`);
-    closeModal();
+export function SpreadStatusModal({ spread, status }) {
+  const { closeModal } = usePlr();
+  const { f, bind, errs, setErrs, check } = useForm({ from: spread.startMonth });
+  const [busy, submit] = useSubmit(setErrs, { from_month: "from" });
+  const verb = status === "paused" ? "Pause" : "Cancel";
+  const save = () => {
+    if (!check({ from: !isMonth(f.from) && "Choose the month." })) return;
+    submit((a) => a.setSpreadStatus(spread, status, f.from), status === "paused" ? "Spread paused." : "Spread cancelled.");
   };
   return (
-    <Modal title="Publish New Budget Version" onClose={closeModal} footer={<ModalFooter onClose={closeModal} onConfirm={confirm} confirmText={`Publish v${next}`} />}>
-      <Field label="Version Notes"><input className="plr-input" placeholder="e.g. Reviewed with PM" {...bind("notes")} /></Field>
-      <Field label="Effective From"><input className="plr-input" type="month" {...bind("from")} /></Field>
-      <InfoNote icon="📌" style={{ marginTop: 0 }}>
-        Current v{site.budgetVersion} · Direct {inr(siteDirectBudget(site))} · Spreads {inr(siteSpreadBudget(site))} · Total {inr(siteBudget(site))}
-      </InfoNote>
+    <Modal title={`${verb} “${spread.expenseHead}”`} onClose={closeModal} footer={<Footer onClose={closeModal} onConfirm={save} busy={busy} confirmText={verb} danger={status === "cancelled"} />}>
+      <Field label="From month" required error={errs.from} htmlFor="plr-f-from" hint="No installment is charged from this month on. Earlier months are kept.">
+        <input {...bind("from")} type="month" />
+      </Field>
     </Modal>
   );
 }
 
+/* ───────── month close / reopen (administrators) ───────── */
+export function MonthStatusModal({ rec, month, fig, action }) {
+  const { closeModal } = usePlr();
+  const { f, bind, errs, setErrs, check } = useForm({ reason: "" });
+  const [busy, submit] = useSubmit(setErrs, { reason: "reason" });
+  const closing = action === "close";
+  const save = () => {
+    if (!check({ reason: textError(f.reason, { label: "Reason", required: !closing, max: 500 }) })) return;
+    submit((a) => (closing ? a.closeMonth(rec, month, fig?.revision || 0, f.reason.trim()) : a.reopenMonth(rec, month, fig.revision, f.reason.trim())),
+      closing ? `${monthLabel(month)} closed.` : `${monthLabel(month)} reopened.`);
+  };
+  return (
+    <Modal title={`${closing ? "Close" : "Reopen"} ${monthLabel(month)}`} onClose={closeModal}
+      footer={<Footer onClose={closeModal} onConfirm={save} busy={busy} confirmText={closing ? "Close month" : "Reopen month"} danger={!closing} />}>
+      <p className="small">{closing ? "A closed month cannot be changed until an administrator reopens it. Spreads and new estimates cannot change it either." : "Reopening lets figures for this month be changed again. The reason is recorded in the audit log."}</p>
+      <Field label="Reason" required={!closing} error={errs.reason} htmlFor="plr-f-reason"><textarea {...bind("reason")} rows={2} maxLength={500} /></Field>
+    </Modal>
+  );
+}
+
+/* ───────── budget version history (view only) ───────── */
 export function BudgetHistoryModal({ siteId }) {
   const { S, closeModal } = usePlr();
-  const site = getSite(S, siteId);
+  const site = S.sites.find((s) => s.id === siteId);
   const rows = site?.budgetHistory || [];
   return (
     <Modal title="Budget Version History" size="wide" onClose={closeModal} footer={<button type="button" className="plr-btn plr-btn-primary" onClick={closeModal}>Close</button>}>
       <div className="plr-table-wrap" style={{ maxHeight: 380 }}>
         <table className="plr-table">
           <thead>
-            <tr><th>Version</th><th>Published</th><th>Effective From</th><th className="num">Budget (₹)</th><th className="num">Est. Revenue (₹)</th><th>Notes</th></tr>
+            <tr><th>Version</th><th>Status</th><th>Published</th><th>Effective From</th><th className="num">Expenses / month (₹)</th><th className="num">Revenue / month (₹)</th><th>Notes</th></tr>
           </thead>
           <tbody>
             {rows.length ? (
               [...rows].reverse().map((h) => (
                 <tr key={h.version}>
                   <td><b>v{h.version}</b></td>
-                  <td className="small">{new Date(h.createdAt).toLocaleString("en-IN")}</td>
+                  <td className="small">{h.status === "published" ? "In use" : h.status === "superseded" ? "Superseded" : h.status === "draft" ? "Draft" : h.status || "—"}</td>
+                  <td className="small">{h.status === "draft" ? "—" : new Date(h.createdAt).toLocaleString("en-IN")}</td>
                   <td className="small">{h.effectiveFrom ? monthLabel(h.effectiveFrom) : "—"}</td>
-                  <td className="num">{inr(h.totalBudget)}</td>
-                  <td className="num">{inr(h.estimatedRevenue)}</td>
+                  <td className="num">{inr(h.monthlyExpense)}</td>
+                  <td className="num">{inr(h.monthlyRevenue)}</td>
                   <td className="small">{h.notes}</td>
                 </tr>
               ))
             ) : (
-              <tr><td colSpan={6}><div className="plr-empty">No versions yet.</div></td></tr>
+              <tr><td colSpan={7}><div className="plr-empty">No versions yet.</div></td></tr>
             )}
           </tbody>
         </table>
@@ -411,79 +470,26 @@ export function BudgetHistoryModal({ siteId }) {
     </Modal>
   );
 }
+/** Shows data only: allowed while the screens are read-only. */
+BudgetHistoryModal.viewOnly = true;
 
-/* ───────── save conflict (simulation only) ───────── */
-export function ConflictModal() {
-  const { S, update, toast, closeModal } = usePlr();
-  const { siteId, month } = S.ui.enterFigures;
-  const fig = S.figures[siteId]?.[month] || {};
-  const serverRevision = num(fig.revision) + 1;
-  const modified =
-    Object.values(fig.actuals || {}).filter((v) => num(v) !== 0).length +
-    (fig.reimbursements || []).filter((r) => num(r.amount) !== 0).length +
-    (num(fig.saleRevenue) ? 1 : 0) +
-    (num(fig.creditNote) ? 1 : 0);
-
-  const keepMine = () => {
-    const now = new Date().toISOString();
-    update((d) => {
-      const f = ensureFig(d, siteId, month);
-      f.revision = serverRevision;
-      f.savedAt = now;
-      d.ui.dirty = false;
-      d.ui.efBaseline = null;
-      d.ui.lastSaved = now;
-      delete d.drafts[`${siteId}__${month}`];
-    });
-    toast(`Saved — kept your changes as revision ${serverRevision}.`);
-    closeModal();
-  };
-  const useServer = () => {
-    update((d) => {
-      const base = d.ui.efBaseline;
-      if (base && base.siteId === siteId && base.month === month) d.figures[siteId][month] = base.fig;
-      d.ui.efBaseline = null;
-      d.ui.dirty = false;
-      d.ui.formNonce = (d.ui.formNonce || 0) + 1;
-    });
-    toast("Server version loaded.", "info");
-    closeModal();
-  };
-
+/* ───────── save conflict ───────── */
+/**
+ * Someone else saved first (PnlError kind "conflict"). onReload reloads the latest data;
+ * onKeepMine (optional, month form) reloads and keeps the user's entries so they can review and save again.
+ */
+export function ConflictModal({ error, onReload, onKeepMine }) {
+  const { closeModal } = usePlr();
   return (
-    <Modal
-      title="Resolve Save Conflict"
-      size="wide"
-      onClose={closeModal}
-      footer={
-        <ModalFooter
-          onClose={closeModal}
-          onConfirm={keepMine}
-          confirmText="Keep My Changes"
-          extra={<button type="button" className="plr-btn" onClick={useServer}>Use Server Version</button>}
-        />
-      }
-    >
-      <InfoNote tone="warn" icon="⚠️" style={{ marginTop: 0 }}>
-        <b>Save conflict detected.</b> Someone else saved changes to this month after you loaded it. Choose how to proceed.
-      </InfoNote>
-      <div className="plr-conflict-grid">
-        <div className="plr-card" style={{ margin: 0 }}>
-          <div className="plr-card-head" style={{ padding: "10px 12px" }}><b className="small">Server revision (v{serverRevision})</b></div>
-          <div className="plr-card-body" style={{ padding: 12 }}>
-            <div className="small muted">Last saved: {fig.savedAt ? new Date(fig.savedAt).toLocaleString("en-IN") : "—"}</div>
-          </div>
-        </div>
-        <div className="plr-card" style={{ margin: 0 }}>
-          <div className="plr-card-head" style={{ padding: "10px 12px" }}><b className="small">Your changes {S.ui.dirty ? "(unsaved)" : ""}</b></div>
-          <div className="plr-card-body" style={{ padding: 12 }}>
-            <div className="small muted">{modified} field(s) with values.</div>
-          </div>
-        </div>
-      </div>
-      <div className="small muted" style={{ marginTop: 10 }}>
-        <b>Simulation only</b> — there is no real backend or concurrent user in this prototype.
-      </div>
+    <Modal title="Changed by someone else" onClose={closeModal} footer={
+      <>
+        {onKeepMine && <button type="button" className="plr-btn" onClick={() => { closeModal(); onKeepMine(); }}>Keep my entries</button>}
+        <button type="button" className="plr-btn plr-btn-primary" onClick={() => { closeModal(); onReload(); }}>Load latest</button>
+      </>
+    }>
+      <p>{error?.message || "This record changed since you opened it."}</p>
+      <p className="small muted">Nothing of yours was saved. {onKeepMine ? "“Keep my entries” loads the latest version underneath your entries so you can check them and save again; “Load latest” discards your entries." : "Load the latest version and make your change again."}</p>
     </Modal>
   );
 }
+ConflictModal.viewOnly = true;
