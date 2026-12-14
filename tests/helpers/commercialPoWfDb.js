@@ -13,6 +13,8 @@ export const MIGRATION_SQL = readFileSync(
   `${ROOT}/supabase/migrations/20261214200000_commercial_po_oc_approval_workflow.sql`, 'utf8');
 export const ROLLBACK_SQL = readFileSync(
   `${ROOT}/supabase/rollbacks/20261214200000_commercial_po_oc_approval_workflow_down.sql`, 'utf8');
+export const CREW_VERTICAL_SQL = readFileSync(
+  `${ROOT}/supabase/migrations/20261214220000_commercial_po_wf_fire_tender_with_crew.sql`, 'utf8');
 
 export const U = {
   creator: 'c0000000-0000-4000-8000-000000000001',
@@ -124,7 +126,10 @@ const SETUP = `
 export async function buildDb({ migrate = true } = {}) {
   const db = new PGlite();
   await db.exec(SETUP);
-  if (migrate) await db.exec(MIGRATION_SQL);
+  if (migrate) {
+    await db.exec(MIGRATION_SQL);
+    await db.exec(CREW_VERTICAL_SQL);
+  }
   return db;
 }
 

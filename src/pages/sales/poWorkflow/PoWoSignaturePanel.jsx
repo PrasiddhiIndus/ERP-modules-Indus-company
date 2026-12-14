@@ -414,7 +414,7 @@ export default function PoWoSignaturePanel({ poId, isNew = false, onStateChange,
           {state.ineligible_reason === "existing_po"
             ? "This PO/WO was created before the approval workflow went live. It keeps its existing approval status and is not moved into this workflow."
             : state.ineligible_reason === "not_commercial_mt"
-              ? "Only Manpower / Training / Fire Tender PO/WOs use this approval workflow."
+              ? "Only Manpower / Training / Fire Tender / Fire Tender with Crew PO/WOs use this approval workflow."
               : "This PO/WO is not submitted separately."}
         </p>
       ) : null}
