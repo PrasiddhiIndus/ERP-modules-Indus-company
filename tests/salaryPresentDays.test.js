@@ -14,6 +14,7 @@ import {
   usesFullCalendarSalaryBasis,
   usesSalaryDay31Basis,
   isDahejSalaryDepartment,
+  isDahejHrSalaryDepartment,
   workingDaysMonToSat,
   isPayMonthEditLocked,
   payMonthEditLockCutoffAt,
@@ -96,7 +97,30 @@ describe("salary working-day slab", () => {
     // Dahej / consultants: full calendar days of that month (Nov → 30, not 31)
     expect(isDahejSalaryDepartment("Dahej")).toBe(true);
     expect(isDahejSalaryDepartment("Dahej-HR")).toBe(true);
+    expect(isDahejHrSalaryDepartment("Dahej-HR")).toBe(true);
+    expect(isDahejHrSalaryDepartment("Dahej HR")).toBe(true);
+    expect(isDahejHrSalaryDepartment("Dahej")).toBe(false);
     expect(isDahejSalaryDepartment("Project")).toBe(false);
+    // Dahej-HR office staff: register Total present excludes weekly offs, so salary
+    // uses the working-day month. November 2026 full attendance is 25, not 30.
+    expect(
+      usesFullCalendarSalaryBasis({ department: "Dahej-HR", employee_code: "2086" })
+    ).toBe(false);
+    expect(
+      resolveLineWorkingDays(
+        { department: "Dahej-HR", employee_code: "2086", pay_month_key: "2026-11" },
+        25
+      )
+    ).toBe(25);
+    expect(
+      usesFullCalendarSalaryBasis({ department: "Dahej-HR", employee_code: "8962" })
+    ).toBe(true);
+    expect(
+      resolveLineWorkingDays(
+        { department: "Dahej-HR", employee_code: "8962", pay_month_key: "2026-11" },
+        25
+      )
+    ).toBe(30);
     expect(
       usesFullCalendarSalaryBasis({ department: "Consultant", employee_code: "C-1" })
     ).toBe(true);
@@ -152,6 +176,48 @@ describe("salary working-day slab", () => {
 
     const half = recomputeLineFromEdits({ ...base, present_days: 12 }, 24);
     expect(half.gross_wages).toBe(15000);
+
+    // Dahej-HR office: 25 register days in November is a full working month.
+    // Gross, PF and ESIC stay on the Employee Master CTC amounts.
+    const office = recomputeLineFromEdits(
+      {
+        employee_code: "2086",
+        department: "Dahej-HR",
+        pay_month_key: "2026-11",
+        salary_rate: 34100,
+        basic_full: 17050,
+        hra_full: 6820,
+        special_full: 0,
+        pf_basic: 17050,
+        present_days: 25,
+        loan: 5000,
+        sal_adv: 0,
+        unpaid_paid: 0,
+        tds: 0,
+        computed_json: {
+          annexure: {
+            structure_version: "annexure_2026",
+            conveyance_full: 3810,
+            stat_bonus_full: 1420,
+            medical_full: 5000,
+            ee_pf_full: 2046,
+            pf_wage_full: 17050,
+            ee_esic_full: 128,
+            pt_full: 200,
+          },
+        },
+      },
+      25,
+      { year: 2026, month: 11 }
+    );
+    expect(office.total_days).toBe(25);
+    expect(office.gross_wages).toBe(34100);
+    expect(office.emp_pf).toBe(2046);
+    expect(office.emp_esic).toBe(128);
+    expect(office.pt_amount).toBe(200);
+    expect(office.total_ded).toBe(7374);
+    expect(office.net_salary).toBe(26726);
+    expect(office.bank_amount).toBe(26726);
 
     const consultant = recomputeLineFromEdits(
       {

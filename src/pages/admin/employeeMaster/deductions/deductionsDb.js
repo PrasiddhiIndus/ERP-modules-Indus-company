@@ -169,6 +169,77 @@ export async function fetchEmployeeSalaryAdvances(employeeMasterId) {
   return rows.map((a) => mapAdvanceRow(a, byAdv.get(String(a.id)) || []));
 }
 
+async function employeesByIds(ids) {
+  const unique = [...new Set((ids || []).map((id) => Number(id) || id).filter((id) => id != null))];
+  const map = new Map();
+  if (!unique.length) return map;
+  const { data, error } = await supabase
+    .from("admin_ifsp_employee_master")
+    .select("id, employee_code, full_name, department, designation, status")
+    .in("id", unique);
+  if (error) throw error;
+  for (const row of data || []) map.set(String(row.id), row);
+  return map;
+}
+
+function withEmployee(row, employees) {
+  const emp = employees.get(String(row.employee_master_id)) || {};
+  return {
+    ...row,
+    employee_code: emp.employee_code || "",
+    employee_name: emp.full_name || "",
+    department: emp.department || "",
+    designation: emp.designation || "",
+    employee_status: emp.status || "",
+  };
+}
+
+/** Every loan with monthly recovery history, for Salary Reports. */
+export async function fetchAllLoansForReport() {
+  const { data: loans, error } = await supabase
+    .from(LOANS_TABLE)
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  const rows = loans || [];
+  if (!rows.length) return [];
+  const ids = rows.map((row) => row.id);
+  const { data: recs, error: recErr } = await supabase
+    .from(LOAN_RECOVERIES_TABLE)
+    .select("*")
+    .in("loan_id", ids)
+    .order("month_key", { ascending: true })
+    .order("created_at", { ascending: true });
+  if (recErr) throw recErr;
+  const byLoan = groupBy(recs || [], "loan_id");
+  const employees = await employeesByIds(rows.map((row) => row.employee_master_id));
+  return rows.map((row) => withEmployee(mapLoanRow(row, byLoan.get(String(row.id)) || []), employees));
+}
+
+/** Every salary advance with monthly recovery history, for Salary Reports. */
+export async function fetchAllSalaryAdvancesForReport() {
+  const { data: advances, error } = await supabase
+    .from(ADVANCES_TABLE)
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  const rows = advances || [];
+  if (!rows.length) return [];
+  const ids = rows.map((row) => row.id);
+  const { data: recs, error: recErr } = await supabase
+    .from(ADVANCE_RECOVERIES_TABLE)
+    .select("*")
+    .in("advance_id", ids)
+    .order("month_key", { ascending: true })
+    .order("created_at", { ascending: true });
+  if (recErr) throw recErr;
+  const byAdv = groupBy(recs || [], "advance_id");
+  const employees = await employeesByIds(rows.map((row) => row.employee_master_id));
+  return rows.map((row) =>
+    withEmployee(mapAdvanceRow(row, byAdv.get(String(row.id)) || []), employees)
+  );
+}
+
 /** Batch-load loans + advances + unpaid/paid for many employees (salary processing seed). */
 export async function fetchLoansAndAdvancesForEmployees(employeeMasterIds = []) {
   const ids = [...new Set((employeeMasterIds || []).map((id) => Number(id) || id).filter((id) => id != null))];
