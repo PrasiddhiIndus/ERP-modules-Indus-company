@@ -104,7 +104,7 @@ describe("sidebar shows only granted modules and pages", () => {
   it("a module with no granted page is hidden entirely", () => {
     // Admin "store" pages are switched off in the sidebar, so this grant has nothing to show.
     const { titles } = renderSidebar(exec(["admin.store"]));
-    expect(titles).not.toContain("IN-House HR/Admin");
+    expect(titles).not.toContain("IN-House HR");
   });
 
   it("full module access keeps every page (unchanged)", () => {
@@ -115,7 +115,7 @@ describe("sidebar shows only granted modules and pages", () => {
 
   it("Super Admin still sees every module", () => {
     const { titles, hrefs } = renderSidebar(exec([], { role: ROLES.SUPER_ADMIN }));
-    for (const t of ["HR Site", "Projects", "AMC Management", "Billing", "Marketing", "Maintenance (M&amp;M)", "Finance"]) {
+    for (const t of ["IN-House HR", "HR Site", "Projects", "AMC Management", "Billing", "Marketing", "Maintenance (M&amp;M)", "Finance"]) {
       expect(titles).toContain(t);
     }
     expect(hrefs).toContain("/app/software-subscriptions-reminders");

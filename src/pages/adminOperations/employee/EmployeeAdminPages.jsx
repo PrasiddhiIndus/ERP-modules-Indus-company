@@ -16,8 +16,9 @@ import {
 } from "../../../components/erpUi";
 import { supabase } from "../../../lib/supabase";
 import {
-  fetchAttendancePunchesPage,
+  attachMasterFields,
   fetchAttendancePunchesInRange,
+  fetchEmployeesForAttendanceNameLookup,
   formatAttendanceSupabaseError,
   isoDateToday,
   mapDbPunchToViewRow,
@@ -26,6 +27,7 @@ import {
 import {
   enrichRawPunchesWithDayInOut,
   fetchRawPunchesDailySummaryPage,
+  pageRawAttendancePunchRows,
 } from "../../../lib/attendanceReports";
 import { pairPunchesToDailyRows } from "../../../lib/attendanceDaily";
 import { ensureAttendanceRulesLoaded } from "../../../lib/attendanceRules";
@@ -477,26 +479,28 @@ export function EmployeeAttendanceInputsPage() {
           viewMode: "daily",
         }));
       } else {
-        const [result, allForDay] = await Promise.all([
-          fetchAttendancePunchesPage(supabase, {
-            fromDate: selectedDate,
-            toDate: selectedDate,
-            empCode: codeFilter,
-            page,
-            pageSize,
-            search: searchDebounced,
-            sortKey,
-            sortDir,
-          }),
+        const [allForDay, employees] = await Promise.all([
           fetchAttendancePunchesInRange(supabase, {
             fromDate: selectedDate,
             toDate: selectedDate,
             empCode: codeFilter,
           }),
+          fetchEmployeesForAttendanceNameLookup(supabase),
           ensureAttendanceRulesLoaded(supabase),
         ]);
         if (seq !== loadSeq.current) return;
-        setRows(enrichRawPunchesWithDayInOut(result.rows, pairPunchesToDailyRows(allForDay)));
+        const namedPunches = attachMasterFields(allForDay, employees);
+        const result = pageRawAttendancePunchRows(
+          enrichRawPunchesWithDayInOut(namedPunches, pairPunchesToDailyRows(namedPunches)),
+          {
+            page,
+            pageSize,
+            search: searchDebounced,
+            sortKey,
+            sortDir,
+          }
+        );
+        setRows(result.rows);
         setTotalCount(result.total);
         setSummary((prev) => ({
           ...(prev || {}),

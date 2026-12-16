@@ -162,7 +162,7 @@ const AMC_NAV_ICONS = Object.fromEntries(AMC_NAV.map((n) => [n.id, n.icon]));
 /** Sidebar search results: icon of the module the destination belongs to. */
 const NAV_GROUP_ICONS = {
   Overview: BarChart3,
-  "IN-House HR/Admin": Cog,
+  "IN-House HR": Cog,
   Commercial: Briefcase,
   "HR Site": UserCheck,
   "Site Operations": HardHat,
@@ -341,7 +341,7 @@ function resolveWorkspaceContext(pathname) {
   const rules = [
     [/\/app\/hr|\/app\/attendance|\/app\/salary|\/app\/people-management/, "HR Site", "HR & workforce"],
     [/\/app\/ifsp-employee-compliance|\/app\/general-compliance|\/app\/compliance(\/|$)/, "Compliance", "Statutory & registers"],
-    [/\/app\/admin\/employee|\/app\/ifsp-employee|\/app\/all-employees/, "IN-House HR/Admin", "Employees & HR"],
+    [/\/app\/admin\/employee|\/app\/ifsp-employee|\/app\/all-employees/, "IN-House HR", "Employees & HR"],
     [/\/app\/admin\/salary-admin/, "Admin", "Salary administration"],
     [/\/app\/admin/, "Admin", "Operations"],
     [/\/app\/store-inventory|\/app\/gate-pass/, "Admin", "Store & gate pass"],
@@ -1090,7 +1090,7 @@ const Layout = () => {
             )}
             {!navFilterNorm && (
             <div className="space-y-1.5">
-            {/* IN-House HR/Admin */}
+            {/* IN-House HR */}
             {(can("admin") || canAccessSalaryAdmin(userProfile, user) || canSeeProbationReviews) && navHas.admin && (
             <div className="rail-section">
               <button
@@ -1107,7 +1107,7 @@ const Layout = () => {
               >
                 <span className="flex items-center gap-2.5 min-w-0 flex-1">
                   <Cog className="w-4 h-4 shrink-0" />
-                  <span className="type-body-medium type-truncate min-w-0 flex-1 text-left">IN-House HR/Admin</span>
+                  <span className="type-body-medium type-truncate min-w-0 flex-1 text-left">IN-House HR</span>
                 </span>
                 <ChevronDown
                   className={`w-3.5 h-3.5 shrink-0 transform transition-transform ${
@@ -1117,7 +1117,7 @@ const Layout = () => {
               </button>
 
               {(adminOpen || isRail) && (
-                <div data-title="IN-House HR/Admin" className="rail-flyout ml-5 mt-1 space-y-0.5 border-l border-sidebar-border pl-2">
+                <div data-title="IN-House HR" className="rail-flyout ml-5 mt-1 space-y-0.5 border-l border-sidebar-border pl-2">
                   {canSub("admin.dashboard") && (
                   <NavLink to="admin/dashboard" className={subNavClass}>
                     <LayoutDashboard className="h-4 w-4 shrink-0 text-sidebar-accent" />

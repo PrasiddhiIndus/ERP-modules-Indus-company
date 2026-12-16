@@ -474,7 +474,7 @@ const LABELS = (() => {
       map.set(extra.value, `IEV → IEV Costing → ${p.label} → ${extra.label}`);
     }
   });
-  map.set(EMPLOYEE_MASTER_SUBMODULE_KEY, "IN-House HR/Admin → Employee Master");
+  map.set(EMPLOYEE_MASTER_SUBMODULE_KEY, "IN-House HR → Employee Master");
   return map;
 })();
 
