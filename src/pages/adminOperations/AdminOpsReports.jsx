@@ -6,6 +6,7 @@ import {
   attachMasterFields,
   fetchActiveEmployees,
   fetchAttendancePunchesInRange,
+  fetchEmployeesForAttendanceNameLookup,
   formatAttendanceSupabaseError,
   formatWorkedMinutes,
   pairPunchesToDailyRows,
@@ -211,7 +212,7 @@ export default function AdminOpsReports() {
           toDate: reportDate,
           empCode: code || "ALL",
         }),
-        fetchActiveEmployees(supabase),
+        fetchEmployeesForAttendanceNameLookup(supabase),
         ensureAttendanceRulesLoaded(supabase),
       ]);
       const paired = pairPunchesToDailyRows(punches);

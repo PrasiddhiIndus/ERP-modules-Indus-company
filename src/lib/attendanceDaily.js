@@ -7031,6 +7031,33 @@ export async function fetchActiveEmployees(supabase) {
   return (data || []).map(mapMasterEmployee).filter((e) => e.employeeId || e.empCode);
 }
 
+const ATTENDANCE_NAME_LOOKUP_SELECT =
+  "employee_code,employee_id,full_name,department,designation,status,date_of_joining,date_of_leaving,employee_type";
+const ATTENDANCE_NAME_LOOKUP_CHUNK = 1000;
+
+/**
+ * Employee Master rows for attendance display names.
+ * Includes every status so punches for leavers still resolve to master `full_name`.
+ */
+export async function fetchEmployeesForAttendanceNameLookup(supabase) {
+  const rows = [];
+  let from = 0;
+  await ensureAttendanceRulesLoaded(supabase);
+  while (true) {
+    const { data, error } = await supabase
+      .from(EMPLOYEE_MASTER_TABLE)
+      .select(ATTENDANCE_NAME_LOOKUP_SELECT)
+      .order("employee_code", { ascending: true })
+      .range(from, from + ATTENDANCE_NAME_LOOKUP_CHUNK - 1);
+    if (error) throw error;
+    const chunk = data || [];
+    rows.push(...chunk);
+    if (chunk.length < ATTENDANCE_NAME_LOOKUP_CHUNK) break;
+    from += ATTENDANCE_NAME_LOOKUP_CHUNK;
+  }
+  return rows.map(mapMasterEmployee).filter((e) => e.empCode);
+}
+
 /** Inactive employees with date of leaving — for register when DOL falls in or after the viewed month. */
 export async function fetchInactiveEmployeesWithDateOfLeaving(supabase) {
   const [{ data, error }] = await Promise.all([
@@ -7214,13 +7241,13 @@ export function attachDepartments(dailyRows, activeEmployees) {
   }));
 }
 
-export function attachMasterFields(dailyRows, activeEmployees) {
-  const byCode = new Map(activeEmployees.map((e) => [e.empCode, e]));
-  return dailyRows.map((r) => {
+export function attachMasterFields(dailyRows, masterEmployees) {
+  const byCode = new Map((masterEmployees || []).map((e) => [e.empCode, e]));
+  return (dailyRows || []).map((r) => {
     const master = byCode.get(r.empCode);
     return {
       ...r,
-      employeeName: r.employeeName || master?.employeeName || "",
+      employeeName: master?.employeeName || r.employeeName || "",
       department: r.department || master?.department || "",
       designation: master?.designation || "",
       employeeId: master?.employeeId || r.employeeId || "",
