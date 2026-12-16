@@ -8,8 +8,8 @@ import {
   attachDepartments,
   attachMasterFields,
   downloadCsv,
-  fetchActiveEmployees,
   fetchAttendancePunchesInRange,
+  fetchEmployeesForAttendanceNameLookup,
   formatWorkedMinutes,
   pairPunchesToDailyRows,
   timeToMinutes,
@@ -65,7 +65,7 @@ export async function buildDailyAttendanceReportRows(supabase, { fromDate, toDat
   const needsEmployees = !Array.isArray(employees);
   const [punches, resolvedEmployees] = await Promise.all([
     fetchAttendancePunchesInRange(supabase, { fromDate, toDate, empCode }),
-    needsEmployees ? fetchActiveEmployees(supabase) : Promise.resolve(employees),
+    needsEmployees ? fetchEmployeesForAttendanceNameLookup(supabase) : Promise.resolve(employees),
     ensureAttendanceRulesLoaded(supabase),
   ]);
   let rows = pairPunchesToDailyRows(punches);
@@ -136,6 +136,52 @@ export function exportReportCsv(rows, columnIds, filename) {
 }
 
 /** Attach day-level punch in/out to each raw punch row for display. */
+function compareRawPunchRows(a, b, sortKey, asc) {
+  let cmp = 0;
+  if (sortKey === "empCode") {
+    cmp = String(a.empCode || "").localeCompare(String(b.empCode || ""), undefined, { numeric: true });
+  } else if (sortKey === "employeeName") {
+    cmp = String(a.employeeName || "").localeCompare(String(b.employeeName || ""), undefined, {
+      sensitivity: "base",
+    });
+  } else {
+    cmp = String(a.punchDate || "").localeCompare(String(b.punchDate || ""));
+    if (cmp === 0) cmp = String(a.punchTime || "").localeCompare(String(b.punchTime || ""));
+  }
+  if (cmp === 0) {
+    cmp = String(a.id || "").localeCompare(String(b.id || ""), undefined, { numeric: true });
+  }
+  return asc ? cmp : -cmp;
+}
+
+/** Filter, sort, and page raw punch rows after Employee Master names are attached. */
+export function pageRawAttendancePunchRows(
+  rows,
+  { page = 1, pageSize = 50, search = "", sortKey = "punchDateTime", sortDir = "desc" } = {}
+) {
+  const q = String(search || "").trim().toLowerCase();
+  let filtered = [...(rows || [])];
+  if (q) {
+    filtered = filtered.filter((r) =>
+      [r.empCode, r.employeeName, r.deviceName, r.direction, r.status].some((value) =>
+        String(value || "").toLowerCase().includes(q)
+      )
+    );
+  }
+  const asc = sortDir === "asc";
+  filtered.sort((a, b) => compareRawPunchRows(a, b, sortKey, asc));
+  const total = filtered.length;
+  const safePage = Math.max(1, page);
+  const safeSize = Math.min(200, Math.max(1, pageSize));
+  const start = (safePage - 1) * safeSize;
+  return {
+    rows: filtered.slice(start, start + safeSize),
+    total,
+    page: safePage,
+    pageSize: safeSize,
+  };
+}
+
 export function enrichRawPunchesWithDayInOut(punchRows, dailyRows = null) {
   // Hide InOut summary slots when real punches exist for that day (keeps grid day-wise).
   const visible = dropInOutSlotsWhenGranularExists(punchRows || []);

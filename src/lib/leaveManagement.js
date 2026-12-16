@@ -141,7 +141,7 @@ export async function upsertPlEncashPrefs(supabase, prefs) {
 
 const fetchLeaveBalancesInflight = new Map();
 
-/** Run month-start probation CL/SL accrual for the calendar month of asOf (idempotent). */
+/** Run monthly CL/SL accrual for Active Probation and Active Contract (joining after the 15th credits 0.5 for that month). */
 export async function runProbationLeaveMonthStartAccrual(supabaseClient, asOfDate = null) {
   const client = supabaseClient || supabase;
   const args = {};
@@ -249,7 +249,7 @@ export async function fetchLeaveBalancesForYear(supabaseClient, year) {
   const promise = (async () => {
     const y = Number(year);
     const now = new Date();
-    // Lazy month-start accrual for the current calendar month only (idempotent; no past backfill).
+    // Lazy monthly accrual catch-up for Probation + Contract (joining after the 15th credits 0.5).
     if (Number.isFinite(y) && y === now.getFullYear()) {
       try {
         await runProbationLeaveMonthStartAccrual(client);

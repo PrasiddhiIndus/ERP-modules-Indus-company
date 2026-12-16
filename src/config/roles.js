@@ -1303,7 +1303,7 @@ export const NAV_MODULE_TREE = [
   },
   {
     value: "admin",
-    label: "IN-House HR/Admin",
+    label: "IN-House HR",
     subModules: [
       { value: "admin.dashboard",        label: "Dashboard",                  pathPrefix: "/app/admin/dashboard" },
       {
