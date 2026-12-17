@@ -42,6 +42,9 @@ import {
   crewItemType,
   crewRowTotal,
   isFireTenderWithCrewLine,
+  commercialPoManpowerRowsHaveContent,
+  commercialPoRateSaveFields,
+  commercialPoRatesAreBlankPlaceholder,
   fetchRateRowsFromDetailRows,
   loadManpowerDetailRow,
   persistManpowerDetailRows,
@@ -2232,14 +2235,23 @@ const POEntry = () => {
     const poType = trainingSelected
       ? 'Per Day'
       : (ALLOWED_MANPOWER_PO_TYPES.has(formData.billingType) ? formData.billingType : 'Monthly');
-    const rates = formData.ratePerCategory.map((r) => {
+    const syncedRateRows = syncRateRowsFromDetails(formData.ratePerCategory, formData.manpowerDetails);
+    const rateRowsForSave =
+      editId &&
+      prevPo &&
+      commercialPoRatesAreBlankPlaceholder(syncedRateRows) &&
+      !commercialPoRatesAreBlankPlaceholder(prevPo.ratePerCategory)
+        ? prevPo.ratePerCategory
+        : syncedRateRows;
+    const rates = rateRowsForSave.map((r) => {
       const enabled = formData.priceEscalationEnabled === true;
       const count = enabled ? clampRateEscalationCount(formData.rateEscalationCount) : 0;
+      const savedFields = commercialPoRateSaveFields(r);
       return {
-        description: (r.description || '').trim() || 'Other',
-        hsnSac: String(r.hsnSac ?? r.hsn_sac ?? r.sacHsn ?? r.sac_hsn ?? '').trim(),
-        materialCode: String(r.materialCode ?? r.material_code ?? '').trim(),
-        qty: Number(r.qty) || 0,
+        description: savedFields.description,
+        hsnSac: savedFields.hsnSac,
+        materialCode: savedFields.materialCode,
+        qty: savedFields.qty,
         rate: Number(r.rate) || 0,
         penalty:
           formData.billingType === 'Lump Sum'
@@ -2412,9 +2424,25 @@ const POEntry = () => {
       relieverScope: normalizeRelieverScopeValue(formData.relieverScope) || null,
       accommodationScope: normalizeAccommodationTransportScopeValue(formData.accommodationScope) || null,
       transportationScope: normalizeAccommodationTransportScopeValue(formData.transportationScope) || null,
-      manpowerDetails: persistManpowerDetailRows(formData.manpowerDetails, {
-        crewLine: isFireTenderWithCrewLine(formData.vertical),
-      }),
+      manpowerDetails: (() => {
+        const crewLine = isFireTenderWithCrewLine(formData.vertical);
+        const persisted = persistManpowerDetailRows(formData.manpowerDetails, {
+          crewLine,
+          rateRows: rateRowsForSave,
+        });
+        if (
+          editId &&
+          prevPo &&
+          persisted.length === 0 &&
+          commercialPoManpowerRowsHaveContent(prevPo.manpowerDetails)
+        ) {
+          return persistManpowerDetailRows(prevPo.manpowerDetails, {
+            crewLine,
+            rateRows: prevPo.ratePerCategory,
+          });
+        }
+        return persisted;
+      })(),
       monthlyValue: Number.isFinite(monthlyValueNum) ? monthlyValueNum : null,
       withFireTender: isFireTenderWithCrewLine(formData.vertical) || !!formData.withFireTender,
       poCopyFiles: fileMetaForPersist(formData.poCopyFiles),
@@ -4790,6 +4818,7 @@ const POEntry = () => {
                       <thead className="bg-slate-50">
                         <tr>
                           <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">Description</th>
+                          <th className="px-3 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">SAC/HSN</th>
                           <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-24">Qty</th>
                           <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-36">Rate (₹)</th>
                           <th className="px-3 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-gray-500 w-36">Total (₹)</th>
@@ -4817,6 +4846,7 @@ const POEntry = () => {
                         {poForView.ratePerCategory.map((row, i) => (
                           <tr key={i} className="hover:bg-slate-50/80">
                             <td className="px-3 py-2.5 text-gray-900">{row.description || row.designation || '–'}</td>
+                            <td className="px-3 py-2.5 font-mono text-xs text-gray-700">{row.materialCode || row.material_code || row.hsnSac || row.hsn_sac || '–'}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums text-gray-800">{row.qty ?? row.quantity ?? '–'}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums font-medium text-gray-900">{row.rate != null ? Number(row.rate).toLocaleString('en-IN') : '–'}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums font-medium text-gray-900">

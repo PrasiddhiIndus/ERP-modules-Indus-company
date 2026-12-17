@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const calls = [];
 let failOn = null; // (call) => error | null
+let existingPoWo = null;
 
 function builder(schema, tableName) {
   const call = { schema, table: tableName, op: 'select', filters: [], payload: null, opts: null };
@@ -29,7 +30,7 @@ function builder(schema, tableName) {
       if (!error) {
         if (call.op === 'upsert' && tableName === 'po_wo') data = { id: call.payload.id };
         else if (call.op === 'insert') data = (call.payload || []).map((_, i) => ({ id: `00000000-0000-4000-8000-0000000000${10 + i}` }));
-        else if (call.op === 'select') data = tableName === 'po_wo' && call.filters.some((f) => f[1] === 'id') ? null : [];
+        else if (call.op === 'select') data = tableName === 'po_wo' && call.filters.some((f) => f[1] === 'id') ? existingPoWo : [];
       }
       return Promise.resolve({ data, error }).then(resolve, reject);
     },
@@ -73,6 +74,7 @@ const opsOn = (t) => calls.filter((c) => c.table === t).map((c) => c.op);
 beforeEach(() => {
   calls.length = 0;
   failOn = null;
+  existingPoWo = null;
   uploadMock.mockReset();
   sessionCheck.mockClear();
 });
@@ -98,7 +100,9 @@ describe('saveCommercialPOs', () => {
     failOn = (c) => (c.table === 'po_rate_category' && c.op === 'upsert'
       ? { code: '42501', message: 'new row violates row-level security policy for table "po_rate_category"' }
       : null);
-    await expect(saveCommercialPOs([basePo()])).rejects.toThrow(/row-level security/);
+    const err = await saveCommercialPOs([basePo()]).catch((e) => e);
+    expect(err.code).toBe('PO_SAVE_INCOMPLETE');
+    expect(err.message).toMatch(/row-level security/);
     expect(opsOn('po_rate_category')).toEqual(['upsert']); // no delete, no payload-mutation retries
   });
 
@@ -113,7 +117,7 @@ describe('saveCommercialPOs', () => {
 
   it('a failed contact insert keeps the old contact log', async () => {
     failOn = (c) => (c.table === 'po_contact_log' && c.op === 'insert' ? { code: '23502', message: 'null value' } : null);
-    await expect(saveCommercialPOs([basePo()])).rejects.toThrow(/Contact log save failed/);
+    await expect(saveCommercialPOs([basePo()])).rejects.toMatchObject({ code: 'PO_SAVE_INCOMPLETE' });
     expect(opsOn('po_contact_log')).toEqual(['insert']);
   });
 
@@ -142,6 +146,51 @@ describe('saveCommercialPOs', () => {
     expect(docUpdate.payload.po_copy_files.every((f) => f.path)).toBe(true);
     // Rate categories and contact log were still saved.
     expect(opsOn('po_rate_category')).toEqual(['upsert', 'delete']);
+  });
+
+  it('keeps a stored attachment path when a later save sends the file name without a path', async () => {
+    existingPoWo = {
+      id: PO_ID,
+      po_copy_files: [{
+        name: 'old.pdf',
+        path: 'commercial-po/x/po-copy/0-old.pdf',
+        size: 3,
+        type: 'application/pdf',
+        storage: 'r2',
+      }],
+      scope_of_work_files: [],
+      penalty_clause_files: [],
+    };
+    await saveCommercialPOs([basePo({
+      poCopyFiles: [{ name: 'old.pdf', path: null, size: 3, type: 'application/pdf', storage: null }],
+    })]);
+    const poUpsert = calls.find((c) => c.table === 'po_wo' && c.op === 'upsert');
+    expect(poUpsert.payload.po_copy_files).toEqual([
+      expect.objectContaining({ name: 'old.pdf', path: 'commercial-po/x/po-copy/0-old.pdf', storage: 'r2' }),
+    ]);
+    const docUpdate = calls.find((c) => c.table === 'po_wo' && c.op === 'update');
+    expect(docUpdate.payload.po_copy_files[0].path).toBe('commercial-po/x/po-copy/0-old.pdf');
+    expect(uploadMock).not.toHaveBeenCalled();
+  });
+
+  it('does not restore an attachment the user removed', async () => {
+    existingPoWo = {
+      id: PO_ID,
+      po_copy_files: [{
+        name: 'old.pdf',
+        path: 'commercial-po/x/po-copy/0-old.pdf',
+        size: 3,
+        type: 'application/pdf',
+        storage: 'r2',
+      }],
+      scope_of_work_files: [],
+      penalty_clause_files: [],
+    };
+    await saveCommercialPOs([basePo({ poCopyFiles: [] })]);
+    const poUpsert = calls.find((c) => c.table === 'po_wo' && c.op === 'upsert');
+    expect(poUpsert.payload.po_copy_files).toEqual([]);
+    const docUpdate = calls.find((c) => c.table === 'po_wo' && c.op === 'update');
+    expect(docUpdate.payload.po_copy_files).toEqual([]);
   });
 
   it('does not strip manpower details / documents on a non-column error that names them', async () => {
