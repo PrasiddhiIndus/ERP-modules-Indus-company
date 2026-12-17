@@ -122,9 +122,14 @@ function formatPoCurrency(value) {
   return `₹${Number(value).toLocaleString('en-IN')}`;
 }
 
+function normalizeDutyPatternValue(raw) {
+  const s = String(raw || '').trim();
+  return DUTY_PATTERN_LEGACY_ALIASES[s] || s;
+}
+
 function resolvePoDutyPatternLabel(po) {
   const custom = String(po?.customDutyPattern || po?.custom_duty_pattern || '').trim();
-  const pattern = String(po?.dutyPattern || po?.duty_pattern || '').trim();
+  const pattern = normalizeDutyPatternValue(po?.dutyPattern || po?.duty_pattern || '');
   if (custom) return custom;
   return pattern || '–';
 }
@@ -313,11 +318,15 @@ const DUTY_PATTERN_OPTIONS = [
   '12 hr -30/31',
   '12 hr 26/27',
   '8 hr - 30/31 (G-Shift)',
-  '8 hr - 27/27 (G-Shift)',
+  '8 hr - 26/27 (G-Shift)',
   '12 hr- 30/31 (G-Shift)',
-  '12 hr - 27/27 (G-Shift)',
+  '12 hr - 26/27 (G-Shift)',
   DUTY_PATTERN_CUSTOM,
 ];
+const DUTY_PATTERN_LEGACY_ALIASES = {
+  '8 hr - 27/27 (G-Shift)': '8 hr - 26/27 (G-Shift)',
+  '12 hr - 27/27 (G-Shift)': '12 hr - 26/27 (G-Shift)',
+};
 const RELIEVER_SCOPE_OPTIONS = [
   'In IFSPL scope',
   'Inclusive In-Strength',
@@ -512,7 +521,7 @@ function computeMonthlyValueFromContract(totalContractValue, startDate, endDate)
 
 function resolveDutyPatternForForm(saved, customSaved = '') {
   const custom = String(customSaved || '').trim();
-  const s = String(saved || '').trim();
+  const s = normalizeDutyPatternValue(saved);
   if (custom) return { dutyPattern: DUTY_PATTERN_CUSTOM, customDutyPattern: custom };
   if (!s) return { dutyPattern: '', customDutyPattern: '' };
   if (s === DUTY_PATTERN_CUSTOM) return { dutyPattern: DUTY_PATTERN_CUSTOM, customDutyPattern: '' };
@@ -1856,7 +1865,10 @@ const POEntry = () => {
       vendorCode: po.vendorCode || po.vendor_code || '',
       ...(() => {
         const manpowerDetails = Array.isArray(po.manpowerDetails) && po.manpowerDetails.length
-          ? po.manpowerDetails.map((row) => loadManpowerDetailRow(row))
+          ? po.manpowerDetails.map((row) => {
+              const loaded = loadManpowerDetailRow(row);
+              return { ...loaded, dutyPattern: normalizeDutyPatternValue(loaded.dutyPattern) };
+            })
           : [emptyManpowerDetailRow()];
         const savedRates = Array.isArray(po.ratePerCategory) && po.ratePerCategory.length
           ? po.ratePerCategory.map((r) => ({
@@ -4734,11 +4746,12 @@ const POEntry = () => {
                       <tbody className="divide-y divide-gray-100">
                         {(Array.isArray(poForView.manpowerDetails) ? poForView.manpowerDetails : []).map((row, i) => {
                           const loaded = loadManpowerDetailRow(row);
+                          const dutyPattern = normalizeDutyPatternValue(loaded.dutyPattern);
                           const duty = loaded.itemType === CREW_ITEM_TENDER
                             ? '—'
-                            : (loaded.dutyPattern === DUTY_PATTERN_CUSTOM
+                            : (dutyPattern === DUTY_PATTERN_CUSTOM
                               ? (loaded.customDutyPattern || 'Custom')
-                              : (loaded.dutyPattern || '–'));
+                              : (dutyPattern || '–'));
                           return (
                             <tr key={`view-crew-${i}`} className="hover:bg-slate-50/80">
                               <td className="px-3 py-2.5 text-gray-900">{loaded.itemType === CREW_ITEM_TENDER ? 'Fire Tender' : 'Manpower'}</td>
