@@ -669,13 +669,17 @@ function parseRestTableName(url) {
 }
 
 function looksLikeMissingRelation(status, bodyText = '') {
-  if (status === 404) return true
   const text = String(bodyText || '')
+  // A missing column also says "schema cache" (PGRST204). The table is still there,
+  // and treating that as a missing relation makes every later read return empty.
+  if (/PGRST204/i.test(text) || /could not find the ['"][^'"]+['"] column/i.test(text)) {
+    return false
+  }
+  if (status === 404) return true
   if (
     /PGRST205/i.test(text) ||
     /could not find the table/i.test(text) ||
-    /relation .* does not exist/i.test(text) ||
-    /schema cache/i.test(text)
+    /relation .* does not exist/i.test(text)
   ) {
     return true
   }
@@ -951,11 +955,10 @@ const customFetch = async (url, options = {}) => {
     if (inflight) {
       const shared = await inflight
       if (missingRestRelations.has(restKey)) return emptyRestListResponse(method)
-      // Re-run only if the shared probe succeeded (table exists).
-      if (shared?.ok) {
+      // A failed probe is not proof the table is missing. Let this read try
+      // the network itself instead of turning one failure into an empty list.
+      if (shared?.ok || shared) {
         /* fall through to own request */
-      } else if (shared) {
-        return emptyRestListResponse(method)
       }
     }
   }
@@ -1099,7 +1102,12 @@ const customFetch = async (url, options = {}) => {
         }
       }
 
-      const missing = restKey && looksLikeMissingRelation(res.status, `${detail}\n${raw}`)
+      // Only a read can prove the relation is absent. A failed save must not
+      // make every later PO list read return empty until the page is reloaded.
+      const missing =
+        restKey &&
+        (method === 'GET' || method === 'HEAD') &&
+        looksLikeMissingRelation(res.status, `${detail}\n${raw}`)
       if (missing) {
         markRestRelationMissing(restKey)
         if (import.meta.env.DEV && !missingRestRelationsLogged.has(restKey)) {

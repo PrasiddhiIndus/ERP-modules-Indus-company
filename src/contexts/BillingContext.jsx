@@ -32,6 +32,7 @@ import {
   isBillingDbAvailable,
   fetchCommercialPOs,
   billingErrorMsg,
+  retainStoredPoDocumentPaths,
   saveCommercialPOs as saveCommercialPOsDb,
   deleteCommercialPOs as deleteCommercialPOsDb,
   fetchInvoices,
@@ -157,12 +158,23 @@ function poRowTime(po) {
   return Math.max(Number.isFinite(updated) ? updated : 0, Number.isFinite(created) ? created : 0);
 }
 
+function withDocumentPathsFrom(winner, donor) {
+  if (!winner || !donor || winner === donor) return winner;
+  return {
+    ...winner,
+    poCopyFiles: retainStoredPoDocumentPaths(winner.poCopyFiles, donor.poCopyFiles),
+    scopeOfWorkFiles: retainStoredPoDocumentPaths(winner.scopeOfWorkFiles, donor.scopeOfWorkFiles),
+    penaltyClauseFiles: retainStoredPoDocumentPaths(winner.penaltyClauseFiles, donor.penaltyClauseFiles),
+  };
+}
+
 function dedupeCommercialPoRows(rows) {
   const byId = new Map();
   for (const row of rows || []) {
     const id = row?.id == null ? '' : String(row.id);
     if (!id) continue;
-    byId.set(id, row);
+    const prev = byId.get(id);
+    byId.set(id, prev ? withDocumentPathsFrom(row, prev) : row);
   }
   const byBusiness = new Map();
   const kept = [];
@@ -173,7 +185,13 @@ function dedupeCommercialPoRows(rows) {
       continue;
     }
     const prev = byBusiness.get(key);
-    if (!prev || poRowTime(row) >= poRowTime(prev)) byBusiness.set(key, row);
+    if (!prev) {
+      byBusiness.set(key, row);
+      continue;
+    }
+    const winner = poRowTime(row) >= poRowTime(prev) ? row : prev;
+    const donor = winner === row ? prev : row;
+    byBusiness.set(key, withDocumentPathsFrom(winner, donor));
   }
   return [...kept, ...byBusiness.values()];
 }
@@ -398,17 +416,34 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
         setBillingError('Billing DB is not available (schema/RLS). Using localStorage.');
         return false;
       }
-      const [pos, invs, notes, pa] = await Promise.all([
+      const fetchPos = () =>
         fetchCommercialPOs({
           moduleType: commercialModuleScope || undefined,
           moduleContext: toModuleContext(commercialModuleScope),
           poSource,
-        }),
+        });
+      let [pos, invs, notes, pa] = await Promise.all([
+        fetchPos(),
         fetchInvoices(),
         fetchCreditDebitNotes(),
         fetchPaymentAdvice(),
       ]);
+      // A just-saved PO read can come back empty for this session even though the
+      // rows are still in the database. Retry once before treating the list as empty.
+      if (!pos.length) {
+        const retryPos = await fetchPos();
+        if (retryPos.length) pos = retryPos;
+      }
       setCommercialPOsFull((prevAll) => {
+        const prevScoped = commercialModuleScope
+          ? prevAll.filter((p) => getCommercialPoModuleType(p) === commercialModuleScope)
+          : prevAll;
+        // An empty refresh must not wipe POs already on screen. That empty read is
+        // what made the page look blank until a full reload.
+        if (!pos.length && prevScoped.length > 0) {
+          console.warn('PO/WO refresh returned no rows; keeping the list already on screen.');
+          return prevAll;
+        }
         if (!commercialModuleScope) return dedupeCommercialPoRows(pos);
         const others = prevAll.filter((p) => getCommercialPoModuleType(p) !== commercialModuleScope);
         return dedupeCommercialPoRows([...others, ...pos]);
@@ -416,7 +451,7 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
       setInvoicesState(invs);
       setCreditDebitNotesState(notes);
       setPaymentAdviceState(pa);
-      contactHistoryFromPOs(pos);
+      if (pos.length) contactHistoryFromPOs(pos);
       setBillingError(null);
       return true;
     } catch (e) {
@@ -585,7 +620,7 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
           next = [...others, ...stampedSlice];
         }
         setBillingError(null);
-        billingRefreshSkipUntilRef.current = Date.now() + 1200;
+        billingRefreshSkipUntilRef.current = Date.now() + 8000;
         const toPersist = stampedSlice.filter((po) => {
           const id = String(po?.id ?? '');
           const prev = (sliceForUpdater || []).find((p) => String(p.id) === id);
@@ -665,6 +700,32 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
                 return dedupeCommercialPoRows([...others, ...scopedRows, ...missing]);
               });
             }
+            // The list reload can miss a just-saved row, and the optimistic row still has the
+            // file name without the path assigned during upload. Read the saved rows back so
+            // Edit keeps the stored attachment path.
+            const savedIds = (persistedRows || []).map((row) => row?.id).filter(Boolean);
+            if (savedIds.length) {
+              try {
+                const freshRows = await fetchCommercialPOs({
+                  ids: savedIds,
+                  moduleType: scoped || undefined,
+                  moduleContext: toModuleContext(scoped),
+                  poSource,
+                });
+                if (freshRows.length) {
+                  const freshIds = new Set(freshRows.map((row) => String(row.id)));
+                  setCommercialPOsFull((prevAllInner) =>
+                    dedupeCommercialPoRows([
+                      ...prevAllInner.filter((row) => !freshIds.has(String(row.id))),
+                      ...freshRows,
+                    ])
+                  );
+                }
+              } catch (refreshErr) {
+                console.warn('Saved PO refresh failed:', refreshErr);
+              }
+            }
+            billingRefreshSkipUntilRef.current = Date.now() + 1500;
             return { ok: true, persisted: toPersistWithFiles.length };
           })
           .then((result) => {
@@ -674,8 +735,8 @@ export const BillingProvider = ({ children, commercialModuleScope = null, enable
           })
           .catch(async (e) => {
             console.warn('Billing DB save POs failed:', e);
-            // The PO row is in the database (only documents failed), or nothing was written
-            // because the session expired: stay on the database, do not switch to local data.
+            // The PO row is in the database (rate lines, contacts, or documents failed), or nothing
+            // was written because the session expired: stay on the database, do not switch to local data.
             if (e?.code === 'PO_SAVE_INCOMPLETE' || e?.code === 'AUTH_SESSION_EXPIRED') {
               setBillingError(e.message);
               if (e.code === 'PO_SAVE_INCOMPLETE') await loadFromDb().catch(() => false);
