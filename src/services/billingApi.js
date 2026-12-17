@@ -205,7 +205,44 @@ function storedPoDocumentFiles(raw) {
   return normalizePoDocumentFiles(raw.filter((f) => !(f?.file && !f?.path)));
 }
 
-/** The PO/WO row was saved, but some of its documents were not. Retrying the save is safe. */
+/**
+ * A later save can arrive with the file name but without the path assigned after upload.
+ * Keep the stored path for that same file. Files the user removed stay removed.
+ * A newly chosen File blob is left unchanged so it can be uploaded.
+ */
+export function retainStoredPoDocumentPaths(incoming, existing) {
+  const previous = normalizePoDocumentFiles(existing);
+  if (!Array.isArray(incoming)) return previous;
+  return incoming.map((file) => {
+    if (file?.path || file?.file instanceof File) return file;
+    const name = String(file?.name || '').trim();
+    if (!name) return file;
+    const size = Number(file?.size) || 0;
+    const match = previous.find((prev) => {
+      if (!prev.path || prev.name !== name) return false;
+      if (size && prev.size && size !== prev.size) return false;
+      return true;
+    });
+    if (!match) return file;
+    return {
+      ...file,
+      path: match.path,
+      storage: file?.storage || match.storage || 'r2',
+    };
+  });
+}
+
+function withRetainedPoDocumentPaths(po, existingRow) {
+  if (!existingRow) return po;
+  return {
+    ...po,
+    poCopyFiles: retainStoredPoDocumentPaths(po?.poCopyFiles, existingRow.po_copy_files),
+    scopeOfWorkFiles: retainStoredPoDocumentPaths(po?.scopeOfWorkFiles, existingRow.scope_of_work_files),
+    penaltyClauseFiles: retainStoredPoDocumentPaths(po?.penaltyClauseFiles, existingRow.penalty_clause_files),
+  };
+}
+
+/** The PO/WO row was saved, but rate lines, contacts, or documents were not. Retrying the save is safe. */
 export class PoSaveIncompleteError extends Error {
   constructor(message, details = {}) {
     super(message);
@@ -214,6 +251,13 @@ export class PoSaveIncompleteError extends Error {
     this.poSaved = true;
     Object.assign(this, details);
   }
+}
+
+function throwPoSaveIncomplete(error, context) {
+  const detail = error instanceof Error && !error?.code ? error.message : billingErrorMsg(error, context);
+  throw new PoSaveIncompleteError(
+    `${detail} The PO/WO header was saved. Save again to finish the remaining lines and documents.`
+  );
 }
 
 function normalizeManpowerDetails(raw) {
@@ -631,12 +675,13 @@ export async function fetchCommercialPOs(options) {
   void moduleContext;
   const poSource = options && typeof options === 'object' ? options.poSource : undefined;
 
-  const { data: rows, error } = await runPoWoQuery(poSource, (src) =>
-    src
-      .select('*')
-      .order('created_at', { ascending: false })
-      .range(from, to)
-  );
+  const ids = Array.isArray(options?.ids)
+    ? [...new Set(options.ids.map((id) => String(id || '').trim()).filter(Boolean))]
+    : [];
+  const { data: rows, error } = await runPoWoQuery(poSource, (src) => {
+    const query = src.select('*').order('created_at', { ascending: false });
+    return ids.length ? query.in('id', ids) : query.range(from, to);
+  });
   if (error) {
     const msg = String(error.message || '').toLowerCase();
     if (msg.includes('invalid schema') && msg.includes('billing')) return [];
@@ -1308,10 +1353,13 @@ export async function saveCommercialPOs(list, options = {}) {
     const matchedId = await findExistingPoWoId(po, poSource);
     const poIdInput = matchedId || requestedId;
     idRemap.push({ from: String(po.id || requestedId), to: String(poIdInput) });
-    let payload = buildPoWoSavePayload({ ...po, id: poIdInput }, poIdInput, moduleContext, updateHistoryStamped);
     let existingRow = null;
     if (poIdInput) {
       existingRow = await loadExistingPoWoRow(poIdInput, poSource);
+    }
+    const poForSave = withRetainedPoDocumentPaths({ ...po, id: poIdInput }, existingRow);
+    let payload = buildPoWoSavePayload(poForSave, poIdInput, moduleContext, updateHistoryStamped);
+    if (existingRow) {
       payload = preservePoWoRowOnUpdate(payload, existingRow);
       if (fieldAcl) {
         payload = applyPoEntryFieldAclToDbPayload(payload, existingRow, fieldAcl);
@@ -1331,14 +1379,14 @@ export async function saveCommercialPOs(list, options = {}) {
         try {
           const [poCopyFiles, scopeOfWorkFiles, penaltyClauseFiles] = await Promise.all([
             canPoCopy
-              ? resolveAndUploadPoDocumentFiles(savedPoId, 'po-copy', po.poCopyFiles, poDocFailures)
-              : Promise.resolve(existingRow?.po_copy_files || po.poCopyFiles || []),
+              ? resolveAndUploadPoDocumentFiles(savedPoId, 'po-copy', poForSave.poCopyFiles, poDocFailures)
+              : Promise.resolve(existingRow?.po_copy_files || poForSave.poCopyFiles || []),
             canSow
-              ? resolveAndUploadPoDocumentFiles(savedPoId, 'scope-of-work', po.scopeOfWorkFiles, poDocFailures)
-              : Promise.resolve(existingRow?.scope_of_work_files || po.scopeOfWorkFiles || []),
+              ? resolveAndUploadPoDocumentFiles(savedPoId, 'scope-of-work', poForSave.scopeOfWorkFiles, poDocFailures)
+              : Promise.resolve(existingRow?.scope_of_work_files || poForSave.scopeOfWorkFiles || []),
             canPenalty
-              ? resolveAndUploadPoDocumentFiles(savedPoId, 'penalty-clause', po.penaltyClauseFiles, poDocFailures)
-              : Promise.resolve(existingRow?.penalty_clause_files || po.penaltyClauseFiles || []),
+              ? resolveAndUploadPoDocumentFiles(savedPoId, 'penalty-clause', poForSave.penaltyClauseFiles, poDocFailures)
+              : Promise.resolve(existingRow?.penalty_clause_files || poForSave.penaltyClauseFiles || []),
           ]);
           await persistPoWoDocumentColumns(savedPoId, {
             poCopyFiles: canPoCopy ? poCopyFiles : existingRow?.po_copy_files ?? poCopyFiles,
@@ -1407,7 +1455,7 @@ export async function saveCommercialPOs(list, options = {}) {
         // Legacy schema without the (po_id, sort_order) index: plain insert, so clear first.
         if (!useSortOrderConflict && shouldReplaceRateCategories && !legacyCleared) {
           const { error: clearErr } = await table('po_rate_category').delete().eq('po_id', savedPoId);
-          if (clearErr) throw new Error(billingErrorMsg(clearErr, 'Rate category save'));
+          if (clearErr) throwPoSaveIncomplete(clearErr, 'Rate category save');
           legacyCleared = true;
         }
         ({ error: rateErr } = await tryUpsertRateRows(currentRows, useSortOrderConflict));
@@ -1488,14 +1536,14 @@ export async function saveCommercialPOs(list, options = {}) {
         if (!changed) break;
       }
 
-      if (rateErr) throw new Error(billingErrorMsg(rateErr, 'Rate category save'));
+      if (rateErr) throwPoSaveIncomplete(rateErr, 'Rate category save');
     }
     if (shouldReplaceRateCategories && rateRowsWrittenBySortOrder) {
       const { error: pruneErr } = await table('po_rate_category')
         .delete()
         .eq('po_id', savedPoId)
         .or(`sort_order.is.null,sort_order.gte.${rateRows.length}`);
-      if (pruneErr) throw new Error(billingErrorMsg(pruneErr, 'Rate category save'));
+      if (pruneErr) throwPoSaveIncomplete(pruneErr, 'Rate category save');
     }
 
     const contactRows = (po.contactHistoryLog || []).map((c) => ({
@@ -1516,14 +1564,14 @@ export async function saveCommercialPOs(list, options = {}) {
         const { data: insertedContacts, error: contactErr } = await table('po_contact_log')
           .insert(contactRows)
           .select('id');
-        if (contactErr) throw new Error(billingErrorMsg(contactErr, 'Contact log save'));
+        if (contactErr) throwPoSaveIncomplete(contactErr, 'Contact log save');
         keepIds = (insertedContacts || []).map((r) => r?.id).filter(isUuidString);
       }
       if (!contactRows.length || keepIds.length === contactRows.length) {
         let removeOld = table('po_contact_log').delete().eq('po_id', savedPoId);
         if (keepIds.length) removeOld = removeOld.not('id', 'in', `(${keepIds.join(',')})`);
         const { error: removeErr } = await removeOld;
-        if (removeErr) throw new Error(billingErrorMsg(removeErr, 'Contact log save'));
+        if (removeErr) throwPoSaveIncomplete(removeErr, 'Contact log save');
       }
     }
   }

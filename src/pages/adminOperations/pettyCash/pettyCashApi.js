@@ -337,16 +337,28 @@ export async function listRecentVouchers(limit = 25) {
   return enrichVouchersWithAddedBy(data || []);
 }
 
+/** YYYY-MM-DD only. Event objects and other values must not be sent as expense_date filters. */
+export function isoExpenseDateBound(value) {
+  if (value == null || value === "") return "";
+  if (typeof value === "object") {
+    return isoExpenseDateBound(value.target?.value ?? value.currentTarget?.value ?? "");
+  }
+  const iso = String(value).trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : "";
+}
+
 /** Vouchers whose expense date falls in [fromIso, toIso] (inclusive), read in pages of 1000. */
 export async function listVouchersBetween(fromIso, toIso, maxRows = 20000) {
   const PAGE = 1000;
   const out = [];
+  const from = isoExpenseDateBound(fromIso);
+  const to = isoExpenseDateBound(toIso);
   for (let start = 0; start < maxRows; start += PAGE) {
     const { data, error } = await supabase
       .from("petty_cash_voucher")
       .select("id, expense_date, payment_mode, payment_by, overhead_category_id, expense_category_name, amount")
-      .gte("expense_date", fromIso)
-      .lte("expense_date", toIso)
+      .gte("expense_date", from)
+      .lte("expense_date", to)
       .order("expense_date", { ascending: true })
       .order("id", { ascending: true })
       .range(start, start + PAGE - 1);
@@ -364,6 +376,8 @@ export async function listVouchersBetween(fromIso, toIso, maxRows = 20000) {
 export async function listExpenseEntries({ fromIso, toIso, maxRows = 20000 } = {}) {
   const PAGE = 1000;
   const out = [];
+  const from = isoExpenseDateBound(fromIso);
+  const to = isoExpenseDateBound(toIso);
   for (let start = 0; start < maxRows; start += PAGE) {
     let q = supabase
       .from("petty_cash_voucher")
@@ -371,8 +385,8 @@ export async function listExpenseEntries({ fromIso, toIso, maxRows = 20000 } = {
       .order("expense_date", { ascending: false })
       .order("created_at", { ascending: false })
       .range(start, start + PAGE - 1);
-    if (fromIso) q = q.gte("expense_date", fromIso);
-    if (toIso) q = q.lte("expense_date", toIso);
+    if (from) q = q.gte("expense_date", from);
+    if (to) q = q.lte("expense_date", to);
     const { data, error } = await q;
     if (error) throw new Error(pettyCashErrorMessage(error, "Could not load expenses."));
     out.push(...(data || []));

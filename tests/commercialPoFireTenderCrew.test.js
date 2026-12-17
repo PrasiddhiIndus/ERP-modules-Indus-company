@@ -113,6 +113,12 @@ describe('Manpower/Tender details totals', () => {
     const crew = persistManpowerDetailRows(details, { crewLine: true });
     expect(crew[0]).toMatchObject({ designation: 'Fireman', noOfManpower: '4', itemType: 'manpower' });
     expect(crew[1]).toMatchObject({ designation: 'Foam tender', noOfManpower: '2', dutyPattern: '', itemType: 'tender' });
+
+    const corrected = persistManpowerDetailRows(
+      [{ designation: 'Fireman', noOfManpower: '998519', dutyPattern: '8 hr -30/31', itemType: 'manpower' }],
+      { crewLine: true, rateRows: [{ hsnSac: '998519', qty: 4 }] }
+    );
+    expect(corrected[0]).toMatchObject({ noOfManpower: '4', itemType: 'manpower' });
   });
 
   it('fetches Rate per Category items from manpower and tender rows and keeps rate editable', () => {
@@ -134,6 +140,12 @@ describe('Manpower/Tender details totals', () => {
       [{ designation: 'Supervisor', noOfManpower: '3' }]
     );
     expect(manpowerOnly[0]).toMatchObject({ description: 'Supervisor', qty: '3', rate: '800' });
+
+    const kept = fetchRateRowsFromDetailRows(
+      [{ description: 'Fireman', qty: '4', rate: '1500', hsnSac: '998519' }],
+      [{ designation: 'Fireman', noOfManpower: '' }]
+    );
+    expect(kept[0]).toMatchObject({ description: 'Fireman', qty: '4', rate: '1500', hsnSac: '998519' });
   });
 
   it('loads legacy manpower rows as manpower and restores tender rows', () => {

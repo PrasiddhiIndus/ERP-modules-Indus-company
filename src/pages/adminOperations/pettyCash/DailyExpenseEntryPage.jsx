@@ -103,6 +103,12 @@ function monthStart(isoDay = todayIst()) {
   return `${String(isoDay).slice(0, 7)}-01`;
 }
 
+/** FormDateInput emits a change event; keep the filter as YYYY-MM-DD, never the event object. */
+function isoFromDateChange(next) {
+  const raw = next && typeof next === "object" ? (next.target?.value ?? next.currentTarget?.value ?? "") : next;
+  return String(raw ?? "").trim().slice(0, 10);
+}
+
 function StepLabel({ n, children }) {
   return (
     <span className="inline-flex items-center gap-1.5">
@@ -547,7 +553,7 @@ export default function DailyExpenseEntryPage() {
           <FormDateInput
             value={fromDate}
             max={toDate || today}
-            onChange={setFromDate}
+            onChange={(next) => setFromDate(isoFromDateChange(next))}
             className="h-9 w-[148px]"
           />
         </label>
@@ -557,7 +563,7 @@ export default function DailyExpenseEntryPage() {
             value={toDate}
             min={fromDate || undefined}
             max={today}
-            onChange={setToDate}
+            onChange={(next) => setToDate(isoFromDateChange(next))}
             className="h-9 w-[148px]"
           />
         </label>

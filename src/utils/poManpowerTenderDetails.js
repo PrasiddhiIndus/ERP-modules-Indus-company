@@ -69,12 +69,55 @@ export function crewSectionTotals(manpowerDetails, ratePerCategory) {
   return { lineTotals, overall: Math.round(overall * 100) / 100 };
 }
 
-export function persistManpowerDetailRows(rows, { crewLine = false } = {}) {
+function rateHsnDigits(row) {
+  return String(row?.hsnSac ?? row?.hsn_sac ?? row?.sacHsn ?? row?.sac_hsn ?? '').replace(/\D/g, '');
+}
+
+function savedRateQtyText(row) {
+  const raw = row?.qty ?? row?.quantity ?? row?.poQty ?? row?.po_qty ?? '';
+  if (raw === '' || raw == null) return '';
+  return String(raw).trim();
+}
+
+function savedRateQtyIsBlank(row) {
+  const qty = savedRateQtyText(row);
+  return qty === '' || qty === '0';
+}
+
+/** A stored rate Qty that is the line SAC/HSN is not a real quantity. */
+function realRateQtyText(row) {
+  if (savedRateQtyIsBlank(row)) return '';
+  const qty = savedRateQtyText(row);
+  const hsn = rateHsnDigits(row);
+  if (hsn && qty.replace(/\D/g, '') === hsn) return '';
+  return qty;
+}
+
+function detailQtyDigits(row) {
+  return String(row?.noOfManpower ?? row?.no_of_manpower ?? '').replace(/\D/g, '');
+}
+
+/**
+ * Manpower Qty stays the manpower quantity. When that field holds the line
+ * SAC/HSN and Rate per Category still has the real quantity, use that quantity.
+ */
+function manpowerQtyForLine(detailRow, rateRow) {
+  const manpowerQty = detailQtyDigits(detailRow);
+  const hsn = rateHsnDigits(rateRow);
+  const rateQty = realRateQtyText(rateRow);
+  if (hsn && manpowerQty && manpowerQty === hsn && rateQty && rateQty.replace(/\D/g, '') !== hsn) {
+    return rateQty.replace(/\D/g, '');
+  }
+  return manpowerQty;
+}
+
+export function persistManpowerDetailRows(rows, { crewLine = false, rateRows = [] } = {}) {
+  const rates = Array.isArray(rateRows) ? rateRows : [];
   return (Array.isArray(rows) ? rows : [])
-    .map((row) => {
+    .map((row, idx) => {
       const next = {
         designation: String(row?.designation || '').trim(),
-        noOfManpower: String(row?.noOfManpower || '').replace(/\D/g, '').trim(),
+        noOfManpower: manpowerQtyForLine(row, rates[idx]),
         dutyPattern: crewLine && crewItemType(row) === CREW_ITEM_TENDER
           ? ''
           : String(row?.dutyPattern || '').trim(),
@@ -89,10 +132,29 @@ export function persistManpowerDetailRows(rows, { crewLine = false } = {}) {
     .filter((row) => row.designation || row.noOfManpower || row.dutyPattern || row.customDutyPattern);
 }
 
+function detailDescription(row) {
+  return String(row?.designation ?? '').trim();
+}
+
+/**
+ * Manpower Qty fills a blank rate Qty. It must never copy the line SAC/HSN
+ * into Qty, including when the saved rate Qty is still blank.
+ */
+function syncedRateQty(base, nextQty) {
+  const keptQty = savedRateQtyIsBlank(base) ? '' : savedRateQtyText(base);
+  if (!nextQty) return keptQty;
+  const hsnDigits = rateHsnDigits(base);
+  if (hsnDigits && nextQty === hsnDigits) {
+    return realRateQtyText(base) || keptQty;
+  }
+  return nextQty;
+}
+
 /**
  * Copy Description and Qty into Rate per Category from Manpower details
- * or Manpower/Tender details. Rate, SAC/HSN, escalations and penalty stay as entered.
- * Extra rate rows added by the user are kept.
+ * or Manpower/Tender details. Blank manpower values do not wipe a rate
+ * description or qty that is already entered. Rate, SAC/HSN, escalations
+ * and penalty stay as entered. Extra rate rows added by the user are kept.
  */
 export function fetchRateRowsFromDetailRows(ratePerCategory, detailRows, emptyRateRow) {
   const details = Array.isArray(detailRows) ? detailRows : [];
@@ -100,13 +162,36 @@ export function fetchRateRowsFromDetailRows(ratePerCategory, detailRows, emptyRa
   const blank = () => (typeof emptyRateRow === 'function' ? emptyRateRow() : { description: '', qty: '', rate: '' });
   details.forEach((row, idx) => {
     const base = rates[idx] && typeof rates[idx] === 'object' ? rates[idx] : blank();
+    const nextDescription = detailDescription(row);
+    const nextQty = detailQtyDigits(row);
     rates[idx] = {
       ...base,
-      description: String(row?.designation ?? ''),
-      qty: String(row?.noOfManpower ?? row?.no_of_manpower ?? '').replace(/\D/g, ''),
+      description: nextDescription || String(base.description ?? ''),
+      qty: syncedRateQty(base, nextQty),
     };
   });
   return rates.length ? rates : [blank()];
+}
+
+/** Rate SAC/HSN and Qty stay on their own fields when a PO is saved. */
+export function commercialPoRateSaveFields(row) {
+  const qtyNumber = Number(row?.qty);
+  return {
+    description: String(row?.description || '').trim() || 'Other',
+    hsnSac: String(row?.hsnSac ?? row?.hsn_sac ?? row?.sacHsn ?? row?.sac_hsn ?? '').trim(),
+    materialCode: String(row?.materialCode ?? row?.material_code ?? '').trim(),
+    qty: Number.isFinite(qtyNumber) ? qtyNumber : 0,
+  };
+}
+
+export function commercialPoRatesAreBlankPlaceholder(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return true;
+  return list.every((row) => !rateRowHasSavedContent(row));
+}
+
+export function commercialPoManpowerRowsHaveContent(rows) {
+  return (Array.isArray(rows) ? rows : []).some((row) => manpowerRowHasContent(row));
 }
 
 export function loadManpowerDetailRow(row = {}) {
@@ -142,9 +227,11 @@ function rateRowHasSavedContent(row) {
 }
 
 /**
- * Edit PO/WO: keep saved rate lines intact. Older POs often have rate categories
- * and an empty manpower_details array — do not sync blank manpower over those rates.
- * When manpower rows are missing, rebuild them from the saved rate description and qty.
+ * Edit PO/WO: keep saved rate lines intact, including SAC/HSN and Qty.
+ * Older POs often have rate categories and an empty manpower_details array —
+ * do not sync blank manpower over those rates. When manpower rows are missing,
+ * rebuild them from the saved rate description and qty. A saved rate qty is
+ * kept when the matching manpower qty is blank.
  */
 export function restorePoLineItemsForEdit({
   manpowerDetails,
@@ -174,11 +261,15 @@ export function restorePoLineItemsForEdit({
   });
 
   if (loadedManpower.length) {
+    const manpowerDetails = loadedManpower.map((row, idx) => ({
+      ...row,
+      noOfManpower: manpowerQtyForLine(row, savedRates[idx]) || row.noOfManpower || '',
+    }));
     return {
-      manpowerDetails: loadedManpower,
+      manpowerDetails,
       ratePerCategory: fetchRateRowsFromDetailRows(
         savedRates.length ? savedRates : [blankRate()],
-        loadedManpower,
+        manpowerDetails,
         blankRate
       ),
     };
