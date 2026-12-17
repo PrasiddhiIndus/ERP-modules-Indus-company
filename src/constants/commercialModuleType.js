@@ -55,7 +55,17 @@ function moduleTypeFromVertical(v) {
   if (v === "projects" || v === "project") return COMMERCIAL_MODULE_PROJECTS;
   if (v === "rm" || v === "r&m" || v === "rm&m") return COMMERCIAL_MODULE_RM;
   if (v === "mm" || v === "m&m" || v === "amc" || v === "iev") return COMMERCIAL_MODULE_RM_MM_AMC_IEV;
-  const mtSet = new Set(["manp", "manpower", "train", "training", "bill"]);
+  const mtSet = new Set([
+    "manp",
+    "manpower",
+    "train",
+    "training",
+    "bill",
+    "ft",
+    "firetender",
+    "firetenderwithcrew",
+    "ftwithcrew",
+  ]);
   if (mtSet.has(v)) return COMMERCIAL_MODULE_MANPOWER_TRAINING;
   return null;
 }
