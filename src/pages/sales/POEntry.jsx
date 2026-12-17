@@ -45,6 +45,7 @@ import {
   fetchRateRowsFromDetailRows,
   loadManpowerDetailRow,
   persistManpowerDetailRows,
+  restorePoLineItemsForEdit,
 } from '../../utils/poManpowerTenderDetails';
 import FinanceOcDetailsFields, {
   financeOcNote,
@@ -1864,29 +1865,30 @@ const POEntry = () => {
       totalContractMonth: po.totalContractMonth ?? po.total_contract_month ?? '',
       vendorCode: po.vendorCode || po.vendor_code || '',
       ...(() => {
-        const manpowerDetails = Array.isArray(po.manpowerDetails) && po.manpowerDetails.length
-          ? po.manpowerDetails.map((row) => {
-              const loaded = loadManpowerDetailRow(row);
-              return { ...loaded, dutyPattern: normalizeDutyPatternValue(loaded.dutyPattern) };
-            })
-          : [emptyManpowerDetailRow()];
-        const savedRates = Array.isArray(po.ratePerCategory) && po.ratePerCategory.length
-          ? po.ratePerCategory.map((r) => ({
-              description: r.description || r.designation || '',
-              hsnSac: r.hsnSac ?? r.hsn_sac ?? r.sacHsn ?? r.sac_hsn ?? '',
-              materialCode: r.materialCode ?? r.material_code ?? '',
-              qty: r.qty ?? r.quantity ?? r.poQty ?? r.po_qty ?? '',
-              rate: r.rate ?? '',
-              penalty: r.penalty ?? r.category_penalty ?? '',
-              rateEscalation1: readRateEscalationField(r, 1),
-              rateEscalation2: readRateEscalationField(r, 2),
-              rateEscalation3: readRateEscalationField(r, 3),
-              rateEscalation4: readRateEscalationField(r, 4),
-            }))
-          : [emptyRateCategoryRow()];
+        const restored = restorePoLineItemsForEdit({
+          manpowerDetails: po.manpowerDetails,
+          ratePerCategory: po.ratePerCategory,
+          emptyManpowerRow: emptyManpowerDetailRow,
+          emptyRateRow: emptyRateCategoryRow,
+          mapRateRow: (r) => ({
+            description: r.description || r.designation || '',
+            hsnSac: r.hsnSac ?? r.hsn_sac ?? r.sacHsn ?? r.sac_hsn ?? '',
+            materialCode: r.materialCode ?? r.material_code ?? '',
+            qty: r.qty ?? r.quantity ?? r.poQty ?? r.po_qty ?? '',
+            rate: r.rate ?? '',
+            penalty: r.penalty ?? r.category_penalty ?? '',
+            rateEscalation1: readRateEscalationField(r, 1),
+            rateEscalation2: readRateEscalationField(r, 2),
+            rateEscalation3: readRateEscalationField(r, 3),
+            rateEscalation4: readRateEscalationField(r, 4),
+          }),
+        });
         return {
-          manpowerDetails,
-          ratePerCategory: syncRateRowsFromDetails(savedRates, manpowerDetails),
+          manpowerDetails: restored.manpowerDetails.map((row) => ({
+            ...row,
+            dutyPattern: normalizeDutyPatternValue(row.dutyPattern),
+          })),
+          ratePerCategory: restored.ratePerCategory,
         };
       })(),
       totalContractValue: po.totalContractValue ?? '', sacCode: po.sacCode || DEFAULT_SAC, hsnCode: po.hsnCode || '',
@@ -1920,13 +1922,12 @@ const POEntry = () => {
           po.monthlyValue ?? po.monthly_value ?? null;
         const calc = computeMonthlyValueFromContract(totalContractValue, startDate, endDate);
         const hasSavedMonthly = savedMonthly !== '' && savedMonthly != null;
-        // Prefer fresh calc from dates + total so stale/wrong saved monthly is corrected.
-        const monthlyValue =
-          calc !== ''
+        // Keep the saved monthly value on Edit. Recalculate only when nothing was stored.
+        const monthlyValue = hasSavedMonthly
+          ? String(savedMonthly)
+          : calc !== ''
             ? String(calc)
-            : hasSavedMonthly
-              ? String(savedMonthly)
-              : '';
+            : '';
         return {
           ...duty,
           relieverScope: normalizeRelieverScopeValue(po.relieverScope || po.reliever_scope || ''),
@@ -1937,7 +1938,7 @@ const POEntry = () => {
             po.transportationScope || po.transportation_scope || ''
           ),
           monthlyValue,
-          monthlyValueManual: false,
+          monthlyValueManual: hasSavedMonthly,
         };
       })(),
       withFireTender: isFireTenderWithCrewLine(verticalResolved) || !!(po.withFireTender ?? po.with_fire_tender),
@@ -2083,7 +2084,10 @@ const POEntry = () => {
         [field]: normalizeDateInputValue(value),
         monthlyValueManual: false,
       };
-      const total = editId ? next.newCycleTotalContractValue : next.totalContractValue;
+      const total =
+        editId && String(next.newCycleTotalContractValue || '').trim() !== ''
+          ? next.newCycleTotalContractValue
+          : next.totalContractValue;
       const calc = computeMonthlyValueFromContract(total, next.startDate, next.endDate);
       return { ...next, monthlyValue: calc === '' ? '' : String(calc) };
     });
@@ -2091,13 +2095,14 @@ const POEntry = () => {
 
   const handleContractValueChange = (value) => {
     setFormData((prev) => {
-      const next = editId
-        ? { ...prev, newCycleTotalContractValue: value, monthlyValueManual: false }
-        : { ...prev, totalContractValue: value, monthlyValueManual: false };
-      const total = editId ? next.newCycleTotalContractValue : next.totalContractValue;
-      const calc = computeMonthlyValueFromContract(total, next.startDate, next.endDate);
+      const next = { ...prev, totalContractValue: value, monthlyValueManual: false };
+      const calc = computeMonthlyValueFromContract(next.totalContractValue, next.startDate, next.endDate);
       return { ...next, monthlyValue: calc === '' ? '' : String(calc) };
     });
+  };
+
+  const handleNewCycleContractValueChange = (value) => {
+    setFormData((prev) => ({ ...prev, newCycleTotalContractValue: value }));
   };
 
   const savePO = async (options = {}) => {
@@ -2210,11 +2215,9 @@ const POEntry = () => {
       return;
     }
     if (!asDraft && canPoFinancials && !isWithoutPo && !trimmedPoWoNumber) {
-      const msg = editId
-        ? 'Enter PO/WO number in New PO Number (renewal).'
-        : priorActivePo
-          ? 'Enter the new active PO/WO number.'
-          : 'Enter PO/WO number.';
+      const msg = !editId && priorActivePo
+        ? 'Enter the new active PO/WO number.'
+        : 'Enter PO/WO number.';
       setSaveError(msg);
       toast.warning(msg);
       return;
@@ -2577,7 +2580,7 @@ const POEntry = () => {
   const monthlyContractValue =
     isLumpSumMode && Number(formData.totalContractMonth) > 0
       ? Math.round(
-          ((editId
+          ((editId && String(formData.newCycleTotalContractValue || '').trim() !== ''
             ? Number(formData.newCycleTotalContractValue) || 0
             : Number(formData.totalContractValue) || 0) /
             Number(formData.totalContractMonth)) *
@@ -3482,7 +3485,7 @@ const POEntry = () => {
                       </div>
                     </>
                   ) : null}
-                  {canPoFinancials && showPriorPoNumberField ? (
+                  {canPoFinancials && showPriorPoNumberField && !editId ? (
                     <div className={PO_SPAN.sixth}>
                       <label className="block text-sm font-medium text-gray-500 mb-1">
                         PO Number (OLD){' '}
@@ -3496,52 +3499,51 @@ const POEntry = () => {
                         className={PO_INPUT_MUTED}
                       />
                       <p className="text-[11px] text-gray-400 mt-1 leading-snug">
-                        {editId
-                          ? 'Read-only snapshot of the current PO on file.'
-                          : 'Previous active PO number for this Site and OC — moved to history when you save the new PO.'}
+                        Previous active PO number for this Site and OC — moved to history when you save the new PO.
                       </p>
-                    </div>
-                  ) : null}
-                  {canPoFinancials && editId ? (
-                    <div className={PO_SPAN.sixth}>
-                      <label className="block text-sm font-medium text-gray-500 mb-1">
-                        Total contract value (OLD) (₹){' '}
-                        <span className="text-gray-400 font-normal">({formatDateDdMmYyyy(formData.startDate) || '—'} to {formatDateDdMmYyyy(formData.endDate) || '—'})</span>
-                      </label>
-                      <input
-                        type="number"
-                        readOnly
-                        tabIndex={-1}
-                        value={formData.totalContractValue}
-                        className={PO_INPUT_MUTED}
-                        min="0"
-                      />
-                      <p className="text-[11px] text-gray-400 mt-1 leading-snug">Read-only snapshot of the current value on file.</p>
                     </div>
                   ) : null}
                   {canPoFinancials ? (
                   <div className={PO_SPAN.sixth}>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
-                      {showPriorPoNumberField ? 'New PO Number' : 'PO / WO Number'}{' '}
+                      {!editId && showPriorPoNumberField ? 'New PO Number' : 'PO / WO Number'}{' '}
                       <span className="text-gray-500 font-normal">({formatDateDdMmYyyy(formData.startDate) || '—'} to {formatDateDdMmYyyy(formData.endDate) || '—'})</span>
                     </label>
-                    {showPriorPoNumberField ? (
+                    {!editId && showPriorPoNumberField ? (
                       <p className={`${PO_FORM_HINT} mb-1.5`}>
-                        {editId ? 'New PO/WO number (renewal)' : 'Enter the new active PO/WO number for this period'}
+                        Enter the new active PO/WO number for this period
                       </p>
                     ) : null}
                     <input
                       type="text"
-                      value={showPriorPoNumberField ? formData.newCyclePoWoNumber : formData.newCyclePoWoNumber || formData.poWoNumber}
+                      value={!editId && showPriorPoNumberField ? formData.newCyclePoWoNumber : formData.poWoNumber}
                       onChange={(e) =>
                         setFormData((p) =>
-                          showPriorPoNumberField
+                          !editId && showPriorPoNumberField
                             ? { ...p, newCyclePoWoNumber: e.target.value }
-                            : { ...p, newCyclePoWoNumber: e.target.value, poWoNumber: e.target.value }
+                            : { ...p, poWoNumber: e.target.value }
                         )
                       }
                       className={PO_INPUT}
                       placeholder="Enter PO/WO number"
+                    />
+                  </div>
+                  ) : null}
+                  {canPoFinancials && editId ? (
+                  <div className={PO_SPAN.sixth}>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      New PO Number{' '}
+                      <span className="text-gray-500 font-normal">({formatDateDdMmYyyy(formData.startDate) || '—'} to {formatDateDdMmYyyy(formData.endDate) || '—'})</span>
+                    </label>
+                    <p className={`${PO_FORM_HINT} mb-1.5`}>
+                      Leave blank to keep the current PO/WO number. Fill this only when adding a renewal.
+                    </p>
+                    <input
+                      type="text"
+                      value={formData.newCyclePoWoNumber}
+                      onChange={(e) => setFormData((p) => ({ ...p, newCyclePoWoNumber: e.target.value }))}
+                      className={PO_INPUT}
+                      placeholder="Renewal PO/WO number"
                     />
                   </div>
                   ) : null}
@@ -3582,25 +3584,39 @@ const POEntry = () => {
                   {canPoFinancials ? (
                   <div className={PO_SPAN.sixth}>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
-                      {editId ? 'New Total contract value (₹)' : 'Total contract value (₹)'}{' '}
+                      Total contract value (₹){' '}
                       <span className="text-gray-500 font-normal">({formatDateDdMmYyyy(formData.startDate) || '—'} to {formatDateDdMmYyyy(formData.endDate) || '—'})</span>
                     </label>
                     <input
                       type="number"
-                      value={editId ? formData.newCycleTotalContractValue : formData.totalContractValue}
+                      value={formData.totalContractValue}
                       onChange={(e) => handleContractValueChange(e.target.value)}
                       className={PO_INPUT}
                       min="0"
                       placeholder="Enter total contract value"
                     />
-                    {editId ? (
-                      <p className={PO_FORM_HINT}>
-                        After Commercial approves renewal, buffer-period tax invoices (and any legacy supplementary PO rows) are aligned to this new PO/WO number and contract dates.
-                      </p>
-                    ) : null}
-                    {editId && !isAfterContractEnd(formData.endDate) ? (
+                  </div>
+                  ) : null}
+                  {canPoFinancials && editId ? (
+                  <div className={PO_SPAN.sixth}>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      New Total contract value (₹){' '}
+                      <span className="text-gray-500 font-normal">({formatDateDdMmYyyy(formData.startDate) || '—'} to {formatDateDdMmYyyy(formData.endDate) || '—'})</span>
+                    </label>
+                    <input
+                      type="number"
+                      value={formData.newCycleTotalContractValue}
+                      onChange={(e) => handleNewCycleContractValueChange(e.target.value)}
+                      className={PO_INPUT}
+                      min="0"
+                      placeholder="Renewal contract value"
+                    />
+                    <p className={PO_FORM_HINT}>
+                      Leave blank to keep the current contract value. After Commercial approves renewal, buffer-period tax invoices are aligned to the new PO/WO number and contract dates.
+                    </p>
+                    {!isAfterContractEnd(formData.endDate) ? (
                       <p className="text-[11px] text-amber-700 mt-1 leading-snug">
-                        Adding a renewal cycle is allowed only after the contract end date; use these fields for the initial PO when creating a new record.
+                        Adding a renewal cycle is allowed only after the contract end date.
                       </p>
                     ) : null}
                   </div>
@@ -3801,10 +3817,10 @@ const POEntry = () => {
                           tabIndex={-1}
                           value={monthlyContractValue}
                           className={PO_INPUT_MUTED}
-                          placeholder="New Total contract value ÷ total contract month"
+                          placeholder="Total contract value ÷ total contract month"
                         />
                         <p className={PO_FORM_HINT}>
-                          Calculated as New Total contract value ÷ total contract month.
+                          Calculated as total contract value ÷ total contract month.
                         </p>
                       </div>
                     </>

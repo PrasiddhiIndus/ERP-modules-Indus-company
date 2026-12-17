@@ -119,3 +119,84 @@ export function loadManpowerDetailRow(row = {}) {
     itemType,
   };
 }
+
+function manpowerRowHasContent(row) {
+  return Boolean(
+    String(row?.designation || '').trim() ||
+      String(row?.noOfManpower ?? row?.no_of_manpower ?? '').trim() ||
+      String(row?.dutyPattern || row?.duty_pattern || '').trim() ||
+      String(row?.customDutyPattern || row?.custom_duty_pattern || '').trim()
+  );
+}
+
+function rateRowHasSavedContent(row) {
+  const description = String(row?.description || row?.designation || '').trim();
+  const qty = String(row?.qty ?? row?.quantity ?? row?.poQty ?? row?.po_qty ?? '').trim();
+  const rate = String(row?.rate ?? '').trim();
+  const hsn = String(row?.hsnSac ?? row?.hsn_sac ?? row?.sacHsn ?? row?.sac_hsn ?? '').trim();
+  const material = String(row?.materialCode ?? row?.material_code ?? '').trim();
+  if (description && description.toLowerCase() !== 'other') return true;
+  if (qty && qty !== '0') return true;
+  if (rate && rate !== '0') return true;
+  return Boolean(hsn || material);
+}
+
+/**
+ * Edit PO/WO: keep saved rate lines intact. Older POs often have rate categories
+ * and an empty manpower_details array — do not sync blank manpower over those rates.
+ * When manpower rows are missing, rebuild them from the saved rate description and qty.
+ */
+export function restorePoLineItemsForEdit({
+  manpowerDetails,
+  ratePerCategory,
+  mapRateRow,
+  emptyManpowerRow,
+  emptyRateRow,
+} = {}) {
+  const loadedManpower = (Array.isArray(manpowerDetails) ? manpowerDetails : [])
+    .map((row) => loadManpowerDetailRow(row))
+    .filter(manpowerRowHasContent);
+  const savedRates = (Array.isArray(ratePerCategory) ? ratePerCategory : []).map((row) =>
+    typeof mapRateRow === 'function' ? mapRateRow(row) : { ...(row || {}) }
+  );
+  const ratesWithContent = savedRates.filter(rateRowHasSavedContent);
+  const blankManpower = typeof emptyManpowerRow === 'function' ? emptyManpowerRow : () => ({
+    designation: '',
+    noOfManpower: '',
+    dutyPattern: '',
+    customDutyPattern: '',
+    itemType: CREW_ITEM_MANPOWER,
+  });
+  const blankRate = typeof emptyRateRow === 'function' ? emptyRateRow : () => ({
+    description: '',
+    qty: '',
+    rate: '',
+  });
+
+  if (loadedManpower.length) {
+    return {
+      manpowerDetails: loadedManpower,
+      ratePerCategory: fetchRateRowsFromDetailRows(
+        savedRates.length ? savedRates : [blankRate()],
+        loadedManpower,
+        blankRate
+      ),
+    };
+  }
+
+  if (ratesWithContent.length) {
+    return {
+      manpowerDetails: ratesWithContent.map((row) => ({
+        ...blankManpower(),
+        designation: String(row.description || row.designation || '').trim(),
+        noOfManpower: String(row.qty ?? row.quantity ?? '').trim(),
+      })),
+      ratePerCategory: savedRates.length ? savedRates : ratesWithContent,
+    };
+  }
+
+  return {
+    manpowerDetails: [blankManpower()],
+    ratePerCategory: savedRates.length ? savedRates : [blankRate()],
+  };
+}
