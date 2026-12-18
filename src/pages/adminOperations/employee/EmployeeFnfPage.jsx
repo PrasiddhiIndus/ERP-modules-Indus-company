@@ -20,6 +20,7 @@ import { isInactiveEmployeeStatus, mapInactiveEmployeeRow } from "../../../lib/e
 import { fetchLoansAndAdvancesForEmployees } from "../../admin/employeeMaster/deductions/deductionsDb";
 import { useAuth } from "../../../contexts/AuthContext";
 import { canAccessSalaryAdmin } from "../salaryAdmin/salaryAccess";
+import { FnfResignationDemoPanel } from "./FnfResignationDemoPanel";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 const SELECT_FIELDS = [
@@ -81,13 +82,14 @@ export function EmployeeFnfPage() {
   const salaryAdmin = canAccessSalaryAdmin(userProfile, user);
 
   const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(null);
+  const [pageView, setPageView] = useState("workflow");
 
   const loadFnf = useCallback(async () => {
     setLoading(true);
@@ -148,8 +150,9 @@ export function EmployeeFnfPage() {
   }, [salaryAdmin]);
 
   useEffect(() => {
+    if (pageView !== "register") return;
     loadFnf();
-  }, [loadFnf]);
+  }, [loadFnf, pageView]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -256,7 +259,7 @@ export function EmployeeFnfPage() {
         <div className="flex-1 min-w-0">
           <PageTaskHeader
             title="F & F"
-            subtitle="Settle full and final dues for employees who have left — last working date, recoveries, and handoff to exit documents."
+            subtitle="Track resignations from INDUS-One through HOD approval and full & final settlement. Demo cases stay isolated from live employee records."
           >
             <Link
               to="/app/admin/employee/inactive"
@@ -264,24 +267,60 @@ export function EmployeeFnfPage() {
             >
               Exit documents
             </Link>
-            <button
-              type="button"
-              onClick={loadFnf}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
+            {pageView === "register" ? (
+              <button
+                type="button"
+                onClick={loadFnf}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+            ) : null}
           </PageTaskHeader>
           <CollapsibleHelp label="how this works">
-            Employees appear here when status is Inactive or Left in Employee Master. Open a row to review last working
-            date and outstanding recoveries, then continue on the employee record. Use Inactive Employees to generate
-            relieving papers.
+            Resignation Raised lists demo applications submitted in INDUS-One. After the HOD approves, the case moves to
+            Resignation Accepted, where HR sets F&F Initiated, Held, or Completed. Employment stays Active until F&F is
+            Completed. The Exit register tab keeps the existing live worklist for employees already marked Inactive or
+            Left.
           </CollapsibleHelp>
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="F&F views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={pageView === "workflow"}
+          className={`h-9 px-3.5 rounded-md text-sm font-medium border transition-colors ${
+            pageView === "workflow"
+              ? "bg-accent text-white border-accent"
+              : "bg-white text-ink-secondary border-border hover:bg-surface-sunken"
+          }`}
+          onClick={() => setPageView("workflow")}
+        >
+          Resignation workflow
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={pageView === "register"}
+          className={`h-9 px-3.5 rounded-md text-sm font-medium border transition-colors ${
+            pageView === "register"
+              ? "bg-accent text-white border-accent"
+              : "bg-white text-ink-secondary border-border hover:bg-surface-sunken"
+          }`}
+          onClick={() => setPageView("register")}
+        >
+          Exit register
+        </button>
+      </div>
+
+      {pageView === "workflow" ? <FnfResignationDemoPanel /> : null}
+
+      {pageView === "register" ? (
+      <>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
         <KpiTile label="Exit cases" value={String(rows.length)} tone="border-rose-100" />
         <KpiTile
@@ -482,6 +521,8 @@ export function EmployeeFnfPage() {
           </div>
         ) : null}
       </Drawer>
+      </>
+      ) : null}
     </div>
   );
 }
