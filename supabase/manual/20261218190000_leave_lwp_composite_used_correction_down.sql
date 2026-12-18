@@ -1,0 +1,16 @@
+-- REVIEW ONLY. Restores yearly used/unused from the snapshot taken by the correction script.
+
+-- BEGIN;
+-- UPDATE indus_one.employee_leave_balances_yearly b
+-- SET
+--   used_pl = s.used_pl,
+--   unused_pl = s.unused_pl,
+--   used_sl = s.used_sl,
+--   unused_sl = s.unused_sl,
+--   used_cl = s.used_cl,
+--   unused_cl = s.unused_cl,
+--   processed_at = s.processed_at
+-- FROM indus_one.leave_used_recount_20261218 s
+-- WHERE b.year = s.year
+--   AND public.norm_emp_code(b.employee_code) = public.norm_emp_code(s.employee_code);
+-- COMMIT;

@@ -21,8 +21,9 @@ import {
   DEFAULT_ANNUAL_ENTITLEMENTS,
   buildLeaveBalanceDbRow,
   fetchLeaveBalancesForYear,
-  fetchLeaveUsageBreakdownFromDailyRegister,
+  fetchLeaveUsageBreakdownForLeaveManagement,
   fetchPlEncashPrefs,
+  fetchPlUsedDatesForEmployee,
   fetchUsedLeaveDatesForEmployee,
   getUsedLeaveForMonth,
   getUsedLeaveThroughMonth,
@@ -306,6 +307,8 @@ export function EmployeeLeaveManagementPage() {
   const [realtimeLive, setRealtimeLive] = useState(false);
   const [usedDatesPopup, setUsedDatesPopup] = useState(null);
   const [usedDateRows, setUsedDateRows] = useState([]);
+  const [usedPlGroups, setUsedPlGroups] = useState([]);
+  const [usedDatesTotal, setUsedDatesTotal] = useState(0);
   const [usedDatesLoading, setUsedDatesLoading] = useState(false);
   const [usedDatesError, setUsedDatesError] = useState("");
 
@@ -315,7 +318,7 @@ export function EmployeeLeaveManagementPage() {
       setError("");
       const [rows, usage] = await Promise.all([
         fetchLeaveBalancesForYear(supabase, year),
-        fetchLeaveUsageBreakdownFromDailyRegister(supabase, year),
+        fetchLeaveUsageBreakdownForLeaveManagement(supabase, year),
       ]);
       setBalances(rows || []);
       setRegisterUsageByCode(usage?.yearTotals || {});
@@ -327,7 +330,7 @@ export function EmployeeLeaveManagementPage() {
           await syncLiveLeaveUsageFromRegister(supabase, year);
           const [syncedRows, syncedUsage] = await Promise.all([
             fetchLeaveBalancesForYear(supabase, year),
-            fetchLeaveUsageBreakdownFromDailyRegister(supabase, year),
+            fetchLeaveUsageBreakdownForLeaveManagement(supabase, year),
           ]);
           setBalances(syncedRows || []);
           setRegisterUsageByCode(syncedUsage?.yearTotals || {});
@@ -729,26 +732,49 @@ export function EmployeeLeaveManagementPage() {
     async (row, leaveType) => {
       const empCode = normalizeAttendanceEmpCode(row?.empCode);
       if (!empCode || !leaveType?.key) return;
+      const expectedUsed = Number(
+        leaveType.key === "pl" ? row.used_pl ?? row[leaveType.used] ?? 0 : row[leaveType.used] ?? 0
+      );
       setUsedDatesPopup({
         empCode,
         employeeName: row.employeeName || "—",
         leaveTypeKey: leaveType.key,
         leaveTypeLabel: leaveType.label,
+        expectedUsed: Number.isFinite(expectedUsed) ? expectedUsed : 0,
       });
       setUsedDateRows([]);
+      setUsedPlGroups([]);
+      setUsedDatesTotal(0);
       setUsedDatesError("");
       setUsedDatesLoading(true);
       try {
-        const rows = await fetchUsedLeaveDatesForEmployee(supabase, {
-          year,
-          empCode,
-          leaveTypeKey: leaveType.key,
-          month: selectedLedgerMonth || 0,
-        });
-        setUsedDateRows(rows || []);
+        if (leaveType.key === "pl") {
+          const result = await fetchPlUsedDatesForEmployee(supabase, {
+            year,
+            empCode,
+            month: selectedLedgerMonth || 0,
+          });
+          const entries = result?.entries || [];
+          setUsedDateRows(entries);
+          setUsedPlGroups(result?.groups || []);
+          setUsedDatesTotal(Number(result?.totalDays || 0));
+        } else {
+          const rows = await fetchUsedLeaveDatesForEmployee(supabase, {
+            year,
+            empCode,
+            leaveTypeKey: leaveType.key,
+            month: selectedLedgerMonth || 0,
+          });
+          setUsedDateRows(rows || []);
+          setUsedDatesTotal(
+            (rows || []).reduce((sum, entry) => sum + Number(entry.days || 0), 0)
+          );
+        }
       } catch (e) {
         setUsedDatesError(formatLeaveBalanceError(e) || "Failed to load used leave dates");
         setUsedDateRows([]);
+        setUsedPlGroups([]);
+        setUsedDatesTotal(0);
       } finally {
         setUsedDatesLoading(false);
       }
@@ -759,6 +785,8 @@ export function EmployeeLeaveManagementPage() {
   const closeUsedLeaveDates = useCallback(() => {
     setUsedDatesPopup(null);
     setUsedDateRows([]);
+    setUsedPlGroups([]);
+    setUsedDatesTotal(0);
     setUsedDatesError("");
     setUsedDatesLoading(false);
   }, []);
@@ -913,16 +941,48 @@ export function EmployeeLeaveManagementPage() {
     [numCol]
   );
 
+  const plUsedDatesColumn = useMemo(
+    () => ({
+      key: "plUsedDates",
+      label: "PL Used Dates",
+      headerClassName: "min-w-[120px]",
+      cellClassName: "min-w-[120px]",
+      render: (r) => {
+        const used = Number(r.used_pl ?? 0);
+        if (!(used > 0)) return <span className="text-[11px] text-gray-400">—</span>;
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void openUsedLeaveDates(r, { key: "pl", label: "PL", used: "used_pl" });
+            }}
+            className="text-[11px] font-semibold text-blue-700 hover:underline"
+            title="View PL used dates"
+          >
+            View dates
+          </button>
+        );
+      },
+    }),
+    [openUsedLeaveDates]
+  );
+
   const ledgerColumnsByTab = useMemo(
     () => {
       const actions = canEditBalances ? [ledgerActionsColumn] : [];
       return {
         opening: [...ledgerEmployeeColumns, ...ledgerLeaveColumnsForTab("opening"), ...actions],
-        used: [...ledgerEmployeeColumns, ...ledgerLeaveColumnsForTab("used"), ...actions],
+        used: [
+          ...ledgerEmployeeColumns,
+          ...ledgerLeaveColumnsForTab("used"),
+          plUsedDatesColumn,
+          ...actions,
+        ],
         balance: [...ledgerEmployeeColumns, ...ledgerLeaveColumnsForTab("balance"), ...actions],
       };
     },
-    [canEditBalances, ledgerActionsColumn, ledgerEmployeeColumns, ledgerLeaveColumnsForTab]
+    [canEditBalances, ledgerActionsColumn, ledgerEmployeeColumns, ledgerLeaveColumnsForTab, plUsedDatesColumn]
   );
 
   const ledgerMonthName = ledgerMonthLabel(selectedLedgerMonth);
@@ -933,10 +993,10 @@ export function EmployeeLeaveManagementPage() {
       ? "Opening leave balances by type. Inactive employees appear through the month after their leaving date. Click Edit on a row to change values inline, then Save."
       : "Opening leave balances by type (read-only). Inactive employees appear through the month after their leaving date.",
     used: selectedLedgerMonth
-      ? `Leave days used in ${ledgerMonthName} ${year} (from the attendance register). Click a used total to see the dates. Inactive employees appear through the month after their leaving date.`
+      ? `Leave days used in ${ledgerMonthName} ${year} (from the attendance register). Click a used total to see the dates. PL Used Dates lists each PL day, including half-days and multi-day applications. Inactive employees appear through the month after their leaving date.`
       : canEditBalances
-      ? "Leave days used during the year. Click a used total to see the dates. Inactive employees appear through the month after their leaving date. Click Edit on a row to adjust values inline, then Save."
-      : "Leave days used during the year (read-only; updates automatically from the attendance register). Click a used total to see the dates. Inactive employees appear through the month after their leaving date.",
+      ? "Leave days used during the year. Click a used total to see the dates. PL Used Dates lists each PL day for that employee. Inactive employees appear through the month after their leaving date. Click Edit on a row to adjust values inline, then Save."
+      : "Leave days used during the year (read-only; updates automatically from the attendance register). Click a used total to see the dates. PL Used Dates lists each PL day for that employee. Inactive employees appear through the month after their leaving date.",
     balance: selectedLedgerMonth
       ? `Leave remaining at the end of ${ledgerMonthName} ${year} (opening minus used from January through ${ledgerMonthName}). Inactive employees appear through the month after their leaving date.`
       : canEditBalances
@@ -1272,18 +1332,34 @@ export function EmployeeLeaveManagementPage() {
                 onClose={closeUsedLeaveDates}
                 title={
                   usedDatesPopup
-                    ? `${usedDatesPopup.leaveTypeLabel} used dates · ${usedDatesPopup.employeeName} (${usedDatesPopup.empCode})`
+                    ? usedDatesPopup.leaveTypeKey === "pl"
+                      ? `PL Used Dates · ${usedDatesPopup.employeeName} (${usedDatesPopup.empCode})`
+                      : `${usedDatesPopup.leaveTypeLabel} used dates · ${usedDatesPopup.employeeName} (${usedDatesPopup.empCode})`
                     : "Used leave dates"
                 }
                 widthClass="max-w-4xl"
               >
                 <p className="text-[11px] text-ink-muted mb-3">
-                  One box per day this leave was used
-                  {selectedLedgerMonth
-                    ? ` in ${ledgerMonthLabel(selectedLedgerMonth)} ${year}`
-                    : ` in ${year}`}
-                  , from the attendance register (same source as the Used total).
+                  {usedDatesPopup?.leaveTypeKey === "pl"
+                    ? `Exact dates PL was used${
+                        selectedLedgerMonth
+                          ? ` in ${ledgerMonthLabel(selectedLedgerMonth)} ${year}`
+                          : ` in ${year}`
+                      }. Half-days count as 0.5. Multi-day applications show the application range and each date. The dates total matches PL Used.`
+                    : `One box per day this leave was used${
+                        selectedLedgerMonth
+                          ? ` in ${ledgerMonthLabel(selectedLedgerMonth)} ${year}`
+                          : ` in ${year}`
+                      }, from the attendance register (same source as the Used total).`}
                 </p>
+                {usedDatesPopup?.leaveTypeKey === "pl" && !usedDatesLoading && !usedDatesError ? (
+                  <p className="mb-3 text-xs font-semibold text-ink-strong">
+                    PL Used {fmtUsedDays(usedDatesPopup.expectedUsed)} · Dates total {fmtUsedDays(usedDatesTotal)}
+                    {Math.abs(Number(usedDatesTotal) - Number(usedDatesPopup.expectedUsed || 0)) < 0.001
+                      ? " · Matches PL Used"
+                      : ""}
+                  </p>
+                ) : null}
                 {usedDatesError ? (
                   <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                     {usedDatesError}
@@ -1293,11 +1369,64 @@ export function EmployeeLeaveManagementPage() {
                   <div className="py-8 text-center text-xs text-gray-500">Loading used leave dates…</div>
                 ) : usedDateRows.length === 0 && !usedDatesError ? (
                   <div className="py-8 text-center text-xs text-gray-500">
-                    No {usedDatesPopup?.leaveTypeLabel || "leave"} used
+                    No {usedDatesPopup?.leaveTypeKey === "pl" ? "PL" : usedDatesPopup?.leaveTypeLabel || "leave"} used
                     {selectedLedgerMonth
                       ? ` in ${ledgerMonthLabel(selectedLedgerMonth)} ${year}`
                       : ` in ${year}`}{" "}
                     for this employee.
+                  </div>
+                ) : usedDatesPopup?.leaveTypeKey === "pl" ? (
+                  <div className="space-y-3">
+                    {(usedPlGroups.length ? usedPlGroups : [{ key: "all", dates: usedDateRows }]).map((group) => (
+                      <div key={group.key} className="rounded-lg border border-rose-200 bg-rose-50/40 p-2.5">
+                        <p className="text-xs font-semibold text-ink-strong">
+                          {(() => {
+                            const first = group.dates?.[0]?.registerDate || group.applicationFrom;
+                            const last = group.dates?.[group.dates.length - 1]?.registerDate || group.applicationTo;
+                            const from = group.applicationFrom && group.applicationTo && group.applicationFrom !== group.applicationTo
+                              ? group.applicationFrom
+                              : first;
+                            const to = group.applicationFrom && group.applicationTo && group.applicationFrom !== group.applicationTo
+                              ? group.applicationTo
+                              : last;
+                            return from && to && from !== to
+                              ? `${formatDateDdMmYyyy(from)} – ${formatDateDdMmYyyy(to)}`
+                              : formatDateDdMmYyyy(first);
+                          })()}
+                          {group.multiDay || (group.dates || []).length > 1 ? " · Multi-day" : ""}
+                          {group.requestId && (group.multiDay || group.applicationFrom !== group.applicationTo)
+                            ? " application"
+                            : ""}
+                          {group.halfDay ? " · Half day" : ""}
+                          {" · "}
+                          <span className="tabular-nums">{fmtUsedDays(group.totalDays ?? group.dates?.[0]?.days)}</span>
+                          {" day(s)"}
+                        </p>
+                        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                          {(group.dates || []).map((entry) => (
+                            <div
+                              key={`${entry.registerDate}|${entry.mark}`}
+                              className={`rounded-lg border px-2.5 py-2 shadow-sm ${usedLeaveBoxTone()}`}
+                            >
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                                PL used date
+                              </p>
+                              <p className="mt-0.5 text-sm font-semibold tabular-nums text-ink-strong">
+                                {entry.registerDate ? formatDateDdMmYyyy(entry.registerDate) : "—"}
+                              </p>
+                              <p className="mt-1.5 text-xs font-medium text-ink-strong">
+                                {entry.halfDay ? "Half day · " : ""}
+                                <span className="tabular-nums">{fmtUsedDays(entry.days)}</span>
+                                {Number(entry.days) === 0.5 ? " day" : " day(s)"}
+                              </p>
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <StatusChip label={entry.mark || "—"} severity="critical" />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">

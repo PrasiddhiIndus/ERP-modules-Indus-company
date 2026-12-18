@@ -88,10 +88,20 @@ import {
   registerMarkStatusLabel,
   dbRowsToManualMarkSources,
 } from "../../../lib/attendanceDaily";
+import { applyEmployee8140PunchLeaveToDailyMarks } from "../../../lib/punchLeaveAdjustment8140";
 import { RegisterMarkPicker } from "./RegisterMarkPicker";
 import { BulkMarkEmployeePicker } from "./BulkMarkEmployeePicker";
 import { RegisterDepartmentFilter } from "./RegisterDepartmentFilter";
 import { departmentInSelection } from "../../../lib/employeeMasterDepartments";
+
+async function apply8140PunchLeaveDisplay(marks, options) {
+  try {
+    return await applyEmployee8140PunchLeaveToDailyMarks(supabase, marks, options);
+  } catch (err) {
+    console.warn("Employee 8140 punch and leave display adjustment skipped:", err?.message || err);
+    return marks;
+  }
+}
 import {
   REGISTER_LEAVE_ANNUAL_LIMITS,
   aggregateLeaveUsageByEmployee,
@@ -528,7 +538,15 @@ export function EmployeeAttendanceDailyPage() {
 
       setPunches(punchRows);
       setActiveEmployees(registerEmployees);
-      setManualMarks(mergedRegister.marks);
+      setManualMarks(
+        await apply8140PunchLeaveDisplay(mergedRegister.marks, {
+          fromDate: monthMeta.fromDate,
+          toDate: monthMeta.toDate,
+          monthKey: monthMeta.monthKey,
+          punches: punchRows,
+          registerRows: monthRegisterRows,
+        })
+      );
       setManualMarkSources(mergedRegister.markSources || dbRowsToManualMarkSources(monthRegisterRows, masterCodeMap));
       setManualRemarks(mergedRegister.remarks);
 
@@ -582,7 +600,15 @@ export function EmployeeAttendanceDailyPage() {
               monthKey: monthMeta.monthKey,
               tourPortions: approvedTourPortionsRef.current,
             });
-            setManualMarks(merged.marks);
+            setManualMarks(
+              await apply8140PunchLeaveDisplay(merged.marks, {
+                fromDate: monthMeta.fromDate,
+                toDate: monthMeta.toDate,
+                monthKey: monthMeta.monthKey,
+                punches: punchRows,
+                registerRows: refreshedRows,
+              })
+            );
             setManualMarkSources(dbRowsToManualMarkSources(refreshedRows, masterCodeMap));
             setManualRemarks(merged.remarks);
           }
@@ -713,7 +739,15 @@ export function EmployeeAttendanceDailyPage() {
             monthKey: monthMeta.monthKey,
             tourPortions: freshTourPortions,
           });
-          setManualMarks(finalized.marks);
+          setManualMarks(
+            await apply8140PunchLeaveDisplay(finalized.marks, {
+              fromDate: monthMeta.fromDate,
+              toDate: monthMeta.toDate,
+              monthKey: monthMeta.monthKey,
+              punches: punchRows,
+              registerRows: mergedRows,
+            })
+          );
           setManualMarkSources(dbRowsToManualMarkSources(mergedRows, masterCodeMap));
           setManualRemarks(finalized.remarks);
         } catch (syncErr) {
@@ -859,7 +893,15 @@ export function EmployeeAttendanceDailyPage() {
 
         if (cancelled) return;
         setActiveEmployees(registerEmployees);
-        setManualMarks(finalized.marks);
+        setManualMarks(
+          await apply8140PunchLeaveDisplay(finalized.marks, {
+            fromDate: monthMeta.fromDate,
+            toDate: monthMeta.toDate,
+            monthKey: monthMeta.monthKey,
+            punches: punchRows,
+            registerRows: mergedRows,
+          })
+        );
         setManualMarkSources(dbRowsToManualMarkSources(mergedRows, masterRegisterCodeMapRef.current));
         setManualRemarks(finalized.remarks);
       } catch (err) {
@@ -881,7 +923,15 @@ export function EmployeeAttendanceDailyPage() {
         if (merged.registerRows) {
           monthRegisterRowsRef.current = merged.registerRows;
         }
-        setManualMarks(merged.marks);
+        setManualMarks(
+          await apply8140PunchLeaveDisplay(merged.marks, {
+            fromDate: monthMeta.fromDate,
+            toDate: monthMeta.toDate,
+            monthKey: monthMeta.monthKey,
+            punches: punchesRef.current,
+            registerRows: merged.registerRows || monthRegisterRowsRef.current,
+          })
+        );
         setManualMarkSources(
           dbRowsToManualMarkSources(merged.registerRows || monthRegisterRowsRef.current, masterRegisterCodeMapRef.current)
         );
