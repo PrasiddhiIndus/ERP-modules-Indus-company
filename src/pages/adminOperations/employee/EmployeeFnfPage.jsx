@@ -20,7 +20,7 @@ import { isInactiveEmployeeStatus, mapInactiveEmployeeRow } from "../../../lib/e
 import { fetchLoansAndAdvancesForEmployees } from "../../admin/employeeMaster/deductions/deductionsDb";
 import { useAuth } from "../../../contexts/AuthContext";
 import { canAccessSalaryAdmin } from "../salaryAdmin/salaryAccess";
-import { FnfResignationDemoPanel } from "./FnfResignationDemoPanel";
+import { FnfResignationPanel } from "./FnfResignationPanel";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 const SELECT_FIELDS = [
@@ -259,7 +259,7 @@ export function EmployeeFnfPage() {
         <div className="flex-1 min-w-0">
           <PageTaskHeader
             title="F & F"
-            subtitle="Track resignations from INDUS-One through HOD approval and full & final settlement. Demo cases stay isolated from live employee records."
+            subtitle="Resignations submitted in My Indus, HOD approval, and full and final settlement."
           >
             <Link
               to="/app/admin/employee/inactive"
@@ -280,10 +280,9 @@ export function EmployeeFnfPage() {
             ) : null}
           </PageTaskHeader>
           <CollapsibleHelp label="how this works">
-            Resignation Raised lists demo applications submitted in INDUS-One. After the HOD approves, the case moves to
-            Resignation Accepted, where HR sets F&F Initiated, Held, or Completed. Employment stays Active until F&F is
-            Completed. The Exit register tab keeps the existing live worklist for employees already marked Inactive or
-            Left.
+            Resignation Raised lists applications submitted in My Indus. After the reporting HOD approves, the case
+            appears under Resignation Accepted. HR sets F&F Initiated, Held, or Completed. Employment stays Active, and
+            login stays open, until F&F is Completed. The Exit register keeps employees already marked Inactive or Left.
           </CollapsibleHelp>
         </div>
       </div>
@@ -317,7 +316,7 @@ export function EmployeeFnfPage() {
         </button>
       </div>
 
-      {pageView === "workflow" ? <FnfResignationDemoPanel /> : null}
+      {pageView === "workflow" ? <FnfResignationPanel /> : null}
 
       {pageView === "register" ? (
       <>
