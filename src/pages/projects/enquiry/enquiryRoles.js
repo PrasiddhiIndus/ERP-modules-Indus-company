@@ -7,6 +7,13 @@ export function isEnquiryApprover(profile) {
   return APPROVER_ROLES.has(normalizeAppRole(profile?.role));
 }
 
+const ADMIN_APPROVER_ROLES = new Set([ROLES.ADMIN, ROLES.SUPER_ADMIN, ROLES.SUPER_ADMIN_PRO]);
+
+/** Admin override for Regret. Other users, including Manager, send Regret to their mapped L1. */
+export function isEnquiryAdmin(profile) {
+  return ADMIN_APPROVER_ROLES.has(normalizeAppRole(profile?.role));
+}
+
 /**
  * Managers / Admins may write any Target Date on create without L1.
  * Non-managers: auto Target Date submits directly; a manual override needs L1.

@@ -273,6 +273,10 @@ export const requestStatusChange = (id, status, reason, expectedUpdatedAt) =>
 export const requestDeletion = (id, reason, expectedUpdatedAt) =>
   rpc2("request_task_allotment_deletion", { p_id: id, p_reason: reason, p_expected_updated_at: expectedUpdatedAt || null }, "Request deletion");
 
+/** Creator or Admin / Super Admin: archive the task now. The row and audit trail stay. */
+export const deleteTask = (id, reason) =>
+  rpc2("delete_task_allotment", { p_id: id, p_reason: reason }, "Delete task");
+
 export const decideRequest = (requestId, approve, note) =>
   rpc2("decide_task_allotment_request", { p_request_id: requestId, p_approve: approve, p_note: note || null }, approve ? "Approve request" : "Reject request");
 

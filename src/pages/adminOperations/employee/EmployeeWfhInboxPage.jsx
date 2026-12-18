@@ -131,7 +131,7 @@ export function EmployeeWfhApprovalsInbox({ hidePageHeader = false } = {}) {
 
   const refreshCounts = useCallback(async () => {
     try {
-      const counts = await fetchWfhStatusCounts({ forceRefresh: false });
+      const counts = await fetchWfhStatusCounts({ forceRefresh: false, activeEmployeesOnly: true });
       setStatusCounts(counts);
     } catch {
       /* keep previous counts */
@@ -161,6 +161,7 @@ export function EmployeeWfhApprovalsInbox({ hidePageHeader = false } = {}) {
           page,
           pageSize,
           forceRefresh,
+          activeEmployeesOnly: true,
         });
         if (seq !== loadSeqRef.current) return;
         setRows(result.rows);

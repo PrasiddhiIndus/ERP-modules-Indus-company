@@ -200,6 +200,7 @@ export function EmployeeLeaveApprovalsInbox({
           forceRefresh,
           // Convert-LWP applications are shown under LWP Approvals only.
           excludeRequestKinds: ["lwp_regularisation"],
+          activeEmployeesOnly: true,
         });
         if (seq !== loadSeqRef.current) return;
         setRows(result.rows);
@@ -648,7 +649,7 @@ export function EmployeeLeavesPage() {
     <div className="space-y-4">
       <PageTaskHeader
         title="Leave/LWP/WFH Approvals"
-        subtitle="View leave, LWP, and WFH requests from Indus One. Switch the list below; approvals stay in Indus One."
+        subtitle="View leave, LWP, and WFH requests from active employees. Switch the list below; approvals stay in Indus One."
       >
         <div className="flex flex-col gap-0.5">
           <label className="text-[10px] font-semibold text-gray-500 uppercase">Show</label>

@@ -1,7 +1,6 @@
 /**
- * Task Register row → Request Deletion. Same workflow as the drawer's Request Deletion:
- * request_task_allotment_deletion (reason required, optimistic check on updated_at).
- * Nothing is deleted here — the task stays in the register until an L1 approves.
+ * Task Register row → delete. Creator and Admin / Super Admin archive the task now.
+ * Anyone else sends request_task_allotment_deletion and the task stays until L1 decides.
  */
 import React, { useEffect, useState } from "react";
 import { InlineAlert, Modal, PrimaryButton, SecondaryButton } from "../../../components/erpUi";
@@ -11,7 +10,7 @@ import { StatusBadge } from "./ui";
 const textareaCls =
   "w-full border border-border rounded-control px-2.5 py-2 text-xs bg-surface text-ink shadow-sm focus:border-accent focus:shadow-focus";
 
-export default function RequestDeletionModal({ task, busy, onSubmit, onClose }) {
+export default function RequestDeletionModal({ task, busy, direct = false, onSubmit, onClose }) {
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
 
@@ -35,7 +34,7 @@ export default function RequestDeletionModal({ task, busy, onSubmit, onClose }) 
   return (
     <Modal
       open
-      title={`Request deletion — ${task.letterNo}`}
+      title={direct ? `Delete — ${task.letterNo}` : `Request deletion — ${task.letterNo}`}
       onClose={busy ? () => {} : onClose}
       widthClass="max-w-lg"
       footer={
@@ -44,7 +43,7 @@ export default function RequestDeletionModal({ task, busy, onSubmit, onClose }) 
             Cancel
           </SecondaryButton>
           <PrimaryButton onClick={submit} disabled={busy}>
-            Send for L1 approval
+            {direct ? "Delete task" : "Send for L1 approval"}
           </PrimaryButton>
         </div>
       }
@@ -72,8 +71,10 @@ export default function RequestDeletionModal({ task, busy, onSubmit, onClose }) 
             <dd className="text-ink">{fmtDate(task.tgt)}</dd>
           </div>
         </dl>
-        <InlineAlert tone="info">
-          The task is not deleted now. It stays in the register, locked for edits, until an L1 approves or rejects the request.
+        <InlineAlert tone={direct ? "warning" : "info"}>
+          {direct
+            ? "This deletes the task from the register immediately. The task record and its history stay available."
+            : "The task is not deleted now. It stays in the register, locked for edits, until an L1 approves or rejects the request."}
         </InlineAlert>
         <label className="block">
           <span className="type-caption text-ink-secondary">Reason (required)</span>

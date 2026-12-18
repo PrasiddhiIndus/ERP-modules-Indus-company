@@ -307,8 +307,8 @@ export default function AccessView() {
           }
         >
           <p className="type-meta text-ink-muted mb-2">
-            L1 users allot and assign tasks, edit them, request deletion and approve or reject change requests. Everyone else is
-            view-only in Task Register (assignees still update their own tasks).
+            L1 users allot and assign tasks, edit them, request deletion of tasks they did not create, and approve or reject change requests.
+            The task creator and Admin / Super Admin delete directly. Everyone else is view-only in Task Register (assignees still update their own tasks).
           </p>
           <h6 className="type-caption text-ink-secondary mt-2 mb-1">From Employee Master (Projects Department L1)</h6>
           {data.departmentL1.length ? (

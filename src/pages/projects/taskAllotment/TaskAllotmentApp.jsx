@@ -27,7 +27,7 @@ import {
   SecondaryButton,
 } from "../../../components/erpUi";
 import { useTaskAllotment } from "./useTaskAllotment";
-import { EMPTY_FILTERS, canAllot, canManageMaster, isL1, pendingActions, summarize, tabAccess } from "./taskLogic";
+import { EMPTY_FILTERS, canAllot, canDeleteTaskDirectly, canManageMaster, isL1, pendingActions, summarize, tabAccess } from "./taskLogic";
 import DashboardView from "./DashboardView";
 import RegisterView from "./RegisterView";
 import EmployeeView from "./EmployeeView";
@@ -236,7 +236,9 @@ export default function TaskAllotmentApp() {
           onCommentSave={(id, text) => actions.comment(id, text)}
           onOpenTask={openTask}
           busy={busy}
-          onRequestDeletion={(t, reason) => actions.requestDeletion(t.id, reason, t.updatedAt)}
+          onRequestDeletion={(t, reason) =>
+            canDeleteTaskDirectly(t, ctx) ? actions.deleteTask(t.id, reason) : actions.requestDeletion(t.id, reason, t.updatedAt)
+          }
         />
       )}
       {view === "employees" && (
