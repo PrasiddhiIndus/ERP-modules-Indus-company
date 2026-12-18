@@ -15,6 +15,7 @@ describe("buildUsedLeaveDateEntriesFromRegisterRows", () => {
     { employee_code: "2086", register_date: "2026-11-21", mark: "PL" },
     { employee_code: "2086", register_date: "2026-11-10", mark: "P/PL" },
     { employee_code: "2086", register_date: "2026-10-05", mark: "CL" },
+    { employee_code: "2086", register_date: "2026-12-03", mark: "LWP/CL" },
     { employee_code: "101", register_date: "2026-11-20", mark: "PL" },
     { employee_code: "2086", register_date: "2026-11-22", mark: "P" },
   ];
@@ -48,6 +49,18 @@ describe("buildUsedLeaveDateEntriesFromRegisterRows", () => {
         month: 10,
       })
     ).toEqual([{ registerDate: "2026-10-05", mark: "CL", days: 1 }]);
+  });
+
+  it("counts LWP/CL as half a CL day in used-leave totals", () => {
+    expect(
+      buildUsedLeaveDateEntriesFromRegisterRows(rows, {
+        empCode: "2086",
+        leaveTypeKey: "cl",
+      })
+    ).toEqual([
+      { registerDate: "2026-10-05", mark: "CL", days: 1 },
+      { registerDate: "2026-12-03", mark: "LWP/CL", days: 0.5 },
+    ]);
   });
 
   it("ignores other leave types and other employees", () => {

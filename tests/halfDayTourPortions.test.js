@@ -41,6 +41,10 @@ describe("half-day tour mark normalization", () => {
     expect(halfDayLeaveTypeFromCompositeMark("WFH/SL")).toBe("SL");
     expect(registerPlSlClLeaveDayWeight("P(OD)/CL", "CL")).toBe(0.5);
     expect(registerPlSlClLeaveDayWeight("WFH/CL", "CL")).toBe(0.5);
+    expect(registerPlSlClLeaveDayWeight("LWP/CL", "CL")).toBe(0.5);
+    expect(registerPlSlClLeaveDayWeight("LWP/SL", "SL")).toBe(0.5);
+    expect(registerPlSlClLeaveDayWeight("LWP/PL", "PL")).toBe(0.5);
+    expect(registerPlSlClLeaveDayWeight("LWP/CL", "SL")).toBe(0);
     expect(registerPlSlClLeaveDayWeight("P/P(OD)", "CL")).toBe(0);
   });
 

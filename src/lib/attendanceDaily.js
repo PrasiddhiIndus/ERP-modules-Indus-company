@@ -311,7 +311,8 @@ export function halfDayLeaveTypeFromCompositeMark(mark) {
 
 /**
  * Leave balance / deductible weight for PL / SL / CL register marks.
- * Full PL|CL|SL = 1; P/PL|P/CL|P/SL (and display-only leave-first) composites = 0.5.
+ * Full PL|CL|SL = 1; P/PL|P/CL|P/SL, LWP/PL|LWP/CL|LWP/SL, and display-only
+ * leave-first / tour / WFH composites = 0.5.
  */
 export function registerPlSlClLeaveDayWeight(mark, leaveType) {
   const type = String(leaveType || "").trim().toUpperCase();
@@ -319,6 +320,8 @@ export function registerPlSlClLeaveDayWeight(mark, leaveType) {
   const raw = String(mark ?? "").trim();
   if (!raw) return 0;
   if (raw.toUpperCase() === type) return 1;
+  const lwpComposite = canonicalRegisterLwpCompositeMark(raw);
+  if (lwpComposite === `LWP/${type}`) return 0.5;
   const leaveHalf = halfDayLeaveTypeFromCompositeMark(raw);
   return leaveHalf === type ? 0.5 : 0;
 }
