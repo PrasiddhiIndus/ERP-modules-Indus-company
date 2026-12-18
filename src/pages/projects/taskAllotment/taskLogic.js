@@ -112,9 +112,15 @@ export function canDecideRequest(req, t, ctx) {
 export function canCancelRequest(req, ctx) {
   return Boolean(req && req.status === "pending" && (ctx?.is_admin || (ctx?.user_id && req.requestedBy === ctx.user_id)));
 }
-/** Row / drawer "Request Deletion": L1 on a live task with no pending request (DB re-checks). */
+/** Creator of this task, or Admin / Super Admin, may archive it without L1 approval. */
+export function canDeleteTaskDirectly(t, ctx) {
+  if (!t || t.deletedAt || !ctx?.can_access || !tabAccess(ctx).register) return false;
+  if (ctx.is_admin) return true;
+  return Boolean(ctx.user_id && t.createdBy === ctx.user_id);
+}
+/** Row / drawer delete action: direct archive, or an L1 deletion request, with no pending request. */
 export function canRequestDeletion(t, ctx, pendingRequest = null) {
-  return canEdit(t, ctx) && !pendingRequest;
+  return !pendingRequest && (canDeleteTaskDirectly(t, ctx) || canEdit(t, ctx));
 }
 /**
  * Master Access (Employee Workload Master). From the database when available

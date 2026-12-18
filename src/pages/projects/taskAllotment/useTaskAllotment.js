@@ -177,6 +177,11 @@ export function useTaskAllotment() {
         success: "Deletion sent for L1 approval",
         successMsg: "The task stays in the register until an L1 approves.",
       }),
+    deleteTask: (id, reason) =>
+      run(() => api.deleteTask(id, reason), {
+        success: "Task deleted",
+        successMsg: "The task is removed from the register. Its history is kept.",
+      }),
     decideRequest: (requestId, approve, note) =>
       run(() => api.decideRequest(requestId, approve, note), {
         success: approve ? "Request approved" : "Request rejected",

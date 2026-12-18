@@ -13,6 +13,7 @@ vi.mock('../src/lib/supabase', () => ({ supabase: {} }));
 import {
   EMPTY_FILTERS,
   approvalQueue,
+  canDeleteTaskDirectly,
   canManageMaster,
   canRequestDeletion,
   iso,
@@ -73,10 +74,19 @@ const registerHtml = (ctx, tasks, requests = []) =>
     })
   );
 
+const CREATOR = { ...VIEWER, user_id: 'u-l1' };
+const ADMIN = { can_access: true, is_admin: true, is_l1: true, is_manager: true, user_id: 'u-admin', employee_code: 'E-ADM', tabs: ALL };
+
 describe('Row-level deletion request', () => {
-  it('offers Request deletion only to L1 on a task without a pending request', () => {
+  it('lets the creator and Admin delete directly, and keeps other L1 users on a request', () => {
     const t = row();
+    expect(canDeleteTaskDirectly(t, L1)).toBe(true);
+    expect(canDeleteTaskDirectly(t, CREATOR)).toBe(true);
+    expect(canDeleteTaskDirectly(t, ADMIN)).toBe(true);
+    expect(canDeleteTaskDirectly(t, L1B)).toBe(false);
     expect(canRequestDeletion(t, L1, null)).toBe(true);
+    expect(canRequestDeletion(t, L1B, null)).toBe(true);
+    expect(canRequestDeletion(t, CREATOR, null)).toBe(true);
     expect(canRequestDeletion(t, L1, req())).toBe(false);
     expect(canRequestDeletion(t, VIEWER, null)).toBe(false);
     expect(canRequestDeletion(t, ASSIGNEE, null)).toBe(false);
@@ -84,22 +94,24 @@ describe('Row-level deletion request', () => {
     expect(canRequestDeletion(t, { ...L1, tabs: { ...ALL, register: false } }, null)).toBe(false);
   });
 
-  it('shows the delete icon in the row for L1, enabled, as a request (never a direct delete)', () => {
-    const html = registerHtml(L1, [row()]);
+  it('shows a direct delete for the creator and an L1 request for another L1 user', () => {
+    expect(registerHtml(L1, [row()])).toContain('aria-label="Delete TAL/2026/0001"');
+    const html = registerHtml(L1B, [row()]);
     expect(html).toContain('aria-label="Request deletion of TAL/2026/0001 (needs L1 approval)"');
     expect(html).not.toMatch(/aria-label="Request deletion[^"]*"[^>]*disabled/);
   });
 
   it('disables the icon while a deletion or status request is pending', () => {
-    expect(registerHtml(L1, [row()], [req()])).toMatch(/disabled=""[^>]*aria-label="Deletion already awaiting L1 approval"|aria-label="Deletion already awaiting L1 approval"[^>]*disabled/);
+    expect(registerHtml(L1B, [row()], [req()])).toMatch(/disabled=""[^>]*aria-label="Deletion already awaiting L1 approval"|aria-label="Deletion already awaiting L1 approval"[^>]*disabled/);
     const pendingStatus = req({ kind: 'status_change', from_status: 'Completed', to_status: 'Work in Progress' });
-    expect(registerHtml(L1, [row({ status: 'Completed' })], [pendingStatus])).toContain('A change request is pending on this task');
+    expect(registerHtml(L1B, [row({ status: 'Completed' })], [pendingStatus])).toContain('A change request is pending on this task');
   });
 
-  it('hides the icon from view-only users and assignees', () => {
+  it('hides the icon from view-only users and assignees who did not create the task', () => {
     for (const ctx of [VIEWER, ASSIGNEE]) {
       const html = registerHtml(ctx, [row()]);
       expect(html).not.toContain('Request deletion of');
+      expect(html).not.toContain('Delete TAL/');
       expect(html).not.toContain('Deletion already awaiting');
     }
   });

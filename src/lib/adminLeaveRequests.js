@@ -20,6 +20,10 @@ import {
   validateLeaveRequestMonthlyBalance,
 } from "./leaveManagement";
 import { fetchEmployeeKeysMatchingDepartments } from "./employeeMasterDepartments";
+import {
+  fetchActiveEmployeeRequestKeys,
+  filterRequestsToActiveEmployees,
+} from "./activeEmployeeRequestFilter";
 
 export const INDUS_ONE_SCHEMA = "indus_one";
 
@@ -1018,10 +1022,16 @@ export async function fetchLeaveRequests(opts = {}) {
     excludeRequestKinds = [],
     /** e.g. ['lwp_regularisation'] — only these kinds (LWP Approvals Requested/Approved) */
     includeRequestKinds = [],
+    /** Leave/LWP Approvals: hide requests whose Employee Master status is not Active. */
+    activeEmployeesOnly = false,
   } = opts;
 
   const { lmsRows, adminRows } = await loadLeaveInboxSourceRows({ force: forceRefresh });
   let merged = mergeLmsAndAdminLeaveRows(lmsRows, adminRows);
+  if (activeEmployeesOnly) {
+    const activeKeys = await fetchActiveEmployeeRequestKeys();
+    merged = filterRequestsToActiveEmployees(merged, activeKeys);
+  }
 
   const excludeKinds = new Set(
     (Array.isArray(excludeRequestKinds) ? excludeRequestKinds : [])

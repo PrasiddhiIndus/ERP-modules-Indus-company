@@ -193,16 +193,22 @@ export function activeVendors(vendors) {
 
 // ---------------------------------------------------------------------------
 // Payment By people (Payment By Master → Payment By dropdown)
-// Selected from Employee Master; name only is shown / stored on vouchers.
+// Employee Master names or custom text; name only is shown / stored on vouchers.
 // ---------------------------------------------------------------------------
+
+/** Optional Employee Master id. Custom Payment By names store null (not 0). */
+export function paymentByEmployeeMasterId(employeeMasterId) {
+  if (employeeMasterId == null || employeeMasterId === "") return null;
+  const n = Number(employeeMasterId);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
+}
 
 /** Payload for insert / update of petty_cash_payment_by. */
 export function paymentByWritePayload({ name, employeeMasterId, isActive } = {}) {
   const row = {};
   if (name !== undefined) row.name = cleanName(name);
   if (employeeMasterId !== undefined) {
-    const n = Number(employeeMasterId);
-    row.employee_master_id = Number.isFinite(n) ? n : null;
+    row.employee_master_id = paymentByEmployeeMasterId(employeeMasterId);
   }
   if (isActive !== undefined) row.is_active = Boolean(isActive);
   return row;
@@ -249,23 +255,28 @@ export async function searchEmployeeNamesForPaymentBy(term, { excludeEmployeeMas
     .slice(0, 15);
 }
 
-/** Add a selected Employee Master person to Payment By Master (name snapshot only). */
+/** Add a Payment By person — Employee Master selection or any custom name. */
 export function createPaymentByPerson({ name, employeeMasterId } = {}) {
   const clean = cleanName(name);
-  if (!clean) throw new Error("Select an employee from Employee Master.");
-  const payload = paymentByWritePayload({ name: clean, employeeMasterId, isActive: true });
-  if (payload.employee_master_id == null) {
-    throw new Error("Select an employee from Employee Master.");
-  }
+  if (!clean) throw new Error("Payment By name is required.");
+  const payload = paymentByWritePayload({
+    name: clean,
+    employeeMasterId: paymentByEmployeeMasterId(employeeMasterId),
+    isActive: true,
+  });
   return run(supabase.from("petty_cash_payment_by").insert(payload).select().single());
 }
 
-/** Activate / deactivate (or refresh display name) — does not invent free-text people. */
-export function updatePaymentByPerson(id, { name, isActive } = {}) {
+/** Update display name, optional Employee Master link, and active flag. */
+export function updatePaymentByPerson(id, { name, employeeMasterId, isActive } = {}) {
+  const payload = paymentByWritePayload({ name, employeeMasterId, isActive });
+  if (payload.name !== undefined && !payload.name) {
+    throw new Error("Payment By name is required.");
+  }
   return run(
     supabase
       .from("petty_cash_payment_by")
-      .update(paymentByWritePayload({ name, isActive }))
+      .update(payload)
       .eq("id", id)
       .select()
       .single()

@@ -7,7 +7,9 @@ import {
   canCancelRequest,
   canDecide,
   canDecideRequest,
+  canDeleteTaskDirectly,
   canEdit,
+  canRequestDeletion,
   canWork,
   fmtDate,
   fmtDateTime,
@@ -102,7 +104,8 @@ export default function TaskDetailDrawer({ task, ctx, employees, enquiries, pend
   const locked = Boolean(pendingRequest);
   const directStatus = work && !statusNeedsRequest(task) && !locked;
   const canRequestStatus = work && statusNeedsRequest(task) && !locked;
-  const canRequestDelete = edit && !locked;
+  const canRequestDelete = canRequestDeletion(task, ctx, pendingRequest);
+  const directDelete = canDeleteTaskDirectly(task, ctx);
   const decideReq = canDecideRequest(pendingRequest, task, ctx);
   const cancelReq = canCancelRequest(pendingRequest, ctx);
   const od = overdueDays(task);
@@ -120,7 +123,9 @@ export default function TaskDetailDrawer({ task, ctx, employees, enquiries, pend
     const reason = reqForm.reason.trim();
     const res =
       reqForm.kind === "deletion"
-        ? await actions.requestDeletion(task.id, reason, task.updatedAt)
+        ? directDelete
+          ? await actions.deleteTask(task.id, reason)
+          : await actions.requestDeletion(task.id, reason, task.updatedAt)
         : await actions.requestStatus(task.id, reqForm.to, reason, task.updatedAt);
     if (res.ok) setReqForm(null);
   };
@@ -256,13 +261,13 @@ export default function TaskDetailDrawer({ task, ctx, employees, enquiries, pend
             ) : null}
             {canRequestDelete ? (
               <SecondaryButton disabled={busy} onClick={() => setReqForm({ kind: "deletion", reason: "" })} className="!text-critical">
-                <Trash2 className="w-3.5 h-3.5" /> Request Deletion
+                <Trash2 className="w-3.5 h-3.5" /> {directDelete ? "Delete" : "Request Deletion"}
               </SecondaryButton>
             ) : null}
           </div>
           {!work && !edit ? (
             <p className="basis-full type-meta text-ink-muted">
-              View only. Assignees and L1-authorised users update tasks; only L1 users allot, edit or delete.
+              View only. Assignees and L1-authorised users update tasks; only L1 users allot or edit. You can delete a task you created.
             </p>
           ) : statusNeedsRequest(task) && work && !locked ? (
             <p className="basis-full type-meta text-ink-muted">This task is Completed. Any status change needs L1 approval before it takes effect.</p>
@@ -277,7 +282,9 @@ export default function TaskDetailDrawer({ task, ctx, employees, enquiries, pend
           >
             <p className={`text-xs font-medium ${reqForm.kind === "deletion" ? "text-critical" : "text-ink-strong"}`}>
               {reqForm.kind === "deletion"
-                ? `Request deletion of ${task.letterNo}. The task stays in the register until an L1 approves; a rejection keeps it as it is.`
+                ? directDelete
+                  ? `Delete ${task.letterNo} now. It leaves the register; the task record and history stay.`
+                  : `Request deletion of ${task.letterNo}. The task stays in the register until an L1 approves; a rejection keeps it as it is.`
                 : "Request a status change. The task stays Completed until an L1 approves."}
             </p>
             {reqForm.kind === "status" ? (
@@ -300,7 +307,7 @@ export default function TaskDetailDrawer({ task, ctx, employees, enquiries, pend
             <div className="flex justify-end gap-2">
               <SecondaryButton onClick={() => setReqForm(null)} disabled={busy}>Cancel</SecondaryButton>
               <PrimaryButton onClick={submitRequest} disabled={busy || !reqForm.reason.trim()}>
-                Send for L1 Approval
+                {reqForm.kind === "deletion" && directDelete ? "Delete task" : "Send for L1 Approval"}
               </PrimaryButton>
             </div>
           </div>

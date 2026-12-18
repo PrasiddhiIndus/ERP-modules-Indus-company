@@ -107,6 +107,9 @@ export function packEnquiryUpdate(flat, databaseFields) {
     if (f.field_type === 'date' && v) v = normalizeEnquiryDateValue(v);
     data[f.field_key] = v === '' ? null : v;
   }
+  // Stored on the enquiry, but not shown as a register column.
+  const reason = flat?.regret_reason;
+  data.regret_reason = reason == null || String(reason).trim() === '' ? null : String(reason).trim();
   return { data };
 }
 

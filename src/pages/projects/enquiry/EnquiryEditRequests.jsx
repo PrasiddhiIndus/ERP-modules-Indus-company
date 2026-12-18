@@ -5,6 +5,11 @@ import { formatDateDdMmYyyy } from '../../../utils/dateDisplay';
 import { decideEnquiryEdit, editErrorMessage } from './enquiryEditApi';
 import { confirmDialog } from "../../../lib/dialog";
 
+function changeLabel(change) {
+  if (change?.field_key === 'regret_reason') return 'Reason';
+  return change?.label || 'Field';
+}
+
 function ChangeList({ changes }) {
   const list = Array.isArray(changes) ? changes : [];
   if (!list.length) return <p className="text-xs text-gray-500">No field details.</p>;
@@ -12,11 +17,12 @@ function ChangeList({ changes }) {
     <ul className="mt-2 space-y-1.5">
       {list.map((c) => (
         <li key={c.field_key} className="rounded-md border border-amber-100 bg-white px-2 py-1.5 text-xs text-gray-700">
-          <span className="font-semibold text-gray-900">{c.label || c.field_key}</span>
-          <span className="mx-1 text-gray-400">:</span>
-          <span className="text-rose-700 line-through">{c.old_value || '—'}</span>
-          <span className="mx-1 text-gray-400">→</span>
-          <span className="text-emerald-700">{c.new_value || '—'}</span>
+          <p className="font-semibold text-gray-900 break-words">{changeLabel(c)}</p>
+          <p className="mt-1 break-words whitespace-pre-wrap">
+            <span className="text-rose-700 line-through">{c.old_value || '—'}</span>
+            <span className="mx-1 text-gray-400">→</span>
+            <span className="text-emerald-700">{c.new_value || '—'}</span>
+          </p>
         </li>
       ))}
     </ul>
@@ -90,7 +96,11 @@ export default function EnquiryEditRequests({ requests, serialById, onDecided })
                   <p className="text-xs text-gray-600">
                     Requested by {req.requested_by_name || 'a user'} on {formatDateDdMmYyyy(req.requested_at)}
                   </p>
-                  {req.reason && <p className="mt-1 text-xs text-gray-700">Note: {req.reason}</p>}
+                  {req.reason && (
+                    <p className="mt-1 text-xs text-gray-700 break-words whitespace-pre-wrap">
+                      Reason: {req.reason}
+                    </p>
+                  )}
                   <ChangeList changes={req.changes} />
                 </div>
                 <div className="flex shrink-0 gap-2">

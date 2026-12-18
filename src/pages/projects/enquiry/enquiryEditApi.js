@@ -1,11 +1,30 @@
 import { supabase } from '../../../lib/supabase';
 import { PROJECTS_SCHEMA, projectsTable } from '../../../services/projectsApi';
-import { isOrderLostStatus, startOfToday, toLocalDate } from './enquiryDeadlines';
+import {
+  isCompletedStatus,
+  isOrderLostStatus,
+  isRegretStatus,
+  startOfToday,
+  toLocalDate,
+  todayIso,
+} from './enquiryDeadlines';
 
 const rpc = (name, args) => supabase.schema(PROJECTS_SCHEMA).rpc(name, args);
 
 /** After first save, only these fields stay editable on the enquiry. */
-export const POST_SAVE_EDITABLE_KEYS = ['target_date', 'completed_on', 'current_status', 'remarks'];
+export const POST_SAVE_EDITABLE_KEYS = ['target_date', 'completed_on', 'current_status', 'remarks', 'regret_reason'];
+
+export const REGRET_REASON_KEY = 'regret_reason';
+export const REGRET_REASON_FIELD = { field_key: REGRET_REASON_KEY, label: 'Reason' };
+
+export function regretReasonValue(data = {}) {
+  return String(data?.[REGRET_REASON_KEY] ?? '').trim();
+}
+
+/** True when Current Status is Regret and Reason is blank. */
+export function regretReasonMissing(data = {}) {
+  return isRegretStatus(data?.current_status) && !regretReasonValue(data);
+}
 
 /** Date fields historically held for L1 create flows (helpers still used by tests / callers). */
 export const DATE_APPROVAL_KEYS = ['target_date', 'completed_on'];
@@ -26,6 +45,41 @@ export function changesTouchDateApprovalKeys(changes = []) {
 /** True when proposed enquiry data includes a Target Date and/or Completed Date. */
 export function hasDateApprovalValues(data = {}) {
   return DATE_APPROVAL_KEYS.some((key) => hasDateApprovalValue(data?.[key]));
+}
+
+/**
+ * Completed Date follows Current Status. It is never typed by the user.
+ * Staying Completed keeps the saved date. Marking Completed sets today.
+ * Any other status clears the date.
+ */
+export function syncCompletedDateForStatus({
+  status,
+  previousStatus,
+  previousCompletedOn,
+  today = todayIso(),
+} = {}) {
+  if (!isCompletedStatus(status)) return '';
+  if (isCompletedStatus(previousStatus)) {
+    const kept = String(previousCompletedOn || '').trim();
+    if (kept) return kept.slice(0, 10);
+  }
+  return today;
+}
+
+/** Apply the Completed Date rule to a packed enquiry payload. */
+export function applyCompletedDateRule(data = {}, original = {}, { reopened = false } = {}) {
+  const baseline = reopened
+    ? { ...(original || {}), current_status: '', completed_on: null }
+    : original;
+  return {
+    ...(data || {}),
+    completed_on:
+      syncCompletedDateForStatus({
+        status: data?.current_status,
+        previousStatus: baseline?.current_status,
+        previousCompletedOn: baseline?.completed_on,
+      }) || null,
+  };
 }
 
 /** Copy of data with Target Date / Completed Date cleared. */
@@ -74,7 +128,7 @@ export function editErrorMessage(err, fallback = 'Something went wrong. Please t
   if (/enquiry_edit_requests|request_enquiry_edit|decide_enquiry_edit|apply_enquiry_completed|apply_enquiry_progress|enquiry_notifications|schema cache|does not exist/i.test(msg)) {
     return 'Edit approval is not set up yet. Ask your administrator to apply the latest update.';
   }
-  if (/view-only access|only a manager|only this employee|reporting manager|no longer exists|already (approved|rejected)|do not have access|no field changes|managers can save|Regret must be sent|Only Completed status|Only Not Started|past completed date|Completed date is not|Target Date|Completed Date|must be sent for L1/i.test(msg)) {
+  if (/view-only access|only a manager|only this employee|reporting manager|no longer exists|already (approved|rejected)|do not have access|no field changes|managers can save|Regret must be sent|Reason is required|Your reporting manager is not set|Only Completed status|Only Not Started|past completed date|Completed date is not|Target Date|Completed Date|must be sent for L1|Completing this enquiry again|Reopening a completed enquiry/i.test(msg)) {
     return msg;
   }
   if (/row-level security|42501/i.test(msg)) {
@@ -263,14 +317,34 @@ export function isOnTimeOrEarlyCompletion(data = {}) {
  * Status → Completed with unchanged dates → completed (direct notify path).
  * Regret and Order Lost always use L1.
  */
-export function enquiryEditSaveMode(changes = [], data = {}) {
+export function enquiryEditSaveMode(
+  changes = [],
+  data = {},
+  { previouslyCompleted = false, reopened = false } = {}
+) {
   if (!changes?.length) return 'none';
 
   const status = statusFromData(data);
   if (isRegretStatusChange(changes) || status === 'regret') return 'regret';
   if (isOrderLostStatusChange(changes) || isOrderLostStatus(status)) return 'l1';
 
-  // Date fields never apply live for non-managers — pending request until L1.
+  // A completed enquiry whose status changed is never a first completion or a direct progress save.
+  if (reopened) return 'l1';
+
+  const keys = new Set((changes || []).map((c) => c.field_key));
+  const targetChanged = keys.has('target_date');
+  const becomingCompleted = statusFromChanges(changes) === 'completed';
+
+  // First completion sets today's date and submits directly. A later completion needs L1.
+  if (status === 'completed' && becomingCompleted && !targetChanged) {
+    const onlyCompletionFields = [...keys].every(
+      (key) => key === 'current_status' || key === 'completed_on' || key === 'remarks'
+    );
+    if (onlyCompletionFields) return previouslyCompleted ? 'l1' : 'completed';
+  }
+
+  // Reopening a completed enquiry clears Completed Date and goes through L1.
+  // Other Target Date or Completed Date changes stay on L1.
   if (isDateApprovalChange(changes, data)) return 'l1';
 
   // Completed status without date changes (e.g. status/remarks only).
@@ -325,6 +399,27 @@ export async function decideEnquiryEdit(requestId, approve, note) {
   });
   if (error) throw error;
   return data;
+}
+
+/** True when this enquiry was Completed before, including a completion later reopened. */
+export async function enquiryHasPriorCompletion(enquiryId, rowData = {}) {
+  if (!enquiryId) return false;
+  if (isCompletedStatus(rowData?.current_status) || String(rowData?.completed_on || '').trim()) return true;
+  const { data, error } = await projectsTable('enquiry_field_change_history')
+    .select('field_key, old_value, new_value')
+    .eq('enquiry_id', enquiryId)
+    .in('field_key', ['current_status', 'completed_on'])
+    .limit(200);
+  if (error) {
+    console.warn('Enquiry completion history unavailable', error);
+    return false;
+  }
+  return (data || []).some((row) => {
+    const oldValue = String(row.old_value || '').trim().toLowerCase();
+    const newValue = String(row.new_value || '').trim().toLowerCase();
+    if (row.field_key === 'current_status') return oldValue === 'completed' || newValue === 'completed';
+    return Boolean(oldValue || newValue);
+  });
 }
 
 export async function listEnquiryChangeHistory(enquiryId) {
