@@ -1,13 +1,16 @@
 import {
+  ATTENDANCE_REGISTER_TABLE,
   fetchActiveEmployees,
   fetchRegisterMarksForYear,
   fetchRegisterMarksForEmployeeYear,
   normalizeAttendanceEmpCode,
+  normalizeDbDate,
   attendanceEmpCodeLookupVariants,
   registerPlSlClLeaveDayWeight,
   countLeaveDaysWithSandwich,
 } from "./attendanceDaily";
 import { fetchNationalPublicHolidayDatesInRange } from "./nationalPublicHolidays";
+import { adjustRegisterRowsForEmployee8140PlUsage } from "./punchLeaveAdjustment8140";
 import { supabase } from "./supabase";
 import { isSupabaseRealtimeEnabled } from "./supabaseConfig";
 
@@ -426,6 +429,432 @@ export async function fetchUsedLeaveDatesForEmployee(
   return buildUsedLeaveDateEntriesFromRegisterRows(rows, { empCode: code, leaveTypeKey, month });
 }
 
+function isoLeaveDate(value) {
+  return normalizeDbDate(value) || String(value || "").slice(0, 10) || "";
+}
+
+function leaveRequestIsApproved(row) {
+  const overall = String(row?.overall_status ?? "")
+    .trim()
+    .toLowerCase();
+  const status = String(row?.status ?? "")
+    .trim()
+    .toLowerCase();
+  const terminal = ["approved", "rejected", "cancelled", "withdrawn"];
+  const effective = terminal.includes(overall) ? overall : status;
+  return effective === "approved";
+}
+
+function leaveTypeIsPl(value) {
+  return String(value || "")
+    .trim()
+    .toUpperCase() === "PL";
+}
+
+function appliedMarkRows(request) {
+  const rows = request?.applied_day_marks;
+  return Array.isArray(rows) ? rows : [];
+}
+
+function appliedMarkForDate(request, isoDate) {
+  for (const row of appliedMarkRows(request)) {
+    const date = isoLeaveDate(row?.date || row?.register_date);
+    if (date === isoDate) return String(row?.mark || row?.applied_mark || "").trim();
+  }
+  return "";
+}
+
+function appliedDatesForRequest(request) {
+  const dates = new Set();
+  for (const row of appliedMarkRows(request)) {
+    const date = isoLeaveDate(row?.date || row?.register_date);
+    if (date) dates.add(date);
+  }
+  return dates;
+}
+
+function eachIsoDate(fromDate, toDate) {
+  const from = isoLeaveDate(fromDate);
+  const to = isoLeaveDate(toDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return [];
+  const out = [];
+  const cursor = new Date(`${from}T00:00:00Z`);
+  const end = new Date(`${to}T00:00:00Z`);
+  while (cursor.getTime() <= end.getTime()) {
+    out.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return out;
+}
+
+function requestCoversPlDate(request, isoDate) {
+  if (!request || !isoDate) return false;
+  const appliedDates = appliedDatesForRequest(request);
+  if (appliedDates.size) return appliedDates.has(isoDate);
+  const from = isoLeaveDate(request.from_date);
+  const to = isoLeaveDate(request.to_date);
+  return Boolean(from && to && isoDate >= from && isoDate <= to);
+}
+
+/**
+ * PL used dates for one employee.
+ * A date is listed only when the attendance register mark counts toward PL Used.
+ * Approved PL applications and leave attendance deductions label the half-day,
+ * multi-day range, and application for that counted date.
+ * Display only — does not change balances, marks, or leave records.
+ */
+export function buildPlUsedDateEntries({
+  registerRows = [],
+  approvedRequests = [],
+  attendanceMarks = [],
+  ledgerRows = [],
+  empCode,
+  year,
+  month = 0,
+} = {}) {
+  const code = normalizeAttendanceEmpCode(empCode);
+  const y = Number(year);
+  if (!code) return { entries: [], groups: [], totalDays: 0 };
+
+  const monthCap = Number(month);
+  const filterMonth = Number.isInteger(monthCap) && monthCap >= 1 && monthCap <= 12 ? monthCap : 0;
+
+  const registerByDate = new Map();
+  for (const row of registerRows || []) {
+    if (normalizeAttendanceEmpCode(row?.employee_code) !== code) continue;
+    const registerDate = isoLeaveDate(row?.register_date);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(registerDate)) continue;
+    if (Number.isFinite(y) && y >= 1900 && Number(registerDate.slice(0, 4)) !== y) continue;
+    if (filterMonth && registerMonthFromDate(registerDate) !== filterMonth) continue;
+    const days = Number(markWeightForPl(row?.mark) || 0);
+    if (!(days > 0)) continue;
+    const prev = registerByDate.get(registerDate);
+    if (!prev || days > prev.days) {
+      registerByDate.set(registerDate, {
+        registerDate,
+        mark: String(row?.mark || "").trim(),
+        days,
+        leaveRequestId: row?.leave_request_id ? String(row.leave_request_id) : "",
+      });
+    }
+  }
+
+  const linkedRequestIds = new Set(
+    [...registerByDate.values()].map((day) => day.leaveRequestId).filter(Boolean)
+  );
+  for (const mark of attendanceMarks || []) {
+    if (mark?.reverted) continue;
+    if (normalizeAttendanceEmpCode(mark?.employee_code) !== code) continue;
+    if (mark?.leave_request_id) linkedRequestIds.add(String(mark.leave_request_id));
+  }
+
+  const requestsById = new Map();
+  const plRequests = [];
+  for (const request of approvedRequests || []) {
+    if (!leaveRequestIsApproved(request)) continue;
+    const requestCode = normalizeAttendanceEmpCode(request?.employee_code);
+    const id = request?.id != null ? String(request.id) : "";
+    if (requestCode && requestCode !== code) continue;
+    if (!requestCode && (!id || !linkedRequestIds.has(id))) continue;
+    if (id) requestsById.set(id, request);
+    if (leaveTypeIsPl(request?.leave_type_code || request?.leave_type)) plRequests.push(request);
+  }
+
+  const deductionByDate = new Map();
+  for (const mark of attendanceMarks || []) {
+    if (mark?.reverted) continue;
+    if (normalizeAttendanceEmpCode(mark?.employee_code) !== code) continue;
+    const registerDate = isoLeaveDate(mark?.register_date);
+    if (!registerByDate.has(registerDate)) continue;
+    const appliedMark = String(mark?.applied_mark || "").trim();
+    const deducted = Number(markWeightForPl(appliedMark) || 0);
+    if (!(deducted > 0) && !leaveTypeIsPl(appliedMark)) continue;
+    deductionByDate.set(registerDate, {
+      leaveRequestId: mark?.leave_request_id ? String(mark.leave_request_id) : "",
+      appliedMark,
+      deductedDays: deducted > 0 ? deducted : 0,
+    });
+  }
+
+  const ledgerNetByRequest = new Map();
+  for (const row of ledgerRows || []) {
+    if (!leaveTypeIsPl(row?.leave_type_code)) continue;
+    if (normalizeAttendanceEmpCode(row?.employee_code) && normalizeAttendanceEmpCode(row.employee_code) !== code) {
+      continue;
+    }
+    if (Number.isFinite(y) && Number(row?.year) && Number(row.year) !== y) continue;
+    const requestId = row?.leave_request_id ? String(row.leave_request_id) : "";
+    if (!requestId) continue;
+    const delta = Number(row?.delta_days || 0);
+    if (!Number.isFinite(delta)) continue;
+    // Deduct rows are negative; restore rows are positive. Net consumption is the opposite sign.
+    ledgerNetByRequest.set(requestId, Number(ledgerNetByRequest.get(requestId) || 0) - delta);
+  }
+
+  const entries = [...registerByDate.values()]
+    .sort((a, b) => a.registerDate.localeCompare(b.registerDate))
+    .map((day) => {
+      const deduction = deductionByDate.get(day.registerDate) || null;
+      const linkedId = day.leaveRequestId || deduction?.leaveRequestId || "";
+      let request = linkedId ? requestsById.get(linkedId) || null : null;
+      if (request && !leaveTypeIsPl(request.leave_type_code || request.leave_type)) {
+        const applied = appliedMarkForDate(request, day.registerDate) || deduction?.appliedMark || "";
+        if (!(markWeightForPl(applied) > 0)) request = null;
+      }
+      if (!request) {
+        request =
+          plRequests.find((item) => requestCoversPlDate(item, day.registerDate)) ||
+          null;
+      }
+      const from = request ? isoLeaveDate(request.from_date) : day.registerDate;
+      const to = request ? isoLeaveDate(request.to_date) : day.registerDate;
+      const requestDays = request ? Number(request.days) : day.days;
+      const multiDay = Boolean(request && (from !== to || requestDays > 1));
+      const halfDay = day.days === 0.5;
+      const requestId = request?.id != null ? String(request.id) : linkedId;
+      return {
+        registerDate: day.registerDate,
+        mark: day.mark,
+        days: day.days,
+        halfDay,
+        multiDay,
+        applicationFrom: from || day.registerDate,
+        applicationTo: to || day.registerDate,
+        applicationDays: Number.isFinite(requestDays) ? requestDays : day.days,
+        requestId: requestId || "",
+        deductionMark: deduction?.appliedMark || day.mark,
+        deductionDays: deduction?.deductedDays > 0 ? deduction.deductedDays : day.days,
+        requestNetDeducted: requestId ? Number(ledgerNetByRequest.get(requestId) || 0) : 0,
+      };
+    });
+
+  const totalDays = entries.reduce((sum, entry) => sum + Number(entry.days || 0), 0);
+  return {
+    entries,
+    groups: groupPlUsedDateEntries(entries),
+    totalDays: Math.round(totalDays * 100) / 100,
+  };
+}
+
+/** Group counted PL dates by application so multi-day leave shows as one range. */
+export function groupPlUsedDateEntries(entries) {
+  const groups = [];
+  const indexByKey = new Map();
+  for (const entry of entries || []) {
+    const key = entry.requestId
+      ? `req:${entry.requestId}`
+      : `day:${entry.registerDate}`;
+    let group = indexByKey.get(key);
+    if (!group) {
+      group = {
+        key,
+        requestId: entry.requestId || "",
+        applicationFrom: entry.applicationFrom || entry.registerDate,
+        applicationTo: entry.applicationTo || entry.registerDate,
+        multiDay: Boolean(entry.multiDay),
+        halfDay: false,
+        totalDays: 0,
+        dates: [],
+      };
+      indexByKey.set(key, group);
+      groups.push(group);
+    }
+    group.dates.push(entry);
+    group.totalDays = Math.round((group.totalDays + Number(entry.days || 0)) * 100) / 100;
+    if (entry.applicationFrom && entry.applicationFrom < group.applicationFrom) {
+      group.applicationFrom = entry.applicationFrom;
+    }
+    if (entry.applicationTo && entry.applicationTo > group.applicationTo) {
+      group.applicationTo = entry.applicationTo;
+    }
+    group.multiDay = group.multiDay || Boolean(entry.multiDay) || group.dates.length > 1;
+  }
+  for (const group of groups) {
+    group.dates.sort((a, b) => String(a.registerDate).localeCompare(String(b.registerDate)));
+    group.halfDay = group.dates.length === 1 && Number(group.dates[0]?.days) === 0.5;
+  }
+
+  const linked = groups.filter((group) => group.requestId);
+  const unlinkedDates = groups
+    .filter((group) => !group.requestId)
+    .flatMap((group) => group.dates)
+    .sort((a, b) => String(a.registerDate).localeCompare(String(b.registerDate)));
+  const ranged = [];
+  for (const entry of unlinkedDates) {
+    const prev = ranged[ranged.length - 1];
+    const prevDate = prev?.dates?.[prev.dates.length - 1]?.registerDate;
+    if (prev && prevDate && nextIsoDate(prevDate) === entry.registerDate) {
+      prev.dates.push(entry);
+      prev.applicationTo = entry.registerDate;
+      prev.totalDays = Math.round((prev.totalDays + Number(entry.days || 0)) * 100) / 100;
+      prev.multiDay = true;
+      prev.halfDay = false;
+      continue;
+    }
+    ranged.push({
+      key: `range:${entry.registerDate}`,
+      requestId: "",
+      applicationFrom: entry.registerDate,
+      applicationTo: entry.registerDate,
+      multiDay: false,
+      halfDay: Number(entry.days) === 0.5,
+      totalDays: Number(entry.days || 0),
+      dates: [entry],
+    });
+  }
+
+  return [...linked, ...ranged].sort((a, b) =>
+    String(a.dates[0]?.registerDate || "").localeCompare(String(b.dates[0]?.registerDate || ""))
+  );
+}
+
+function nextIsoDate(isoDate) {
+  const dates = eachIsoDate(isoDate, isoDate);
+  if (!dates.length) return "";
+  const cursor = new Date(`${isoDate}T00:00:00Z`);
+  cursor.setUTCDate(cursor.getUTCDate() + 1);
+  return cursor.toISOString().slice(0, 10);
+}
+
+async function fetchRowsByEmployeeVariants(queryFactory, variants) {
+  const { data, error } = await queryFactory(variants);
+  if (error) throw error;
+  return data || [];
+}
+
+/**
+ * Read PL used dates for one employee from the register, approved PL applications,
+ * and leave attendance deductions. Does not write leave data.
+ */
+export async function fetchPlUsedDatesForEmployee(
+  supabaseClient,
+  { year, empCode, month = 0 } = {}
+) {
+  const y = Number(year);
+  const code = normalizeAttendanceEmpCode(empCode);
+  const empty = { entries: [], groups: [], totalDays: 0 };
+  if (!supabaseClient || !code || !Number.isFinite(y) || y < 1900) return empty;
+
+  const variants = attendanceEmpCodeLookupVariants(code);
+  const fromDate = `${y}-01-01`;
+  const toDate = `${y}-12-31`;
+
+  const registerRows = await fetchRowsByEmployeeVariants(
+    (codes) =>
+      supabaseClient
+        .from(ATTENDANCE_REGISTER_TABLE)
+        .select("employee_code,register_date,mark,leave_request_id")
+        .in("employee_code", codes)
+        .gte("register_date", fromDate)
+        .lte("register_date", toDate),
+    variants
+  );
+
+  let normalizedRegister = (registerRows || []).map((row) => ({
+    ...row,
+    employee_code: code,
+    register_date: isoLeaveDate(row.register_date),
+  }));
+  if (code === "8140") {
+    normalizedRegister = await adjustRegisterRowsForEmployee8140PlUsage(
+      supabaseClient,
+      normalizedRegister,
+      y
+    );
+  }
+
+  let approvedRequests = [];
+  let attendanceMarks = [];
+  let ledgerRows = [];
+  try {
+    const [requestRes, markRes, ledgerRes] = await Promise.all([
+      supabaseClient
+        .schema("indus_one")
+        .from("admin_leave_requests")
+        .select(
+          "id, employee_code, leave_type_code, from_date, to_date, days, status, overall_status, paid_leave_days, lwp_days, applied_day_marks"
+        )
+        .in("employee_code", variants)
+        .lte("from_date", toDate)
+        .gte("to_date", fromDate),
+      supabaseClient
+        .schema("indus_one")
+        .from("admin_leave_attendance_marks")
+        .select("leave_request_id, employee_code, register_date, applied_mark, reverted")
+        .in("employee_code", variants)
+        .gte("register_date", fromDate)
+        .lte("register_date", toDate),
+      supabaseClient
+        .schema("indus_one")
+        .from("admin_leave_balance_ledger")
+        .select("leave_request_id, employee_code, year, leave_type_code, delta_days, entry_type")
+        .in("employee_code", variants)
+        .eq("year", y)
+        .eq("leave_type_code", "PL"),
+    ]);
+    if (!requestRes.error) approvedRequests = requestRes.data || [];
+    if (!markRes.error) attendanceMarks = markRes.data || [];
+    if (!ledgerRes.error) ledgerRows = ledgerRes.data || [];
+
+    const linkedIds = [
+      ...new Set(
+        [
+          ...normalizedRegister.map((row) => row.leave_request_id),
+          ...attendanceMarks.map((row) => row.leave_request_id),
+        ]
+          .filter(Boolean)
+          .map((id) => String(id))
+      ),
+    ];
+
+    if (requestRes.error || approvedRequests.length === 0) {
+      try {
+        const { fetchApiWithAuth } = await import("./apiBase");
+        const rangeQuery = `from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}`;
+        const result = await fetchApiWithAuth(`/api/admin/leave-requests?${rangeQuery}`);
+        const apiRows = [...(result?.data?.adminRows || []), ...(result?.data?.lmsRows || [])];
+        if (result?.ok && apiRows.length) {
+          const linked = new Set(linkedIds);
+          approvedRequests = apiRows.filter((row) => {
+            const rowCode = normalizeAttendanceEmpCode(row?.employee_code);
+            if (rowCode === code) return true;
+            return Boolean(row?.id && linked.has(String(row.id)));
+          });
+        }
+      } catch (apiErr) {
+        console.warn("PL used-date leave applications unavailable:", apiErr?.message || apiErr);
+      }
+    }
+
+    const missingLinkedIds = linkedIds.filter(
+      (id) => !approvedRequests.some((req) => String(req.id) === id)
+    );
+
+    if (missingLinkedIds.length) {
+      const linkedRes = await supabaseClient
+        .schema("indus_one")
+        .from("admin_leave_requests")
+        .select(
+          "id, employee_code, leave_type_code, from_date, to_date, days, status, overall_status, paid_leave_days, lwp_days, applied_day_marks"
+        )
+        .in("id", missingLinkedIds);
+      if (!linkedRes.error) approvedRequests = approvedRequests.concat(linkedRes.data || []);
+    }
+  } catch (err) {
+    console.warn("PL used-date application details unavailable:", err?.message || err);
+  }
+
+  return buildPlUsedDateEntries({
+    registerRows: normalizedRegister,
+    approvedRequests,
+    attendanceMarks: (attendanceMarks || []).map((row) => ({ ...row, employee_code: code })),
+    ledgerRows: (ledgerRows || []).map((row) => ({ ...row, employee_code: code })),
+    empCode: code,
+    year: y,
+    month,
+  });
+}
+
 function hasUsedLeaveWeight(weights) {
   return Object.values(weights || {}).some((n) => Number(n) > 0);
 }
@@ -503,6 +932,22 @@ export async function fetchLeaveUsageBreakdownFromDailyRegister(supabase, year) 
   return {
     yearTotals: buildUsedLeaveTotalsByEmployee(registerRows),
     byEmpMonth: buildUsedLeaveTotalsByEmployeeAndMonth(registerRows),
+  };
+}
+
+/**
+ * Leave Management used totals. Employee 8140 multi-day PL days with a punch
+ * are counted from the punch mark, so that PL day is not used.
+ * Display only — stored balances and other employees stay unchanged.
+ */
+export async function fetchLeaveUsageBreakdownForLeaveManagement(supabase, year) {
+  const y = Number(year);
+  if (!Number.isFinite(y) || y < 1900) return { yearTotals: {}, byEmpMonth: {} };
+  const registerRows = await fetchRegisterMarksForYear(supabase, y);
+  const usageRows = await adjustRegisterRowsForEmployee8140PlUsage(supabase, registerRows, y);
+  return {
+    yearTotals: buildUsedLeaveTotalsByEmployee(usageRows),
+    byEmpMonth: buildUsedLeaveTotalsByEmployeeAndMonth(usageRows),
   };
 }
 
