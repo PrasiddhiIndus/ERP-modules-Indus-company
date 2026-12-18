@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   canWriteEnquiryDatesOnCreate,
   isAssignedToAny,
+  isEnquiryAdmin,
   isEnquiryApprover,
   namesForUser,
 } from '../src/pages/projects/enquiry/enquiryRoles.js';
@@ -13,6 +14,15 @@ describe('Enquiry approver roles', () => {
     }
     for (const role of ['executive', '', null, 'unknown']) {
       expect(isEnquiryApprover({ role })).toBe(false);
+    }
+  });
+
+  it('only admins may save Regret without sending it to the mapped L1', () => {
+    for (const role of ['admin', 'hod', 'super_admin', 'super_admin_pro']) {
+      expect(isEnquiryAdmin({ role })).toBe(true);
+    }
+    for (const role of ['manager', 'executive', '', null, 'unknown']) {
+      expect(isEnquiryAdmin({ role })).toBe(false);
     }
   });
 

@@ -8,13 +8,14 @@ import {
   projectsErrorMsg,
   projectsTable,
 } from '../../../services/projectsApi';
-import { peLabel, SECTION_LABELS, todayIsoDate } from './enquiryConstants';
+import { peInput, peLabel, SECTION_LABELS, todayIsoDate } from './enquiryConstants';
 import { useEnquiryFieldDefinitions } from './useEnquiryFieldDefinitions';
 import { useProjectsEnquiryDropdowns } from './useProjectsEnquiryDropdowns';
 import EnquiryFieldInput from './EnquiryFieldInput';
 import {
   calculatedTargetDate,
   isManualTargetDateOverride,
+  isRegretStatus,
   orderAssignmentFields,
   TARGET_BASIS_KEY,
   TARGET_WORKING_DAYS,
@@ -25,9 +26,12 @@ import {
   enquiryPrimaryActionLabel,
   enquiryPrimaryActionSendsForL1,
   needsLateCompletionL1,
+  REGRET_REASON_KEY,
+  regretReasonMissing,
+  regretReasonValue,
   requestEnquiryEdit,
 } from './enquiryEditApi';
-import { canWriteEnquiryDatesOnCreate } from './enquiryRoles';
+import { canWriteEnquiryDatesOnCreate, isEnquiryAdmin } from './enquiryRoles';
 import {
   clearAllDrafts,
   clearLocalDraft,
@@ -79,6 +83,7 @@ export default function EnquiryEntry({ onSaved, onClose }) {
   const { user, userProfile } = useAuth();
   const userId = user?.id || null;
   const canApproveDates = canWriteEnquiryDatesOnCreate(userProfile);
+  const canSaveRegretDirectly = isEnquiryAdmin(userProfile);
   const {
     fields,
     entryFields,
@@ -104,15 +109,17 @@ export default function EnquiryEntry({ onSaved, onClose }) {
    * Managers submit directly.
    */
   const addSaveMode = useMemo(() => {
+    if (isRegretStatus(form.current_status)) return canSaveRegretDirectly ? 'direct' : 'regret';
     if (canApproveDates) return 'direct';
     if (isManualTargetDateOverride(form)) return 'l1';
     if (needsLateCompletionL1(form)) return 'l1';
     return 'direct';
-  }, [canApproveDates, form]);
-  const addSendsForL1 = enquiryPrimaryActionSendsForL1(addSaveMode, canApproveDates);
+  }, [canApproveDates, canSaveRegretDirectly, form]);
+  const addCanApproveDirectly = addSaveMode === 'regret' ? canSaveRegretDirectly : canApproveDates;
+  const addSendsForL1 = enquiryPrimaryActionSendsForL1(addSaveMode, addCanApproveDirectly);
   const addPrimaryLabel = enquiryPrimaryActionLabel(addSaveMode, {
     saving: submitting,
-    canApprove: canApproveDates,
+    canApprove: addCanApproveDirectly,
   });
   const addTargetOverrideL1 = !canApproveDates && isManualTargetDateOverride(form);
 
@@ -125,7 +132,10 @@ export default function EnquiryEntry({ onSaved, onClose }) {
   formRef.current = form;
 
   const buildEmptyForm = useCallback(
-    () => withAutoTargetDate(buildEmptyFormFromFields(entryFields, { receiptDateDefault: todayIsoDate() })),
+    () => ({
+      ...withAutoTargetDate(buildEmptyFormFromFields(entryFields, { receiptDateDefault: todayIsoDate() })),
+      [REGRET_REASON_KEY]: '',
+    }),
     [entryFields]
   );
 
@@ -311,24 +321,39 @@ export default function EnquiryEntry({ onSaved, onClose }) {
         return;
       }
     }
+    if (regretReasonMissing(form)) {
+      setMessage({ type: 'error', text: 'Reason is required when Current Status is Regret.' });
+      return;
+    }
 
     setSubmitting(true);
     try {
       let data = buildEnquiryDataPayload(form, entryFields);
       data = applyEnquiryDefaults(data, fields);
       // Completed Date is Edit-only; Add has no Completed Date.
-      data = { ...data, completed_on: null };
+      data = {
+        ...data,
+        completed_on: null,
+        [REGRET_REASON_KEY]: isRegretStatus(data.current_status) ? regretReasonValue(form) || null : null,
+      };
 
       const autoTarget = data[TARGET_BASIS_KEY] ? calculatedTargetDate(data[TARGET_BASIS_KEY]) || null : null;
       if (!data.target_date && autoTarget) data.target_date = autoTarget;
 
       const proposedData = { ...data };
       const needsTargetOverrideL1 = !canApproveDates && isManualTargetDateOverride(proposedData);
+      const needsRegretL1 = !canSaveRegretDirectly && isRegretStatus(proposedData.current_status);
+      const needsCreateL1 = needsTargetOverrideL1 || needsRegretL1;
+      const defaultStatus =
+        fields.find((f) => f.field_key === 'current_status')?.default_value || 'Not Started';
 
-      // Live row keeps the auto Target Date; manual override waits for L1.
-      const insertData = needsTargetOverrideL1
-        ? { ...data, target_date: autoTarget || null }
-        : data;
+      // Live row keeps defaults until L1 approves Target Date override or Regret.
+      const insertData = {
+        ...data,
+        target_date: needsTargetOverrideL1 ? autoTarget || null : data.target_date,
+        current_status: needsRegretL1 ? defaultStatus : data.current_status,
+        [REGRET_REASON_KEY]: needsRegretL1 ? null : data[REGRET_REASON_KEY],
+      };
 
       const { data: saved, error } = await projectsTable('enquiries')
         .insert({ data: insertData })
@@ -336,15 +361,15 @@ export default function EnquiryEntry({ onSaved, onClose }) {
         .single();
       if (error) throw error;
 
-      if (needsTargetOverrideL1 && saved?.id) {
+      if (needsCreateL1 && saved?.id) {
         try {
-          await requestEnquiryEdit(saved.id, proposedData, null);
+          await requestEnquiryEdit(saved.id, proposedData, regretReasonValue(proposedData) || null);
         } catch (reqErr) {
           await clearAllDrafts(userId);
           resetToBlank();
           setMessage({
             type: 'error',
-            text: `Enquiry #${saved.serial_number} was saved, but the Target Date change could not be sent for L1 approval: ${editErrorMessage(reqErr, projectsErrorMsg(reqErr, 'Send Target Date for approval'))}`,
+            text: `Enquiry #${saved.serial_number} was saved, but the change could not be sent for L1 approval: ${editErrorMessage(reqErr, projectsErrorMsg(reqErr, 'Send for approval'))}`,
           });
           if (onSaved) onSaved(saved);
           return;
@@ -357,11 +382,13 @@ export default function EnquiryEntry({ onSaved, onClose }) {
 
       if (onSaved) {
         onSaved(
-          needsTargetOverrideL1
+          needsCreateL1
             ? {
                 ...saved,
                 datesPendingL1: true,
-                notice: `Enquiry #${saved.serial_number} saved. Target Date change sent for L1 approval — the live enquiry keeps the auto date until approved.`,
+                notice: needsRegretL1
+                  ? `Enquiry #${saved.serial_number} saved. Regret sent for L1 approval — the live enquiry keeps the current status until approved.`
+                  : `Enquiry #${saved.serial_number} saved. Target Date change sent for L1 approval — the live enquiry keeps the auto date until approved.`,
               }
             : saved
         );
@@ -369,8 +396,10 @@ export default function EnquiryEntry({ onSaved, onClose }) {
       }
       setMessage({
         type: 'success',
-        text: needsTargetOverrideL1
-          ? `Enquiry #${saved.serial_number} saved. Target Date change sent for L1 approval.`
+        text: needsCreateL1
+          ? needsRegretL1
+            ? `Enquiry #${saved.serial_number} saved. Regret sent for L1 approval.`
+            : `Enquiry #${saved.serial_number} saved. Target Date change sent for L1 approval.`
           : 'Enquiry saved successfully.',
       });
     } catch (err) {
@@ -433,7 +462,9 @@ export default function EnquiryEntry({ onSaved, onClose }) {
               disabled={submitting || loading || fieldsLoading}
               title={
                 addSendsForL1
-                  ? addTargetOverrideL1
+                  ? isRegretStatus(form.current_status)
+                    ? 'Regret will be sent to your L1 manager — live enquiry keeps the current status until approved'
+                    : addTargetOverrideL1
                     ? 'Changed Target Date will be sent to your L1 manager — live enquiry keeps the auto date until approved'
                     : 'Completed Date is after Target Date — sent to your L1 manager for approval'
                   : undefined
@@ -555,9 +586,29 @@ export default function EnquiryEntry({ onSaved, onClose }) {
                   );
                 })}
 
+                {isRegretStatus(form.current_status) && (
+                  <label className="block md:col-span-2 xl:col-span-3">
+                    <span className={peLabel}>
+                      Reason
+                      <span className="text-red-500 ml-0.5">*</span>
+                    </span>
+                    <textarea
+                      rows={3}
+                      className={peInput}
+                      value={form[REGRET_REASON_KEY] || ''}
+                      onChange={(e) => setField(REGRET_REASON_KEY, e.target.value)}
+                      disabled={loading}
+                      required
+                    />
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Required for Regret. Non-managers send this with the L1 approval request.
+                    </p>
+                  </label>
+                )}
+
                 <p className="text-xs text-slate-400 flex items-center gap-1.5">
                   <ClipboardList className="h-3.5 w-3.5" />
-                  Fields not on this form start with their default values (e.g. Current Status).
+                  Fields not on this form start with their default values. Reason is required when Current Status is Regret.
                 </p>
               </div>
             )}

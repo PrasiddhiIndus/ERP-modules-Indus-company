@@ -17,10 +17,8 @@ import {
   fetchActiveEmployeesForRegister,
   fetchApprovedLeaveMarksForMonth,
   fetchApprovedWfhMarksForMonth,
-  fetchInactiveEmployeesWithDateOfLeavingForRegister,
   fetchRegisterMarkRowsInRange,
   formatAttendanceSupabaseError,
-  isInactiveEmployeeRelevantForRegisterMonth,
   isRegisterLwpMark,
   isoMonthToday,
   mergeApprovedLeaveAndWfhIntoManualMarks,
@@ -206,7 +204,6 @@ export function EmployeeLwpApprovalsInbox() {
     try {
       const [
         activeEmps,
-        inactiveEmps,
         registerRows,
         approvedLeaveMarks,
         approvedWfhMarks,
@@ -215,7 +212,6 @@ export function EmployeeLwpApprovalsInbox() {
         leaveBalanceRows,
       ] = await Promise.all([
         fetchActiveEmployeesForRegister(supabase),
-        fetchInactiveEmployeesWithDateOfLeavingForRegister(supabase),
         fetchRegisterMarkRowsInRange(supabase, {
           fromDate: monthMeta.fromDate,
           toDate: monthMeta.toDate,
@@ -231,6 +227,7 @@ export function EmployeeLwpApprovalsInbox() {
           page: 1,
           pageSize: 5000,
           forceRefresh: true,
+          activeEmployeesOnly: true,
         }).catch((err) => {
           console.warn("LWP leave inbox load failed:", err?.message || err);
           return { rows: [] };
@@ -298,10 +295,7 @@ export function EmployeeLwpApprovalsInbox() {
         }
       }
 
-      const inactiveForMonth = (inactiveEmps || []).filter((e) =>
-        isInactiveEmployeeRelevantForRegisterMonth(e.dateOfLeaving, monthMeta.fromDate, monthMeta.toDate)
-      );
-      const employees = [...(activeEmps || []), ...inactiveForMonth];
+      const employees = activeEmps || [];
       const masterCodeMap = buildMasterRegisterCodeMap(employees);
 
       const empByCode = new Map();
@@ -343,6 +337,7 @@ export function EmployeeLwpApprovalsInbox() {
           resolveRegisterGridEmpCode(rawCode, masterCodeMap) || normalizeAttendanceEmpCode(rawCode);
         if (!code) continue;
         const emp = empByCode.get(code) || empByCode.get(normalizeAttendanceEmpCode(rawCode));
+        if (!emp) continue;
         const displayCode = emp?.empCode || emp?.registerEmpCode || code;
         // Only people with remaining SL / CL / PL / C-off.
         if (

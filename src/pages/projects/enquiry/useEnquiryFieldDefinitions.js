@@ -32,17 +32,22 @@ export function useEnquiryFieldDefinitions() {
     fetchFields();
   }, [fetchFields]);
 
-  // Completed Date is Edit-only — never show it on Add Enquiry.
+  // Completed Date is Edit-only. Current Status is on Add so Regret can be chosen there.
+  // Reason is entered only when status is Regret, and it is not a register column.
   const entryFields = useMemo(
     () =>
       fields.filter(
-        (f) => f.show_in_entry && f.field_key !== 'serial_number' && f.field_key !== 'completed_on'
+        (f) =>
+          f.field_key !== 'serial_number' &&
+          f.field_key !== 'completed_on' &&
+          f.field_key !== 'regret_reason' &&
+          (f.show_in_entry || f.field_key === 'current_status')
       ),
     [fields]
   );
 
   const databaseFields = useMemo(
-    () => fields.filter((f) => f.show_in_database),
+    () => fields.filter((f) => f.show_in_database && f.field_key !== 'regret_reason'),
     [fields]
   );
 

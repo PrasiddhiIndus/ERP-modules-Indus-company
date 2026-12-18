@@ -13,6 +13,10 @@ import {
   normalizeDbDate,
 } from "./attendanceDaily";
 import { fetchEmployeeKeysMatchingDepartments } from "./employeeMasterDepartments";
+import {
+  fetchActiveEmployeeRequestKeys,
+  filterRequestsToActiveEmployees,
+} from "./activeEmployeeRequestFilter";
 import { fetchNationalPublicHolidayDatesInRange } from "./nationalPublicHolidays";
 import {
   computeWfhAppliedDays as computeWfhAppliedDaysShared,
@@ -382,8 +386,12 @@ async function loadWfhInboxSourceRowsUncached() {
   return { rows: res.data || [], source: "supabase" };
 }
 
-export async function fetchWfhStatusCounts({ forceRefresh = false } = {}) {
-  const { rows } = await loadWfhInboxSourceRows({ force: forceRefresh });
+export async function fetchWfhStatusCounts({ forceRefresh = false, activeEmployeesOnly = false } = {}) {
+  let { rows } = await loadWfhInboxSourceRows({ force: forceRefresh });
+  if (activeEmployeesOnly) {
+    const activeKeys = await fetchActiveEmployeeRequestKeys();
+    rows = filterRequestsToActiveEmployees(rows, activeKeys);
+  }
   const counts = {
     pending: 0,
     approved: 0,
@@ -412,9 +420,14 @@ export async function fetchWfhRequests(opts = {}) {
     page = 1,
     pageSize = PAGE_SIZE_DEFAULT,
     forceRefresh = false,
+    activeEmployeesOnly = false,
   } = opts;
 
   let merged = [...((await loadWfhInboxSourceRows({ force: forceRefresh })).rows || [])];
+  if (activeEmployeesOnly) {
+    const activeKeys = await fetchActiveEmployeeRequestKeys();
+    merged = filterRequestsToActiveEmployees(merged, activeKeys);
+  }
 
   const needle = empSearch.trim();
   if (needle) {

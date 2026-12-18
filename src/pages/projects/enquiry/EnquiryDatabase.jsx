@@ -34,16 +34,22 @@ import {
   POST_SAVE_EDITABLE_KEYS,
   applyEnquiryCompleted,
   applyEnquiryProgress,
+  applyCompletedDateRule,
+  enquiryHasPriorCompletion,
   diffEnquiryFields,
   editErrorMessage,
   enquiryEditSaveMode,
+  syncCompletedDateForStatus,
   enquiryPrimaryActionLabel,
   enquiryPrimaryActionSendsForL1,
   listPendingEditRequests,
+  REGRET_REASON_FIELD,
+  REGRET_REASON_KEY,
+  regretReasonMissing,
   requestEnquiryEdit,
   withCompletedStatusForDirectApply,
 } from './enquiryEditApi';
-import { isEnquiryApprover } from './enquiryRoles';
+import { isEnquiryAdmin, isEnquiryApprover } from './enquiryRoles';
 import { loadLocalDraft, readFormOpenFlag, setFormOpenFlag } from './enquiryDraftStore';
 import { isProjectsEnquiryViewOnly } from '../../../config/roles';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -60,7 +66,6 @@ import {
   isOrderLostStatus,
   isRegretStatus,
   startOfToday,
-  todayIso,
 } from './enquiryDeadlines';
 import { confirmDialog } from "../../../lib/dialog";
 
@@ -96,6 +101,7 @@ export default function EnquiryDatabase() {
   );
   const [savedNotice, setSavedNotice] = useState('');
   const canApproveEdits = isEnquiryApprover(userProfile);
+  const canSaveRegretDirectly = isEnquiryAdmin(userProfile);
   // View-only access (User Management): read records; L1 keeps Approve / Reject on requests.
   const viewOnly = isProjectsEnquiryViewOnly(userProfile);
   const canDeleteDirectly = canApproveEdits;
@@ -114,6 +120,8 @@ export default function EnquiryDatabase() {
   const [sortConfig, setSortConfig] = useState({ key: 'serial_number', dir: 'desc' });
   const [editingId, setEditingId] = useState(null);
   const [editDraft, setEditDraft] = useState(null);
+  const [previouslyCompleted, setPreviouslyCompleted] = useState(false);
+  const [reopenedInEdit, setReopenedInEdit] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -123,6 +131,7 @@ export default function EnquiryDatabase() {
     [databaseFields]
   );
   const postSaveEditable = useMemo(() => new Set(POST_SAVE_EDITABLE_KEYS), []);
+  const diffFields = useMemo(() => [...databaseFields, REGRET_REASON_FIELD], [databaseFields]);
   const hasTargetColumn = useMemo(
     () => databaseFields.some((f) => f.field_key === 'target_date'),
     [databaseFields]
@@ -168,6 +177,14 @@ export default function EnquiryDatabase() {
     return map;
   }, [editRequests]);
   const serialById = useMemo(() => new Map(rows.map((r) => [r.id, r.serial_number])), [rows]);
+  const rowsById = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+  const deletionApprovals = useMemo(
+    () =>
+      deletionRequests.filter(
+        (req) => canSaveRegretDirectly || String(req.requested_by || '') !== String(userId || '')
+      ),
+    [deletionRequests, canSaveRegretDirectly, userId]
+  );
 
   useEffect(() => {
     if (location.state?.openAddEnquiry) setAddOpen(true);
@@ -299,8 +316,20 @@ export default function EnquiryDatabase() {
     }
     setEditingId(row.id);
     setEditDraft(flat);
+    setPreviouslyCompleted(
+      isCompletedStatus(flat.current_status) || Boolean(String(flat.completed_on || '').trim())
+    );
+    setReopenedInEdit(false);
+    enquiryHasPriorCompletion(row.id, row.data || flat).then((prior) => {
+      setPreviouslyCompleted(Boolean(prior));
+    });
   };
-  const cancelEdit = () => { setEditingId(null); setEditDraft(null); };
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditDraft(null);
+    setPreviouslyCompleted(false);
+    setReopenedInEdit(false);
+  };
 
   const saveEdit = async () => {
     if (!editDraft?.id) return;
@@ -308,25 +337,29 @@ export default function EnquiryDatabase() {
     setError('');
     try {
       const original = rows.find((r) => r.id === editDraft.id);
-      const { data } = packEnquiryUpdate(editDraft, databaseFields);
+      const packed = packEnquiryUpdate(editDraft, databaseFields);
+      const data = applyCompletedDateRule(packed.data, original?.data || {}, { reopened: reopenedInEdit });
       const lockedAssignedOn = getEnquiryFieldValue(original, TARGET_BASIS_KEY);
       if (lockedAssignedOn) data[TARGET_BASIS_KEY] = lockedAssignedOn;
       const lockedReceipt = getEnquiryFieldValue(original, RECEIPT_DATE_KEY);
       if (lockedReceipt) data[RECEIPT_DATE_KEY] = lockedReceipt;
-      // Only Completed auto-fills Completed Date. Regret / Order Lost must not —
-      // a filled date would mis-route Order Lost into apply_enquiry_completed.
-      if (isCompletedStatus(data.current_status) && !data.completed_on) {
-        data.completed_on = todayIso();
-      }
 
-      const changes = diffEnquiryFields(original?.data || {}, data, databaseFields);
+      if (regretReasonMissing(data)) {
+        setError('Reason is required when Current Status is Regret.');
+        return;
+      }
+      const changes = diffEnquiryFields(original?.data || {}, data, diffFields);
       if (!changes.length) {
         setSavedNotice('No changes to save.');
         cancelEdit();
         return;
       }
 
-      if (canApproveEdits) {
+      const regretNeedsL1 =
+        isRegretStatus(data.current_status) &&
+        !isRegretStatus(original?.data?.current_status) &&
+        !canSaveRegretDirectly;
+      if (canApproveEdits && !regretNeedsL1) {
         const { error: e } = await projectsTable('enquiries').update({ data }).eq('id', editDraft.id);
         if (e) throw e;
         setSavedNotice(
@@ -343,7 +376,7 @@ export default function EnquiryDatabase() {
 
       // Non-managers: status/remarks on open enquiries apply now.
       // Any Target Date / Completed Date change, Regret, Order Lost → L1 (live row unchanged).
-      const mode = enquiryEditSaveMode(changes, data);
+      const mode = enquiryEditSaveMode(changes, data, { previouslyCompleted, reopened: reopenedInEdit });
       if (mode === 'progress') {
         await applyEnquiryProgress(editDraft.id, data);
         setSavedNotice(`Enquiry #${editDraft.serial_number} updated.`);
@@ -361,15 +394,21 @@ export default function EnquiryDatabase() {
         return;
       }
 
-      await requestEnquiryEdit(editDraft.id, data, null);
+      await requestEnquiryEdit(
+        editDraft.id,
+        data,
+        isRegretStatus(data.current_status) ? String(data[REGRET_REASON_KEY] || '').trim() || null : null
+      );
       setSavedNotice(
         mode === 'regret' || isRegretStatus(data.current_status)
           ? `Regret for enquiry #${editDraft.serial_number} sent for L1 approval.`
           : isOrderLostStatus(data.current_status)
             ? `Order Lost for enquiry #${editDraft.serial_number} sent for L1 approval.`
-            : mode === 'l1'
-              ? `Date changes for enquiry #${editDraft.serial_number} sent for L1 approval. Existing values stay until approved.`
-              : `Changes to enquiry #${editDraft.serial_number} sent for L1 approval.`
+            : reopenedInEdit
+              ? `Status change for enquiry #${editDraft.serial_number} sent for L1 approval. Existing values stay until approved.`
+              : mode === 'l1'
+                ? `Date changes for enquiry #${editDraft.serial_number} sent for L1 approval. Existing values stay until approved.`
+                : `Changes to enquiry #${editDraft.serial_number} sent for L1 approval.`
       );
       await fetchEditRequests();
       cancelEdit();
@@ -402,7 +441,7 @@ export default function EnquiryDatabase() {
     setDeleteBusy(true);
     try {
       await requestEnquiryDeletion(deleteAsk.id, deleteReason.trim());
-      setSavedNotice(`Deletion of enquiry #${deleteAsk.serial_number} sent to your manager for approval.`);
+      setSavedNotice(`Deletion of enquiry #${deleteAsk.serial_number} sent to your L1 manager for approval.`);
       setDeleteAsk(null);
       await fetchDeletionRequests();
     } catch (err) {
@@ -439,21 +478,28 @@ export default function EnquiryDatabase() {
   const savedReceiptDate = editingRow ? getEnquiryFieldValue(editingRow, RECEIPT_DATE_KEY) : '';
   /** How a non-manager save will be treated for the current draft. */
   const draftSaveMode = useMemo(() => {
-    if (!editDraft || !editingRow || canApproveEdits) return 'direct';
-    const { data } = packEnquiryUpdate(editDraft, databaseFields);
+    if (!editDraft || !editingRow) return 'direct';
+    const regretNeedsL1 =
+      isRegretStatus(editDraft.current_status) &&
+      !isRegretStatus(getEnquiryFieldValue(editingRow, 'current_status')) &&
+      !canSaveRegretDirectly;
+    if (canApproveEdits && !regretNeedsL1) return 'direct';
+    const packed = packEnquiryUpdate(editDraft, databaseFields);
+    const data = applyCompletedDateRule(packed.data, editingRow.data || {}, { reopened: reopenedInEdit });
     const lockedAssignedOn = getEnquiryFieldValue(editingRow, TARGET_BASIS_KEY);
     if (lockedAssignedOn) data[TARGET_BASIS_KEY] = lockedAssignedOn;
     const lockedReceipt = getEnquiryFieldValue(editingRow, RECEIPT_DATE_KEY);
     if (lockedReceipt) data[RECEIPT_DATE_KEY] = lockedReceipt;
-    if (isCompletedStatus(data.current_status) && !data.completed_on) data.completed_on = todayIso();
-    const changes = diffEnquiryFields(editingRow.data || {}, data, databaseFields);
-    return enquiryEditSaveMode(changes, data);
-  }, [editDraft, editingRow, databaseFields, canApproveEdits]);
+    const changes = diffEnquiryFields(editingRow.data || {}, data, diffFields);
+    return enquiryEditSaveMode(changes, data, { previouslyCompleted, reopened: reopenedInEdit });
+  }, [editDraft, editingRow, databaseFields, diffFields, canApproveEdits, canSaveRegretDirectly, previouslyCompleted, reopenedInEdit]);
 
-  const editSendsForL1 = enquiryPrimaryActionSendsForL1(draftSaveMode, canApproveEdits);
+  const editCanApproveDirectly =
+    draftSaveMode === 'regret' ? canSaveRegretDirectly : canApproveEdits;
+  const editSendsForL1 = enquiryPrimaryActionSendsForL1(draftSaveMode, editCanApproveDirectly);
   const editPrimaryLabel = enquiryPrimaryActionLabel(draftSaveMode, {
     saving,
-    canApprove: canApproveEdits,
+    canApprove: editCanApproveDirectly,
   });
 
   const showEditRequests = canApproveEdits || editRequests.length > 0;
@@ -482,10 +528,11 @@ export default function EnquiryDatabase() {
         />
       )}
 
-      {canDeleteDirectly && (
+      {deletionApprovals.length > 0 && (
         <EnquiryDeletionRequests
-          requests={deletionRequests}
+          requests={deletionApprovals}
           serialById={serialById}
+          rowsById={rowsById}
           onDecided={handleDeletionDecided}
         />
       )}
@@ -517,7 +564,7 @@ export default function EnquiryDatabase() {
         }
       >
         <p className="mb-3 text-gray-700">
-          Your manager must approve before this enquiry is deleted. It stays in the list until then.
+          Your L1 manager must approve before this enquiry is deleted. It stays in the list until then.
         </p>
         <label className="block">
           <span className="mb-1 block text-xs font-semibold text-gray-600">Reason (optional)</span>
@@ -691,16 +738,18 @@ export default function EnquiryDatabase() {
           <div className="flex items-center justify-between mb-3">
             <div>
               <h3 className="text-sm font-semibold text-gray-900">Editing serial #{editDraft.serial_number}</h3>
-              {!canApproveEdits && draftSaveMode !== 'none' && (
+              {draftSaveMode !== 'none' && draftSaveMode !== 'direct' && (
                 <p className="mt-0.5 text-[11px] text-amber-800">
                   {draftSaveMode === 'progress'
                     ? 'Not Started and Work in Progress (status and remarks) save immediately. Target Date and Completed Date changes need L1 approval.'
-                    : draftSaveMode === 'completed'
-                      ? 'Completed status without date changes submits now (no L1). Projects team will be notified.'
+                      : draftSaveMode === 'completed'
+                      ? 'Completed status submits now (no L1). Completed Date is set to today. Projects team will be notified.'
                       : draftSaveMode === 'regret'
                         ? 'Regret is sent to your L1 manager for approval before it applies.'
                         : isOrderLostStatus(editDraft.current_status)
                           ? 'Order Lost is sent to your L1 manager for approval before it applies.'
+                          : reopenedInEdit
+                          ? 'Changing status on a completed enquiry clears Completed Date and is sent to your L1 manager for approval.'
                           : 'Target Date and Completed Date changes are sent to your L1 manager for approval before they apply'}
                   {draftSaveMode !== 'progress' &&
                   draftSaveMode !== 'completed' &&
@@ -712,7 +761,7 @@ export default function EnquiryDatabase() {
                 </p>
               )}
               <p className="mt-0.5 text-[11px] text-gray-600">
-                All details are shown. Only Target Date, Completed Date, Current Status, and Remarks can be changed.
+                All details are shown. Only Target Date, Current Status, and Remarks can be changed. Completed Date is set automatically. Reason is required when Current Status is Regret.
               </p>
             </div>
             <button type="button" onClick={cancelEdit} className="p-1 rounded hover:bg-white">
@@ -724,6 +773,7 @@ export default function EnquiryDatabase() {
               const locked =
                 field.read_only ||
                 !postSaveEditable.has(field.field_key) ||
+                field.field_key === 'completed_on' ||
                 (field.field_key === TARGET_BASIS_KEY && Boolean(savedAssignedOn)) ||
                 (field.field_key === RECEIPT_DATE_KEY && Boolean(savedReceiptDate));
               return (
@@ -735,10 +785,28 @@ export default function EnquiryDatabase() {
                       value={editDraft[field.field_key]}
                       onChange={(v) => {
                         if (locked) return;
+                        const savedCompleted = isCompletedStatus(
+                          getEnquiryFieldValue(editingRow, 'current_status')
+                        );
+                        const inReopenSession =
+                          reopenedInEdit ||
+                          (savedCompleted && !isCompletedStatus(editDraft.current_status));
+                        const leavingCompleted =
+                          field.field_key === 'current_status' &&
+                          savedCompleted &&
+                          !isCompletedStatus(v);
+                        if (leavingCompleted) setReopenedInEdit(true);
                         setEditDraft((prev) => {
                           const next = { ...prev, [field.field_key]: v };
-                          if (field.field_key === 'current_status' && isCompletedStatus(v)) {
-                            next.completed_on = todayIso();
+                          if (leavingCompleted || (inReopenSession && field.field_key === 'current_status')) {
+                            // Clear immediately and keep it cleared until save or submit.
+                            next.completed_on = '';
+                          } else if (field.field_key === 'current_status' && isCompletedStatus(v)) {
+                            next.completed_on = syncCompletedDateForStatus({
+                              status: v,
+                              previousStatus: getEnquiryFieldValue(editingRow, 'current_status'),
+                              previousCompletedOn: getEnquiryFieldValue(editingRow, 'completed_on'),
+                            });
                           }
                           return field.field_key === TARGET_BASIS_KEY ? withAutoTargetDate(next) : next;
                         });
@@ -750,9 +818,11 @@ export default function EnquiryDatabase() {
                       }`}
                     />
                   </div>
-                  {locked && (
+                  {locked && (field.field_key === 'completed_on' || postSaveEditable.has(field.field_key)) && (
                     <p className="mt-0.5 text-[10px] text-gray-500">
-                      {postSaveEditable.has(field.field_key) ? 'Locked after it was saved' : 'View only'}
+                      {field.field_key === 'completed_on'
+                        ? 'Set automatically from Current Status'
+                        : 'Locked after it was saved'}
                     </p>
                   )}
                   {!locked && field.field_key === 'target_date' && !canApproveEdits && (
@@ -760,14 +830,34 @@ export default function EnquiryDatabase() {
                       Changing Target Date sends it for L1 approval — the live enquiry keeps the current date until approved.
                     </p>
                   )}
-                  {!locked && field.field_key === 'completed_on' && !canApproveEdits && (
+                  {field.field_key === 'completed_on' && !canApproveEdits && (
                     <p className="mt-0.5 text-[10px] text-amber-800">
-                      Any Completed Date change needs L1 approval (including on-time dates) before it applies.
+                      {previouslyCompleted
+                        ? 'Completing this enquiry again sets Completed Date to today and sends it for L1 approval.'
+                        : 'Completing this enquiry sets Completed Date to today and submits directly.'}
                     </p>
                   )}
                 </label>
               );
             })}
+            {isRegretStatus(editDraft.current_status) && (
+              <label className="text-xs sm:col-span-2 lg:col-span-3">
+                <span className="font-medium text-gray-600">
+                  Reason <span className="text-red-500">*</span>
+                </span>
+                <textarea
+                  rows={3}
+                  className="mt-1 w-full px-2 py-1.5 text-xs border border-gray-200 rounded-md bg-white"
+                  value={editDraft[REGRET_REASON_KEY] || ''}
+                  onChange={(e) =>
+                    setEditDraft((prev) => ({ ...prev, [REGRET_REASON_KEY]: e.target.value }))
+                  }
+                />
+                <p className="mt-0.5 text-[10px] text-amber-800">
+                  Required for Regret. This reason is sent with the L1 approval request and saved on the enquiry.
+                </p>
+              </label>
+            )}
           </div>
           <div className="mt-4 flex gap-2">
             <button
@@ -989,10 +1079,10 @@ export default function EnquiryDatabase() {
                                 className="p-1 rounded text-rose-700 hover:bg-rose-100 shrink-0 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
                                 title={
                                   pendingDeletionIds.has(row.id)
-                                    ? 'Deletion waiting for manager approval'
+                                    ? 'Deletion waiting for L1 approval'
                                     : canDeleteDirectly
                                       ? 'Delete'
-                                      : 'Request deletion (needs manager approval)'
+                                      : 'Request deletion (needs L1 approval)'
                                 }
                               >
                                 <Trash2 className="h-3.5 w-3.5" />

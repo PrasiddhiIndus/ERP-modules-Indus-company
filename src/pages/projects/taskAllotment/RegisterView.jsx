@@ -16,7 +16,7 @@ import {
   EMPTY_FILTERS,
   FLAG_LABEL,
   applyFilters,
-  canEdit,
+  canDeleteTaskDirectly,
   canRequestDeletion,
   canWork,
   fmtDate,
@@ -261,11 +261,13 @@ export default function RegisterView({
       cellClassName: "whitespace-nowrap",
       render: (t) => {
         const req = requestsByTask.get(t.id);
-        // Delete = request deletion for L1 approval (never a direct delete). Shown to L1 only.
-        const showDelete = Boolean(onRequestDeletion) && canEdit(t, ctx);
+        const directDelete = canDeleteTaskDirectly(t, ctx);
+        const showDelete = Boolean(onRequestDeletion) && canRequestDeletion(t, ctx, null);
         const deleteOk = showDelete && canRequestDeletion(t, ctx, req);
         const deleteTitle = deleteOk
-          ? `Request deletion of ${t.letterNo} (needs L1 approval)`
+          ? directDelete
+            ? `Delete ${t.letterNo}`
+            : `Request deletion of ${t.letterNo} (needs L1 approval)`
           : req?.kind === "deletion"
             ? "Deletion already awaiting L1 approval"
             : "A change request is pending on this task";
@@ -313,7 +315,7 @@ export default function RegisterView({
         <InlineAlert tone="info">
           <span className="inline-flex items-center gap-1.5">
             <Eye className="w-3.5 h-3.5" aria-hidden />
-            View only. Only L1-authorised users allot, reassign or delete tasks. Assignees can still update status and comments on
+            View only. Only L1-authorised users allot and reassign tasks. You can delete a task you created. Assignees can still update status and comments on
             their own tasks; Completed tasks change only with L1 approval.
           </span>
         </InlineAlert>
@@ -443,7 +445,13 @@ export default function RegisterView({
 
       {auditTask ? <TaskAuditHistoryModal task={auditTask} onClose={() => setAuditTask(null)} /> : null}
       {deleteTask ? (
-        <RequestDeletionModal task={deleteTask} busy={busy} onSubmit={onRequestDeletion} onClose={() => setDeleteTask(null)} />
+        <RequestDeletionModal
+          task={deleteTask}
+          busy={busy}
+          direct={canDeleteTaskDirectly(deleteTask, ctx)}
+          onSubmit={onRequestDeletion}
+          onClose={() => setDeleteTask(null)}
+        />
       ) : null}
     </div>
   );

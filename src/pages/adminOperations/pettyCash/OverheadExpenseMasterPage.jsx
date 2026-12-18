@@ -116,6 +116,11 @@ export default function OverheadExpenseMasterPage() {
     [paymentByPeople]
   );
 
+  const paymentByExistingNames = useMemo(
+    () => paymentByPeople.map((p) => p.name).filter(Boolean),
+    [paymentByPeople]
+  );
+
   const totalVouchers = useMemo(
     () => overheads.reduce((sum, o) => sum + (usageFor(o.id).vouchers || 0), 0),
     [overheads, usage]
@@ -173,6 +178,9 @@ export default function OverheadExpenseMasterPage() {
     }
   };
 
+  const openAddPaymentByPerson = () =>
+    setPaymentByModal({ name: "", employee_master_id: null, is_active: true });
+
   const openEditPaymentByPerson = (m) =>
     setPaymentByModal({
       id: m.id,
@@ -194,19 +202,6 @@ export default function OverheadExpenseMasterPage() {
       toast.success("Removed from Payment By Master", m.name);
     } catch (e) {
       toast.error("Could not remove person", e.message);
-    }
-  };
-
-  const handleAddEmployeeFromMaster = async (employee) => {
-    try {
-      await createPaymentByPerson({
-        name: employee.name,
-        employeeMasterId: employee.employeeMasterId,
-      });
-      toast.success("Added to Payment By Master", employee.name);
-      setPaymentBySearch("");
-    } catch (e) {
-      toast.error("Could not add person", e.message);
     }
   };
 
@@ -448,7 +443,7 @@ export default function OverheadExpenseMasterPage() {
               icon={CreditCard}
               label="Payment By people"
               value={paymentByPeople.length}
-              hint="Selected from Employee Master"
+              hint="Employees or custom names"
             />
             <StatTile
               icon={CreditCard}
@@ -460,27 +455,23 @@ export default function OverheadExpenseMasterPage() {
 
           <Panel
             title="Payment By Master"
-            subtitle="Select employees from Employee Master. Names only — not vendors or Payment Mode."
+            subtitle="Pick an employee from Employee Master, or type any custom name. Names only — not vendors or Payment Mode."
+            right={
+              canManageMasters ? (
+                <PrimaryButton icon={Plus} onClick={openAddPaymentByPerson} className={PC_BTN}>
+                  Add Payment By
+                </PrimaryButton>
+              ) : null
+            }
             bodyClassName="!p-0"
           >
-            {canManageMasters ? (
-              <div className="border-b border-divider px-3 py-2.5">
-                <PaymentByEmployeeTypeahead
-                  value={paymentBySearch}
-                  onChange={setPaymentBySearch}
-                  excludeEmployeeMasterIds={paymentByExcludeIds}
-                  onSelect={handleAddEmployeeFromMaster}
-                />
-              </div>
-            ) : (
-              <div className="border-b border-divider px-3 py-2.5">
-                <SearchInput
-                  value={paymentBySearch}
-                  onChange={setPaymentBySearch}
-                  placeholder="Filter by name"
-                />
-              </div>
-            )}
+            <div className="border-b border-divider px-3 py-2.5">
+              <SearchInput
+                value={paymentBySearch}
+                onChange={setPaymentBySearch}
+                placeholder="Filter by name"
+              />
+            </div>
             {!paymentByPeople.length ? (
               <div className="p-4">
                 <EmptyState
@@ -488,8 +479,15 @@ export default function OverheadExpenseMasterPage() {
                   title="No Payment By people yet"
                   message={
                     canManageMasters
-                      ? "Type an employee name above to search Employee Master, then select a person for Daily Expense Entry."
-                      : "Ask a Petty Cash master manager to add people from Employee Master."
+                      ? "Add an employee from Employee Master, or type any custom name, so Daily Expense Entry can use it."
+                      : "Ask a Petty Cash master manager to add Payment By names."
+                  }
+                  action={
+                    canManageMasters ? (
+                      <PrimaryButton icon={Plus} onClick={openAddPaymentByPerson} className={PC_BTN}>
+                        Add Payment By
+                      </PrimaryButton>
+                    ) : null
                   }
                 />
               </div>
@@ -563,8 +561,14 @@ export default function OverheadExpenseMasterPage() {
       {paymentByModal && canManageMasters ? (
         <PaymentByPersonModal
           initial={paymentByModal}
+          people={paymentByPeople}
+          excludeEmployeeMasterIds={paymentByExcludeIds}
+          existingNames={paymentByExistingNames}
           onClose={() => setPaymentByModal(null)}
-          onSaved={() => setPaymentByModal(null)}
+          onSaved={() => {
+            setPaymentByModal(null);
+            setPaymentBySearch("");
+          }}
         />
       ) : null}
     </div>
@@ -724,43 +728,76 @@ function VendorModal({ initial, vendors, onClose, onSaved }) {
   );
 }
 
-/** Typeahead: Employee Master names only; suggestions after the user types. */
-function PaymentByEmployeeTypeahead({ value, onChange, excludeEmployeeMasterIds, onSelect }) {
+/** Autocomplete against Employee Master; typed text can also be saved as a custom name. */
+function PaymentByNameField({
+  id,
+  value,
+  onTyped,
+  onSelectEmployee,
+  excludeEmployeeMasterIds,
+  excludeNames,
+  autoFocus,
+  error,
+}) {
   const [results, setResults] = useState([]);
   const [searching, setSearching] = useState(false);
-  const [hint, setHint] = useState("");
+  const [open, setOpen] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [hint, setHint] = useState("Type a name. Employee Master suggestions appear as you type.");
   const timer = useRef(null);
   const wrapRef = useRef(null);
+  const pickedNameRef = useRef(null);
+  const excludedNames = useMemo(
+    () => new Set((excludeNames || []).map((n) => norm(n)).filter(Boolean)),
+    [excludeNames]
+  );
 
   useEffect(() => {
+    if (!touched) return undefined;
+    if (pickedNameRef.current != null && String(value || "") === pickedNameRef.current) {
+      pickedNameRef.current = null;
+      return undefined;
+    }
+    pickedNameRef.current = null;
     clearTimeout(timer.current);
     const q = String(value || "").trim();
     if (q.length < 2) {
       setResults([]);
       setSearching(false);
-      setHint(q.length === 1 ? "Keep typing to search Employee Master…" : "Type a name to search Employee Master");
+      setOpen(false);
+      setHint(
+        q.length === 1
+          ? "Keep typing for Employee Master suggestions. You can also save this as a custom name."
+          : "Type a name. Employee Master suggestions appear as you type."
+      );
       return undefined;
     }
     setSearching(true);
-    setHint("Select an employee name");
+    setHint("Select an employee, or save the typed name.");
     timer.current = setTimeout(async () => {
       try {
         const rows = await searchEmployeeNamesForPaymentBy(q, {
           excludeEmployeeMasterIds,
         });
-        setResults(rows);
+        const available = rows.filter((r) => !excludedNames.has(norm(r.name)));
+        setResults(available);
+        setOpen(available.length > 0);
       } catch {
         setResults([]);
+        setOpen(false);
       } finally {
         setSearching(false);
       }
     }, 250);
     return () => clearTimeout(timer.current);
-  }, [value, excludeEmployeeMasterIds]);
+  }, [value, excludeEmployeeMasterIds, excludedNames, touched]);
 
   useEffect(() => {
     const onDoc = (e) => {
-      if (!wrapRef.current?.contains(e.target)) setResults([]);
+      if (!wrapRef.current?.contains(e.target)) {
+        setResults([]);
+        setOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
@@ -768,17 +805,28 @@ function PaymentByEmployeeTypeahead({ value, onChange, excludeEmployeeMasterIds,
 
   return (
     <div ref={wrapRef} className="relative">
-      <SearchInput
+      <input
+        id={id}
+        autoFocus={autoFocus}
         value={value}
-        onChange={onChange}
-        placeholder="Type employee name to add…"
+        maxLength={120}
+        autoComplete="off"
+        onChange={(e) => {
+          setTouched(true);
+          onTyped?.(e.target.value);
+        }}
+        onFocus={() => {
+          if (results.length) setOpen(true);
+        }}
+        placeholder="Type a name or pick an employee"
+        className={`${PC_INPUT} ${error ? PC_INPUT_ERROR : ""}`}
       />
-      {hint || searching ? (
+      {touched && (hint || searching) ? (
         <p className="mt-1.5 text-[11px] text-ink-muted">
           {searching ? "Searching Employee Master…" : hint}
         </p>
       ) : null}
-      {results.length > 0 ? (
+      {open && results.length > 0 ? (
         <ul className="absolute z-30 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-border bg-surface shadow-card">
           {results.map((r) => (
             <li key={r.employeeMasterId}>
@@ -786,8 +834,10 @@ function PaymentByEmployeeTypeahead({ value, onChange, excludeEmployeeMasterIds,
                 type="button"
                 className="w-full px-3 py-2 text-left text-[13px] font-medium text-ink-strong hover:bg-surface-sunken"
                 onClick={() => {
-                  onSelect?.(r);
+                  pickedNameRef.current = r.name;
+                  onSelectEmployee?.(r);
                   setResults([]);
+                  setOpen(false);
                 }}
               >
                 {r.name}
@@ -795,27 +845,95 @@ function PaymentByEmployeeTypeahead({ value, onChange, excludeEmployeeMasterIds,
             </li>
           ))}
         </ul>
-      ) : String(value || "").trim().length >= 2 && !searching ? (
-        <p className="mt-1.5 text-[11px] text-ink-muted">No matching employee name. Try another spelling.</p>
+      ) : touched && String(value || "").trim().length >= 2 && !searching ? (
+        <p className="mt-1.5 text-[11px] text-ink-muted">
+          No matching employee name. You can still save this custom name.
+        </p>
       ) : null}
     </div>
   );
 }
 
-/** Edit = activate / deactivate only (name comes from Employee Master selection). */
-function PaymentByPersonModal({ initial, onClose, onSaved }) {
+/** Add or edit a Payment By person — employee suggestion or custom text. */
+function PaymentByPersonModal({
+  initial,
+  people,
+  excludeEmployeeMasterIds,
+  existingNames,
+  onClose,
+  onSaved,
+}) {
+  const isEdit = Boolean(initial.id);
+  const [name, setName] = useState(initial.name || "");
+  const [employeeMasterId, setEmployeeMasterId] = useState(initial.employee_master_id ?? null);
+  const [linkedName, setLinkedName] = useState(
+    initial.employee_master_id != null ? initial.name || "" : ""
+  );
   const [isActive, setIsActive] = useState(initial.is_active !== false);
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
-  const name = initial.name || "";
+
+  const suggestionExcludeIds = useMemo(() => {
+    const currentId = initial.employee_master_id;
+    return (excludeEmployeeMasterIds || []).filter((id) => String(id) !== String(currentId ?? ""));
+  }, [excludeEmployeeMasterIds, initial.employee_master_id]);
+
+  const suggestionExcludeNames = useMemo(() => {
+    const current = norm(initial.name);
+    return (existingNames || []).filter((n) => !isEdit || norm(n) !== current);
+  }, [existingNames, initial.name, isEdit]);
+
+  const handleTyped = (next) => {
+    setName(next);
+    setErr("");
+    if (employeeMasterId != null && linkedName && norm(next) === norm(linkedName)) {
+      setEmployeeMasterId(employeeMasterId);
+      return;
+    }
+    if (isEdit && initial.employee_master_id != null && norm(next) === norm(initial.name)) {
+      setEmployeeMasterId(initial.employee_master_id);
+      setLinkedName(initial.name || "");
+      return;
+    }
+    setEmployeeMasterId(null);
+  };
+
+  const handleSelectEmployee = (employee) => {
+    setName(employee.name);
+    setEmployeeMasterId(employee.employeeMasterId);
+    setLinkedName(employee.name);
+    setErr("");
+  };
 
   const submit = async (e) => {
     e?.preventDefault();
-    if (!initial.id) return;
+    const clean = name.replace(/\s+/g, " ").trim();
+    if (!clean) return setErr("Payment By name is required");
+    if ((people || []).some((p) => p.id !== initial.id && norm(p.name) === norm(clean))) {
+      return setErr("A person with this Payment By name already exists");
+    }
+    const linkId =
+      employeeMasterId != null && linkedName && norm(clean) === norm(linkedName)
+        ? employeeMasterId
+        : isEdit && initial.employee_master_id != null && norm(clean) === norm(initial.name)
+          ? initial.employee_master_id
+          : null;
     setSaving(true);
     try {
-      await updatePaymentByPerson(initial.id, { isActive });
-      toast.success("Payment By person updated", name);
+      if (isEdit) {
+        await updatePaymentByPerson(initial.id, {
+          name: clean,
+          employeeMasterId: linkId,
+          isActive,
+        });
+        toast.success("Payment By person updated", clean);
+      } else {
+        await createPaymentByPerson({
+          name: clean,
+          employeeMasterId: linkId,
+        });
+        toast.success("Added to Payment By Master", clean);
+      }
       onSaved();
     } catch (ex) {
       setErr(ex.message);
@@ -826,7 +944,7 @@ function PaymentByPersonModal({ initial, onClose, onSaved }) {
   return (
     <Modal
       open
-      title="Edit Payment By Person"
+      title={isEdit ? "Edit Payment By Person" : "Add Payment By Person"}
       onClose={onClose}
       widthClass="max-w-lg"
       footer={
@@ -841,23 +959,37 @@ function PaymentByPersonModal({ initial, onClose, onSaved }) {
       }
     >
       <form onSubmit={submit} noValidate className="space-y-4 text-[13px]">
-        <FormField label="Employee Name" htmlFor="pc-payment-by-name">
-          <input
+        <FormField
+          label="Payment By name"
+          required
+          error={err}
+          hint={isEdit ? undefined : "Pick a suggested employee, or type any custom name."}
+          htmlFor="pc-payment-by-name"
+        >
+          <PaymentByNameField
             id="pc-payment-by-name"
+            autoFocus
             value={name}
-            readOnly
-            className={`${PC_INPUT} bg-surface-sunken`}
+            error={Boolean(err)}
+            excludeEmployeeMasterIds={suggestionExcludeIds}
+            excludeNames={suggestionExcludeNames}
+            onTyped={handleTyped}
+            onSelectEmployee={handleSelectEmployee}
           />
         </FormField>
-        <label className="flex items-center gap-2 text-[13px] text-ink">
-          <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
-          Active (available in Daily Expense Entry)
-        </label>
-        {err ? <p className="text-[12px] text-critical">{err}</p> : null}
-        <p className="text-[12px] text-ink-muted">
-          Names come from Employee Master. Deactivating hides this person from new expenses without changing past
-          vouchers.
-        </p>
+        {isEdit ? (
+          <label className="flex items-center gap-2 text-[13px] text-ink">
+            <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
+            Active (available in Daily Expense Entry)
+          </label>
+        ) : (
+          <p className="text-[12px] text-ink-muted">New names are active immediately in Daily Expense Entry.</p>
+        )}
+        {isEdit ? (
+          <p className="text-[12px] text-ink-muted">
+            Deactivating hides this name from new expenses without changing past vouchers.
+          </p>
+        ) : null}
       </form>
     </Modal>
   );

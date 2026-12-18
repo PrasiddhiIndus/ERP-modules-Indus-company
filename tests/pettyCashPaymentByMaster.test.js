@@ -31,7 +31,9 @@ vi.mock("../src/lib/supabase", () => {
 
 import {
   activePaymentByPeople,
+  createPaymentByPerson,
   PAYMENT_MODES,
+  paymentByEmployeeMasterId,
   paymentBySelectOptions,
   paymentByWritePayload,
   searchEmployeeNamesForPaymentBy,
@@ -56,6 +58,22 @@ describe("petty cash Payment By Master from Employee Master", () => {
     });
   });
 
+  it("stores custom Payment By names without an Employee Master link", () => {
+    expect(paymentByEmployeeMasterId(null)).toBeNull();
+    expect(paymentByEmployeeMasterId("")).toBeNull();
+    expect(
+      paymentByWritePayload({ name: "  Night Shift Cash  ", employeeMasterId: null, isActive: true })
+    ).toEqual({
+      name: "Night Shift Cash",
+      employee_master_id: null,
+      is_active: true,
+    });
+  });
+
+  it("requires a Payment By name before save", () => {
+    expect(() => createPaymentByPerson({ name: "   " })).toThrow("Payment By name is required.");
+  });
+
   it("searches Employee Master and returns names only (no codes)", async () => {
     const rows = await searchEmployeeNamesForPaymentBy("rahul", {
       excludeEmployeeMasterIds: [102],
@@ -74,9 +92,10 @@ describe("petty cash Payment By Master from Employee Master", () => {
     const people = [
       { id: 1, name: "Rahul Sharma", employee_master_id: 101, is_active: true },
       { id: 2, name: "Priya Nair", employee_master_id: 102, is_active: false },
+      { id: 3, name: "Night Shift Cash", employee_master_id: null, is_active: true },
     ];
-    expect(activePaymentByPeople(people).map((p) => p.name)).toEqual(["Rahul Sharma"]);
-    expect(paymentBySelectOptions(people).map((p) => p.name)).toEqual(["Rahul Sharma"]);
+    expect(activePaymentByPeople(people).map((p) => p.name)).toEqual(["Rahul Sharma", "Night Shift Cash"]);
+    expect(paymentBySelectOptions(people).map((p) => p.name)).toEqual(["Rahul Sharma", "Night Shift Cash"]);
     expect(paymentBySelectOptions(people, "Legacy Person")[0].name).toBe("Legacy Person");
     for (const mode of PAYMENT_MODES) {
       expect(paymentBySelectOptions(people).map((p) => p.name)).not.toContain(mode);
