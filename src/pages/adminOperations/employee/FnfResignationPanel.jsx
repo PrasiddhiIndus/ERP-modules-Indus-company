@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { FileSpreadsheet } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { FileSpreadsheet, RefreshCw } from "lucide-react";
 import {
   DenseTable,
   Drawer,
@@ -7,9 +7,6 @@ import {
   FilterBar,
   InlineAlert,
   KpiTile,
-  Modal,
-  PrimaryButton,
-  SecondaryButton,
   SectionCard,
   StatusChip,
   Timeline,
@@ -22,25 +19,20 @@ import {
   FNF_CHECKLIST,
   FNF_STATUS,
   FNF_STATUS_OPTIONS,
-  RESIGNATION_STATUS,
   acceptedRecords,
   accessStatusFor,
-  applyHodDecision,
   checklistComplete,
-  demoKpis,
   employmentStatusFor,
+  exitKpis,
+  fetchHrExitRegister,
   fnfStatusLabel,
   fnfStatusSeverity,
-  loadDemoState,
   pendingChecklistLabels,
   raisedRecords,
-  resetDemoState,
   resignationStatusLabel,
   resignationStatusSeverity,
-  saveDemoState,
-  setChecklistItem,
-  setFnfStatus,
-} from "./fnfResignationDemo";
+  saveHrExitFnf,
+} from "../../../lib/hrExitFnf";
 
 const TAB_RAISED = "raised";
 const TAB_ACCEPTED = "accepted";
@@ -57,96 +49,84 @@ function matchesSearch(row, query) {
   const hay = [
     row.employeeName,
     row.employeeCode,
+    row.requestNumber,
     row.department,
     row.designation,
     row.reportingHod,
     row.reason,
     resignationStatusLabel(row.resignationStatus),
     fnfStatusLabel(row.fnfStatus),
-    employmentStatusFor(row),
   ]
-    .map((v) => String(v || "").toLowerCase())
+    .map((value) => String(value || "").toLowerCase())
     .join(" ");
   return hay.includes(query);
 }
 
-export function FnfResignationDemoPanel() {
-  const [state, setState] = useState(() => loadDemoState());
+export function FnfResignationPanel() {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [tab, setTab] = useState(TAB_RAISED);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedId, setSelectedId] = useState(null);
-  const [hodModal, setHodModal] = useState(null);
-  const [hodComment, setHodComment] = useState("");
-  const [actionError, setActionError] = useState("");
+  const [savingId, setSavingId] = useState("");
 
-  const persist = (next) => {
-    saveDemoState(next);
-    setState(next);
-  };
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setRows(await fetchHrExitRegister());
+    } catch (err) {
+      console.error(err);
+      setError(err?.message || "Could not load resignation cases.");
+      setRows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const kpis = demoKpis(state);
-  const selected = (state.records || []).find((row) => row.id === selectedId) || null;
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const kpis = exitKpis(rows);
+  const selected = rows.find((row) => row.id === selectedId) || null;
   const query = search.trim().toLowerCase();
 
   const raisedRows = useMemo(() => {
-    return raisedRecords(state).filter((row) => {
+    return raisedRecords(rows).filter((row) => {
       if (statusFilter !== "all" && row.resignationStatus !== statusFilter) return false;
       return matchesSearch(row, query);
     });
-  }, [state, statusFilter, query]);
+  }, [rows, statusFilter, query]);
 
   const acceptedRows = useMemo(() => {
-    return acceptedRecords(state).filter((row) => {
+    return acceptedRecords(rows).filter((row) => {
       if (statusFilter === "initiated" && row.fnfStatus !== FNF_STATUS.INITIATED) return false;
       if (statusFilter === "held" && row.fnfStatus !== FNF_STATUS.HELD) return false;
       if (statusFilter === "completed" && row.fnfStatus !== FNF_STATUS.COMPLETED) return false;
       return matchesSearch(row, query);
     });
-  }, [state, statusFilter, query]);
+  }, [rows, statusFilter, query]);
 
-  const rows = tab === TAB_RAISED ? raisedRows : acceptedRows;
+  const visibleRows = tab === TAB_RAISED ? raisedRows : acceptedRows;
 
-  const runHodDecision = (decision) => {
-    if (!hodModal) return;
-    const result = applyHodDecision(state, hodModal.id, { decision, comment: hodComment });
-    if (result.error) {
-      setActionError(result.error);
-      return;
+  const applyPatch = async (row, patch) => {
+    setSavingId(row.id);
+    setError("");
+    try {
+      const next = await saveHrExitFnf(row, patch);
+      setRows((current) => current.map((item) => (item.id === next.id ? next : item)));
+      toast.success("F&F updated", `${next.employeeName}: ${fnfStatusLabel(next.fnfStatus)}`);
+    } catch (err) {
+      console.error(err);
+      const message = err?.message || "Could not update F&F.";
+      setError(message);
+      toast.warning("F&F not updated", message);
+    } finally {
+      setSavingId("");
     }
-    persist(result.state);
-    setHodModal(null);
-    setHodComment("");
-    setActionError("");
-    if (decision === RESIGNATION_STATUS.APPROVED) {
-      setTab(TAB_ACCEPTED);
-      setStatusFilter("all");
-      toast.success("Resignation accepted", "Demo HOD approval moved the employee to Resignation Accepted.");
-    } else {
-      toast.warning("Resignation rejected", "Demo HOD rejection was recorded. Employment stays Active.");
-    }
-  };
-
-  const changeFnfStatus = (row, status) => {
-    const result = setFnfStatus(state, row.id, status);
-    if (result.error) {
-      setActionError(result.error);
-      toast.warning("F&F not updated", result.error);
-      return;
-    }
-    persist(result.state);
-    setActionError("");
-    toast.success("F&F status updated", `${row.employeeName}: ${fnfStatusLabel(status)}`);
-  };
-
-  const toggleCheck = (row, key, done) => {
-    const result = setChecklistItem(state, row.id, key, done);
-    if (result.error) {
-      setActionError(result.error);
-      return;
-    }
-    persist(result.state);
-    setActionError("");
   };
 
   const raisedColumns = [
@@ -158,14 +138,14 @@ export function FnfResignationDemoPanel() {
       render: (row) => (
         <div>
           <p className="font-medium text-ink-strong">{row.employeeName}</p>
-          <p className="text-[10px] text-ink-muted">Demo record</p>
+          <p className="text-[10px] text-ink-muted">{row.requestNumber || "My Indus"}</p>
         </div>
       ),
     },
     {
       key: "employeeCode",
       label: "Employee ID",
-      render: (row) => <span className="font-mono text-[11px] tabular-nums">{row.employeeCode}</span>,
+      render: (row) => <span className="font-mono text-[11px] tabular-nums">{row.employeeCode || "—"}</span>,
     },
     { key: "department", label: "Department" },
     { key: "designation", label: "Designation" },
@@ -185,7 +165,11 @@ export function FnfResignationDemoPanel() {
       label: "Reason",
       headerClassName: "min-w-[180px]",
       cellClassName: "min-w-[180px] max-w-[220px]",
-      render: (row) => <span className="block truncate" title={row.reason}>{row.reason}</span>,
+      render: (row) => (
+        <span className="block truncate" title={row.reason}>
+          {row.reason || "—"}
+        </span>
+      ),
     },
     {
       key: "resignationStatus",
@@ -203,14 +187,9 @@ export function FnfResignationDemoPanel() {
       headerClassName: "min-w-[160px]",
       cellClassName: "min-w-[160px]",
       render: (row) =>
-        row.hodDecisionBy ? (
-          <span>
-            {row.hodDecisionBy}
-            {row.hodDecisionAt ? ` · ${formatDateDdMmYyyy(row.hodDecisionAt)}` : ""}
-          </span>
-        ) : (
-          "Awaiting HOD"
-        ),
+        row.hodDecisionBy
+          ? `${row.hodDecisionBy}${row.hodDecisionAt ? ` · ${formatDateDdMmYyyy(row.hodDecisionAt)}` : ""}`
+          : "Awaiting HOD",
     },
     {
       key: "employment",
@@ -233,7 +212,9 @@ export function FnfResignationDemoPanel() {
       render: (row) => (
         <div>
           <p className="font-medium text-ink-strong">{row.employeeName}</p>
-          <p className="text-[10px] text-ink-muted">{row.employeeCode} · Demo record</p>
+          <p className="text-[10px] text-ink-muted">
+            {row.employeeCode} · {row.requestNumber}
+          </p>
         </div>
       ),
     },
@@ -257,21 +238,21 @@ export function FnfResignationDemoPanel() {
       headerClassName: "min-w-[160px]",
       cellClassName: "min-w-[160px]",
       render: (row) => (
-        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        <div onClick={(event) => event.stopPropagation()}>
           <TinySelect
             value={row.fnfStatus || FNF_STATUS.INITIATED}
-            disabled={row.fnfStatus === FNF_STATUS.COMPLETED}
-            onChange={(e) => changeFnfStatus(row, e.target.value)}
+            disabled={row.fnfStatus === FNF_STATUS.COMPLETED || savingId === row.id}
+            onChange={(event) => applyPatch(row, { fnfStatus: event.target.value })}
             className="min-w-[140px]"
             aria-label={`F&F status for ${row.employeeName}`}
           >
-            {FNF_STATUS_OPTIONS.map((opt) => (
+            {FNF_STATUS_OPTIONS.map((option) => (
               <option
-                key={opt.value}
-                value={opt.value}
-                disabled={opt.value === FNF_STATUS.COMPLETED && !checklistComplete(row)}
+                key={option.value}
+                value={option.value}
+                disabled={option.value === FNF_STATUS.COMPLETED && !checklistComplete(row)}
               >
-                {opt.label}
+                {option.label}
               </option>
             ))}
           </TinySelect>
@@ -307,27 +288,22 @@ export function FnfResignationDemoPanel() {
 
   return (
     <div className="space-y-4">
-      <InlineAlert tone="warning">
-        Demo workflow only. These sample profiles, HOD decisions, HR notices, and access changes stay in this browser
-        and do not affect live employee records, INDUS-One access, or real notifications.
-      </InlineAlert>
-
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
         <KpiTile
           label="Pending approval"
-          value={String(kpis.pending)}
-          sub="Resignation Raised"
-          tone={tab === TAB_RAISED ? "border-amber-300 ring-2 ring-amber-200/60" : "border-amber-100"}
+          value={loading ? "…" : String(kpis.pending)}
+          sub="Waiting for HOD"
+          tone="border-amber-100"
           onClick={() => {
             setTab(TAB_RAISED);
-            setStatusFilter(RESIGNATION_STATUS.PENDING);
+            setStatusFilter("pending");
           }}
         />
         <KpiTile
           label="Resignation accepted"
-          value={String(kpis.accepted)}
+          value={loading ? "…" : String(kpis.accepted)}
           sub="HOD approved"
-          tone={tab === TAB_ACCEPTED ? "border-sky-300 ring-2 ring-sky-200/60" : "border-sky-100"}
+          tone="border-sky-100"
           onClick={() => {
             setTab(TAB_ACCEPTED);
             setStatusFilter("all");
@@ -335,7 +311,7 @@ export function FnfResignationDemoPanel() {
         />
         <KpiTile
           label="F&F in progress"
-          value={String(kpis.inProgress)}
+          value={loading ? "…" : String(kpis.inProgress)}
           sub="Initiated or Held"
           tone="border-amber-100"
           onClick={() => {
@@ -345,7 +321,7 @@ export function FnfResignationDemoPanel() {
         />
         <KpiTile
           label="F&F completed"
-          value={String(kpis.completed)}
+          value={loading ? "…" : String(kpis.completed)}
           sub="Employment Inactive"
           tone="border-emerald-100"
           onClick={() => {
@@ -367,7 +343,7 @@ export function FnfResignationDemoPanel() {
           }}
         >
           Resignation Raised
-          <span className="ml-1.5 text-[11px] opacity-80">({raisedRecords(state).length})</span>
+          <span className="ml-1.5 text-[11px] opacity-80">({loading ? "…" : raisedRecords(rows).length})</span>
         </button>
         <button
           type="button"
@@ -380,34 +356,30 @@ export function FnfResignationDemoPanel() {
           }}
         >
           Resignation Accepted
-          <span className="ml-1.5 text-[11px] opacity-80">({acceptedRecords(state).length})</span>
+          <span className="ml-1.5 text-[11px] opacity-80">({loading ? "…" : acceptedRecords(rows).length})</span>
         </button>
-        <SecondaryButton
-          className="ml-auto"
-          onClick={() => {
-            persist(resetDemoState());
-            setSelectedId(null);
-            setActionError("");
-            setTab(TAB_RAISED);
-            setStatusFilter("all");
-            toast.info("Demo reset", "Sample resignation cases were restored.");
-          }}
+        <button
+          type="button"
+          onClick={load}
+          disabled={loading}
+          className="ml-auto inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium rounded-lg border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50"
         >
-          Reset demo
-        </SecondaryButton>
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
       </div>
 
-      {actionError ? (
-        <InlineAlert tone="error" onDismiss={() => setActionError("")}>
-          {actionError}
+      {error ? (
+        <InlineAlert tone="error" onDismiss={() => setError("")}>
+          {error}
         </InlineAlert>
       ) : null}
 
       <SectionCard
         title={
           tab === TAB_RAISED
-            ? `Resignation Raised (${raisedRows.length})`
-            : `Resignation Accepted (${acceptedRows.length})`
+            ? `Resignation Raised (${loading ? "…" : raisedRows.length})`
+            : `Resignation Accepted (${loading ? "…" : acceptedRows.length})`
         }
       >
         <FilterBar>
@@ -416,7 +388,7 @@ export function FnfResignationDemoPanel() {
             <TinyInput
               placeholder="Name, ID, department, HOD, reason…"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(event) => setSearch(event.target.value)}
               className="w-full"
             />
           </label>
@@ -424,15 +396,16 @@ export function FnfResignationDemoPanel() {
             {tab === TAB_RAISED ? "Resignation status" : "F&F status"}
             <TinySelect
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(event) => setStatusFilter(event.target.value)}
               className="min-w-[180px]"
             >
               <option value="all">All cases</option>
               {tab === TAB_RAISED ? (
                 <>
-                  <option value={RESIGNATION_STATUS.PENDING}>Pending Approval</option>
-                  <option value={RESIGNATION_STATUS.APPROVED}>Approved</option>
-                  <option value={RESIGNATION_STATUS.REJECTED}>Rejected</option>
+                  <option value="pending">Pending Approval</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
+                  <option value="withdrawn">Withdrawn</option>
                 </>
               ) : (
                 <>
@@ -446,20 +419,25 @@ export function FnfResignationDemoPanel() {
         </FilterBar>
 
         <div className="mt-3 min-w-0">
-          {rows.length === 0 ? (
+          {loading ? (
+            <div className="py-12 text-center">
+              <RefreshCw className="h-6 w-6 mx-auto text-gray-300 animate-spin mb-2" />
+              <p className="text-xs text-gray-500">Loading resignations from My Indus…</p>
+            </div>
+          ) : visibleRows.length === 0 ? (
             <EmptyState
               icon={FileSpreadsheet}
-              title="No matching demo cases"
+              title="No matching resignations"
               message={
                 tab === TAB_ACCEPTED
-                  ? "Approved resignations appear here after the HOD decision."
-                  : "Demo resignations submitted in INDUS-One appear here."
+                  ? "Cases appear here after the reporting HOD approves the resignation in My Indus."
+                  : "Resignations submitted in My Indus appear here."
               }
             />
           ) : (
             <DenseTable
               columns={tab === TAB_RAISED ? raisedColumns : acceptedColumns}
-              rows={rows}
+              rows={visibleRows}
               rowKey="id"
               activeRowId={selectedId}
               onRowClick={(row) => setSelectedId(row.id)}
@@ -470,88 +448,33 @@ export function FnfResignationDemoPanel() {
         </div>
       </SectionCard>
 
-      <SectionCard title={`Demo notifications (${(state.notifications || []).length})`}>
-        <ul className="space-y-2">
-          {(state.notifications || []).slice(0, 6).map((notice) => (
-            <li key={notice.id} className="rounded-lg border border-border bg-surface-sunken/50 px-3 py-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <StatusChip label={notice.audience} severity="neutral" />
-                <p className="text-xs font-medium text-ink-strong">{notice.title}</p>
-                <span className="text-[11px] text-ink-muted ml-auto">{formatDateTimeDdMmYyyy(notice.at)}</span>
-              </div>
-              <p className="text-[11px] text-ink-secondary mt-1">
-                To {notice.recipient}: {notice.message}
-              </p>
-            </li>
-          ))}
-        </ul>
-      </SectionCard>
-
       <Drawer
         open={Boolean(selected)}
         onClose={() => setSelectedId(null)}
-        title={selected?.employeeName || "Demo employee"}
+        title={selected?.employeeName || "Resignation"}
         widthClass="max-w-xl"
       >
         {selected ? (
-          <DemoCaseDrawer
+          <CaseDrawer
             record={selected}
-            onHodAction={(decision) => {
-              setHodModal({ id: selected.id, decision, name: selected.employeeName, hod: selected.reportingHod });
-              setHodComment("");
-            }}
-            onFnfStatus={(status) => changeFnfStatus(selected, status)}
-            onToggleCheck={(key, done) => toggleCheck(selected, key, done)}
+            saving={savingId === selected.id}
+            onFnfStatus={(status) => applyPatch(selected, { fnfStatus: status })}
+            onToggleCheck={(key, done) => applyPatch(selected, { checklist: { [key]: done } })}
           />
         ) : null}
       </Drawer>
-
-      <Modal
-        open={Boolean(hodModal)}
-        title={hodModal?.decision === RESIGNATION_STATUS.REJECTED ? "Demo HOD rejection" : "Demo HOD approval"}
-        onClose={() => setHodModal(null)}
-        footer={
-          <div className="flex justify-end gap-2">
-            <SecondaryButton onClick={() => setHodModal(null)}>Cancel</SecondaryButton>
-            <PrimaryButton onClick={() => runHodDecision(hodModal?.decision)}>
-              {hodModal?.decision === RESIGNATION_STATUS.REJECTED ? "Reject resignation" : "Approve resignation"}
-            </PrimaryButton>
-          </div>
-        }
-      >
-        {hodModal ? (
-          <div className="space-y-3 text-xs">
-            <p className="text-ink-secondary">
-              This simulates {hodModal.hod} deciding {hodModal.name}&apos;s resignation in INDUS-One. No real
-              notification is sent.
-            </p>
-            <label className="block text-[11px] text-ink-secondary">
-              HOD comment
-              <textarea
-                value={hodComment}
-                onChange={(e) => setHodComment(e.target.value)}
-                rows={3}
-                className="mt-1 w-full rounded-lg border border-border px-2.5 py-2 text-xs"
-                placeholder="Optional comment for the demo history"
-              />
-            </label>
-          </div>
-        ) : null}
-      </Modal>
     </div>
   );
 }
 
-function DemoCaseDrawer({ record, onHodAction, onFnfStatus, onToggleCheck }) {
-  const accepted = record.resignationStatus === RESIGNATION_STATUS.APPROVED;
-  const pending = record.resignationStatus === RESIGNATION_STATUS.PENDING;
+function CaseDrawer({ record, saving, onFnfStatus, onToggleCheck }) {
+  const accepted = record.resignationStatus === "approved";
   const completed = record.fnfStatus === FNF_STATUS.COMPLETED;
   const missing = pendingChecklistLabels(record);
 
   return (
     <div className="space-y-4 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <StatusChip label="Demo record" severity="warning" />
         <StatusChip
           label={resignationStatusLabel(record.resignationStatus)}
           severity={resignationStatusSeverity(record.resignationStatus)}
@@ -560,22 +483,37 @@ function DemoCaseDrawer({ record, onHodAction, onFnfStatus, onToggleCheck }) {
           label={employmentStatusFor(record)}
           severity={employmentStatusFor(record) === "Inactive" ? "critical" : "info"}
         />
+        <StatusChip
+          label={accessStatusFor(record) === "Revoked" ? "Access revoked" : "Access active"}
+          severity={accessStatusFor(record) === "Revoked" ? "critical" : "info"}
+        />
       </div>
-
       <p className="text-[11px] text-ink-muted -mt-1">
-        {record.employeeCode} · {record.department} · {record.designation}
+        {record.requestNumber || "—"} · {record.employeeCode || "—"} · {record.department} · {record.designation}
       </p>
 
       <div className="rounded-lg border border-border bg-surface-sunken/50 p-3 grid grid-cols-2 gap-x-3 gap-y-2.5">
         <DetailField label="Employee ID" value={record.employeeCode} />
         <DetailField label="Reporting HOD" value={record.reportingHod} />
-        <DetailField label="Date of joining" value={formatDateDdMmYyyy(record.dateOfJoining)} />
+        <DetailField label="Confirmation" value={record.confirmationStatus} />
+        <DetailField
+          label="Notice"
+          value={record.noticeMonths ? `${record.noticeMonths} month${record.noticeMonths === 1 ? "" : "s"}` : ""}
+        />
         <DetailField label="Resignation date" value={formatDateDdMmYyyy(record.resignationDate)} />
+        <DetailField label="Submitted" value={formatDateTimeDdMmYyyy(record.submittedAt)} />
         <DetailField label="Proposed last working day" value={formatDateDdMmYyyy(record.proposedLastWorkingDay)} />
-        <DetailField label="Last working day" value={formatDateDdMmYyyy(record.lastWorkingDay)} />
+        <DetailField label="Expected last working day" value={formatDateDdMmYyyy(record.expectedLastWorkingDay)} />
+        <DetailField label="Final last working day" value={formatDateDdMmYyyy(record.lastWorkingDay)} />
+        <DetailField label="Handover" value={record.handoverStatus} />
         <div className="col-span-2">
           <DetailField label="Reason" value={record.reason} />
         </div>
+        {record.remarks ? (
+          <div className="col-span-2">
+            <DetailField label="Remarks" value={record.remarks} />
+          </div>
+        ) : null}
       </div>
 
       <div className="rounded-lg border border-border p-3 space-y-2">
@@ -583,19 +521,25 @@ function DemoCaseDrawer({ record, onHodAction, onFnfStatus, onToggleCheck }) {
         {record.hodDecisionBy ? (
           <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
             <DetailField label="HOD" value={record.hodDecisionBy} />
-            <DetailField label="Decision" value={resignationStatusLabel(record.hodDecision)} />
+            <DetailField label="Decision" value={resignationStatusLabel(record.resignationStatus)} />
             <DetailField label="Decision date" value={formatDateTimeDdMmYyyy(record.hodDecisionAt)} />
             <DetailField label="Comment" value={record.hodComment || "—"} />
+            <DetailField
+              label="Early release"
+              value={
+                record.earlyReleaseDecision === "accepted"
+                  ? "Accepted"
+                  : record.earlyReleaseDecision === "declined"
+                    ? "Declined"
+                    : record.earlyRelease === "yes"
+                      ? "Requested"
+                      : "Not requested"
+              }
+            />
           </div>
         ) : (
-          <p className="text-ink-secondary">Awaiting {record.reportingHod} in INDUS-One.</p>
+          <p className="text-ink-secondary">Awaiting {record.reportingHod} in My Indus.</p>
         )}
-        {pending ? (
-          <div className="flex flex-wrap gap-2 pt-1">
-            <PrimaryButton onClick={() => onHodAction(RESIGNATION_STATUS.APPROVED)}>Demo: HOD approve</PrimaryButton>
-            <SecondaryButton onClick={() => onHodAction(RESIGNATION_STATUS.REJECTED)}>Demo: HOD reject</SecondaryButton>
-          </div>
-        ) : null}
       </div>
 
       {accepted ? (
@@ -605,24 +549,24 @@ function DemoCaseDrawer({ record, onHodAction, onFnfStatus, onToggleCheck }) {
             <div className="flex flex-wrap items-center gap-2">
               <TinySelect
                 value={record.fnfStatus || FNF_STATUS.INITIATED}
-                disabled={completed}
-                onChange={(e) => onFnfStatus(e.target.value)}
+                disabled={completed || saving}
+                onChange={(event) => onFnfStatus(event.target.value)}
                 className="min-w-[160px]"
               >
-                {FNF_STATUS_OPTIONS.map((opt) => (
+                {FNF_STATUS_OPTIONS.map((option) => (
                   <option
-                    key={opt.value}
-                    value={opt.value}
-                    disabled={opt.value === FNF_STATUS.COMPLETED && !checklistComplete(record)}
+                    key={option.value}
+                    value={option.value}
+                    disabled={option.value === FNF_STATUS.COMPLETED && !checklistComplete(record)}
                   >
-                    {opt.label}
+                    {option.label}
                   </option>
                 ))}
               </TinySelect>
               <StatusChip label={fnfStatusLabel(record.fnfStatus)} severity={fnfStatusSeverity(record.fnfStatus)} />
             </div>
             <p className="text-[11px] text-ink-muted">
-              Employment stays Active while F&F is Initiated or Held. INDUS-One access is revoked only after Completed.
+              Employment stays Active while F&F is Initiated or Held. Login is revoked only after Completed.
             </p>
           </div>
 
@@ -634,8 +578,8 @@ function DemoCaseDrawer({ record, onHodAction, onFnfStatus, onToggleCheck }) {
                   type="checkbox"
                   className="mt-0.5"
                   checked={Boolean(record.checklist?.[item.key])}
-                  disabled={completed}
-                  onChange={(e) => onToggleCheck(item.key, e.target.checked)}
+                  disabled={completed || saving}
+                  onChange={(event) => onToggleCheck(item.key, event.target.checked)}
                 />
                 <span>{item.label}</span>
               </label>
@@ -650,16 +594,17 @@ function DemoCaseDrawer({ record, onHodAction, onFnfStatus, onToggleCheck }) {
       ) : null}
 
       <div className="rounded-lg border border-border p-3 space-y-2">
-        <p className="text-xs font-semibold text-ink-strong">Approval and F&F history</p>
-        <Timeline
-          items={(record.history || [])
-            .slice()
-            .reverse()
-            .map((item) => ({
+        <p className="text-xs font-semibold text-ink-strong">Approval history</p>
+        {record.history?.length ? (
+          <Timeline
+            items={[...record.history].reverse().map((item) => ({
               title: item.title,
-              meta: `${formatDateTimeDdMmYyyy(item.at)} · ${item.meta}`,
+              meta: `${formatDateTimeDdMmYyyy(item.at)}${item.meta ? ` · ${item.meta}` : ""}`,
             }))}
-        />
+          />
+        ) : (
+          <p className="text-ink-secondary">No history recorded yet.</p>
+        )}
       </div>
     </div>
   );
